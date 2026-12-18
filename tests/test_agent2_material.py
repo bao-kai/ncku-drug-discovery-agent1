@@ -159,7 +159,88 @@ def _prep_path(summary):
 def test_omitted_nonempty_filter_assessment_is_rejected(filter_run):
     # The execution reproduces one evaluated_empty assessment; dropping the copy would hide it.
     _edit(_prep_path(filter_run),lambda d:d['query_context'].pop('assessed_filters'))
-    with pytest.raises(ValueError,match='Filter assessment'):Agent2MaterialReader(filter_run)
+    with pytest.raises(ValueError,match='assessed_filters'):Agent2MaterialReader(filter_run)
+
+
+def _scoped_group(d):
+    return next(g for g in d['groups'] if g['target_id']=='T')
+
+
+# filter_run: one Open Targets association call (count 100, 1 row -> truncated), target T excluded by the filter.
+# Each edit forges or hides an Agent 2 input that only the saved preparation used to supply.
+SAVED_INPUT_DAMAGE={
+    'collection_warning':('source_collections',lambda d:d['source_collections'][0]['collection_warnings'].append('FORGED')),
+    'collection_count':('source_collections',lambda d:d['source_collections'][0].update(total_evidence_count=1)),
+    'collection_truncation':('source_collections',lambda d:d['source_collections'][0].update(truncated=False,collection_warnings=[])),
+    'group_target':('groups',lambda d:_scoped_group(d).update(target_id='OTHER')),
+    'group_disease':('groups',lambda d:_scoped_group(d).update(disease_id='OTHER')),
+    'executed_filters_omitted':('executed_filters',lambda d:d['query_context'].pop('executed_filters')),
+    'native_target_scopes_omitted':('native_target_scopes',lambda d:d['query_context'].pop('native_target_scopes')),
+}
+
+
+def test_filter_run_inputs_carry_truncation_and_exclusion(filter_run):
+    # Control for SAVED_INPUT_DAMAGE: the values each edit would erase are present in a legitimate run.
+    view=Agent2MaterialReader(filter_run).select()
+    collection=next(c for c in view['context']['collections'] if c['truncated'])
+    assert collection['collection_warnings'][0].startswith('Collection is truncated')
+    scopes=[s for m in view['materials'].values() for s in m['group_scopes'].values() if s]
+    assert scopes and {s['membership'] for s in scopes}=={'excluded'}
+
+
+@pytest.mark.parametrize('damage',SAVED_INPUT_DAMAGE)
+def test_saved_inputs_must_equal_execution_recompute(filter_run,damage):
+    field,change=SAVED_INPUT_DAMAGE[damage]
+    _edit(_prep_path(filter_run),change)
+    with pytest.raises(ValueError,match=field):Agent2MaterialReader(filter_run)
+
+
+def test_call_ledger_is_verified_without_delivery_index(filter_run):
+    # No basic-record index in the delivery: the inventory used to trust the saved call ledger alone.
+    payload=json.loads(filter_run.read_text(encoding='utf8'))
+    del payload['delivery']['material_delivery']['basic_records']
+    filter_run.write_text(json.dumps(payload),encoding='utf8')
+    call=next(b['call_id'] for b in Agent2MaterialReader(filter_run).index if b['plan_step_ids'])
+    # Moving that call off its Plan step would hide the step from every record it returned.
+    _edit(_prep_path(filter_run),lambda d:next(c for c in d['query_context']['execution_calls']
+                                                if c['call_id']==call).update(step_id='hidden'))
+    with pytest.raises(ValueError,match='execution_calls'):Agent2MaterialReader(filter_run)
+
+
+# Differences measured in saved legacy runs; none reaches Agent 2, so each stays readable.
+LEGACY_SHAPES={
+    'context_snapshot_ids':lambda d:d['groups'][0].update(context_snapshot_ids=[d['source_records'][-1]['snapshot_id']]),
+    'uniprot_targets_omitted':lambda d:d['query_context'].pop('uniprot_targets'),
+    'executed_filters_omitted':lambda d:d['query_context'].pop('executed_filters'),
+    'local_material_contract_omitted':lambda d:d['query_context'].pop('local_material_contract'),
+    'model_inputs':lambda d:d.update(model_inputs=[]),
+}
+
+
+@pytest.mark.parametrize('shape',LEGACY_SHAPES)
+def test_legacy_shapes_outside_agent2_inputs_stay_readable(material_run,shape):
+    # Fixture has no filter step and no UniProt targets: omitted keys recompute to empty.
+    baseline=Agent2MaterialReader(material_run).select()
+    _edit(_prep_path(material_run),LEGACY_SHAPES[shape])
+    assert Agent2MaterialReader(material_run).select()==baseline
+
+
+@pytest.mark.parametrize('key',['native_target_scopes','executed_filters','execution_coverage'])
+def test_verifier_compares_omitted_execution_derived_context(monkeypatch,key):
+    from test_evaluated_empty_result import source_execution
+    from execution_organization import verify_execution_preparation
+    e=source_execution(monkeypatch);p=prepare_execution(e)
+    assert p.query_context[key]
+    p.query_context.pop(key)
+    with pytest.raises(ValueError):verify_execution_preparation(p,e)
+
+
+def test_verifier_accepts_omitted_context_that_recomputes_empty():
+    from execution_organization import verify_execution_preparation
+    e=execution();p=prepare_execution(e)
+    assert p.query_context['executed_filters']==[]
+    p.query_context.pop('executed_filters')
+    assert verify_execution_preparation(p,e)['status']=='passed'
 
 
 def test_omitted_empty_filter_assessment_stays_readable(material_run):

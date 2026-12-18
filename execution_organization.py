@@ -213,8 +213,10 @@ def same_json(a, b):
 def verify_execution_preparation(preparation, execution):
     """Verify copied values and provenance against the saved execution, not the LLM.
 
-    Missing identity/version = mismatch. Most context copies are checked only when present; assessed filters
-    always (missing = []), human context keys must be absent iff the execution lacks them (prepare_execution rule).
+    Missing identity/version = mismatch. Execution-derived context copies (target map, executed/assessed filters,
+    coverage) always compared, missing = empty: omitting a nonempty copy would silently drop it. Human context keys
+    must be absent iff the execution lacks them (prepare_execution rule). Manifest, call ledger, collections and groups
+    are not checked here (supplement deltas regroup); Agent2MaterialReader compares those against prepare_execution.
     """
     if not same_json(execution.get('schema_version'), '1.0'):
         raise ValueError('Expected a saved PlanExecutor report')
@@ -225,27 +227,23 @@ def verify_execution_preparation(preparation, execution):
         copied = preparation.query_context.get(key)
         if (key in preparation.query_context) != (expected is not None) or not same_json(copied, expected):
             raise ValueError(f'Saved {key} differs from source execution')
-    if 'native_target_scopes' in preparation.query_context:
-        calls={c['call_id']:c for c in execution['calls']};expected={}
-        for record in preparation.source_records:
-            call=calls.get(record.execution_origin['call_id'])
-            if call is None:raise ValueError('Unknown source call in native target map')
-            if call['source']!='open_targets':continue
-            target=((record.raw_record.get('target') or {}).get('id') if record.execution_origin['json_pointer'].startswith('/disease/')
-                    else (call['raw_response'].get('target') or {}).get('id'))
-            if target:expected[record.snapshot_id]=target
-        if not same_json(preparation.query_context['native_target_scopes'],expected):
-            raise ValueError('Native target scope map differs from source execution')
-    if 'executed_filters' in preparation.query_context:
-        expected=[dict(step_id=s['step_id'],result=s['result']) for s in execution['steps']
-                  if s['status']=='success' and s.get('operation')=='filter_targets']
-        if not same_json(preparation.query_context['executed_filters'],expected):raise ValueError('Selection ledger differs from execution')
-    # Not presence-gated: omitting a nonempty assessment would silently drop a verified filter outcome.
-    # Missing = [] keeps legacy preparations whose execution has no filter step readable.
+    calls={c['call_id']:c for c in execution['calls']};expected={}
+    for record in preparation.source_records:
+        call=calls.get(record.execution_origin['call_id'])
+        if call is None:raise ValueError('Unknown source call in native target map')
+        if call['source']!='open_targets':continue
+        target=((record.raw_record.get('target') or {}).get('id') if record.execution_origin['json_pointer'].startswith('/disease/')
+                else (call['raw_response'].get('target') or {}).get('id'))
+        if target:expected[record.snapshot_id]=target
+    if not same_json(preparation.query_context.get('native_target_scopes',{}),expected):
+        raise ValueError('Native target scope map differs from source execution')
+    expected=[dict(step_id=s['step_id'],result=s['result']) for s in execution['steps']
+              if s['status']=='success' and s.get('operation')=='filter_targets']
+    if not same_json(preparation.query_context.get('executed_filters',[]),expected):raise ValueError('Selection ledger differs from execution')
     from filter_assessment import assessed_filters
     if not same_json(preparation.query_context.get('assessed_filters',[]),assessed_filters(execution)):
         raise ValueError('Filter assessment differs from source evaluation')
-    if 'execution_coverage' in preparation.query_context and not same_json(preparation.query_context['execution_coverage'], coverage_index(
+    if not same_json(preparation.query_context.get('execution_coverage',[]), coverage_index(
             execution, preparation.source_records, preparation.groups)):
         raise ValueError('Coverage index differs from original native execution scope')
     calls = {c['call_id']: c for c in execution['calls']}

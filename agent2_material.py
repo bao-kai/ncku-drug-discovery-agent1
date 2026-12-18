@@ -5,7 +5,7 @@ from pathlib import Path
 
 from evidence_preparation import EvidencePreparation
 from evidence_selection import group_selection_scope
-from execution_organization import same_json, verify_execution_preparation
+from execution_organization import prepare_execution, same_json
 from local_material import basic_record_inventory, plan_status
 
 
@@ -16,13 +16,40 @@ def _read(path):
 # native_material_delivery metadata; other saved delivery fields are unverified and never forwarded.
 _DELIVERY_METADATA = ('producer', 'source_run_id', 'preparation_file', 'execution_file', 'source_records_pointer',
                       'source_context_pointer', 'source_collections_pointer', 'source_record_count', 'scope')
+# query_context keys Agent 2 reads (directly or via inventory / group scope / Plan status / identities).
+_CONTEXT_INPUTS = ('manifest', 'execution_calls', 'native_target_scopes', 'executed_filters', 'assessed_filters',
+                   'execution_coverage', 'uniprot_targets', 'human_confirmed_context', 'research_clarification')
+
+
+def _verify_saved_copy(saved, recomputed):
+    """Saved preparation = the cited copy: every field Agent 2 reads or cites must equal the recompute.
+
+    Omitted context key accepted only where the recompute lacks it or is empty (legacy shape, nothing hidden).
+    Group context_snapshot_ids excluded: never an Agent 2 input; legacy organizers stored follow-up context there.
+    """
+    for field in ('source_run_id', 'research_question'):
+        if not same_json(getattr(saved, field), getattr(recomputed, field)):
+            raise ValueError(f'Agent 2 preparation {field} differs from source execution')
+    for field, dump in [('source_records', lambda p: [r.model_dump(mode='json') for r in p.source_records]),
+                        ('source_collections', lambda p: p.source_collections),
+                        ('groups', lambda p: [g.model_dump(mode='json', exclude={'context_snapshot_ids'})
+                                              for g in p.groups])]:
+        if not same_json(dump(saved), dump(recomputed)):
+            raise ValueError(f'Agent 2 preparation {field} differs from source execution')
+    for key in _CONTEXT_INPUTS:
+        if key in saved.query_context:
+            same = key in recomputed.query_context and same_json(saved.query_context[key], recomputed.query_context[key])
+        else:
+            same = not recomputed.query_context.get(key)
+        if not same:
+            raise ValueError(f'Agent 2 preparation query_context {key} differs from source execution')
 
 
 class Agent2MaterialReader:
     """The full ledger stays local. A selection is not a scientific qualification.
 
-    Trust root = saved execution named by the delivery. The preparation is checked against it;
-    derived context (filter outcomes, Plan material status) comes only from that verified pair.
+    Trust root = saved execution named by the delivery. Agent 2 reads only prepare_execution(execution);
+    the saved preparation is the cited copy and must equal that recompute on every field Agent 2 reads.
     organization.json is unverified Organizer output: used only to locate the delivery, never as content.
     """
 
@@ -61,17 +88,11 @@ class Agent2MaterialReader:
             return  # A source-only partial retains its entry and is not analysis-ready.
         if not self.execution:
             raise ValueError('Native preparation requires its saved source execution')
-        self.preparation = EvidencePreparation.model_validate(_read(prepared_path))
-        verify_execution_preparation(self.preparation, self.execution)
-        if not same_json(self.preparation.source_run_id, self.run_id):
-            raise ValueError('Agent 2 preparation belongs to a different run')
+        saved = EvidencePreparation.model_validate(_read(prepared_path))
+        # Recomputed, not read: same function the Organizer writes with. A saved-copy edit cannot reach Agent 2.
+        self.preparation = prepare_execution(self.execution)
+        _verify_saved_copy(saved, self.preparation)
         self.question = self.preparation.research_question
-        if not same_json(self.preparation.query_context.get('manifest'), self.execution.get('manifest')):
-            raise ValueError('Agent 2 saved Plan differs from source execution')
-        if not same_json(self.question, self.execution['manifest']['original_question']):
-            raise ValueError('Agent 2 original question differs from source execution')
-        if not same_json(self.preparation.query_context.get('uniprot_targets', []), self.execution.get('uniprot_targets', [])):
-            raise ValueError('Agent 2 saved identity context differs from source execution')
         expected = basic_record_inventory(self.preparation)
         if saved_index is not None and not same_json(saved_index, expected):
             raise ValueError('Saved basic-record index differs from native preparation')
@@ -84,9 +105,7 @@ class Agent2MaterialReader:
                 raise ValueError('Saved delivery pointer does not identify the declared preparation field')
         self.index = expected  # Older valid preparations use the existing inventory function.
         self.group_scopes = {g.group_id:group_selection_scope(self.preparation,g) for g in self.preparation.groups}
-        # Recomputed, not the Organizer's saved copy: same function the writer uses, on verified inputs.
-        if 'execution_coverage' not in self.preparation.query_context:
-            raise ValueError('Agent 2 preparation lacks the execution coverage index needed for Plan material status')
+        # Not the Organizer's saved copy: same function the writer uses, on the recomputed preparation.
         self.plan_material_status = plan_status(self.execution, self.preparation)
         self.records = {r.snapshot_id: r.model_dump(mode='json') for r in self.preparation.source_records}
         self.delivery.update(source_run_id=self.run_id, preparation_file=str(Path(prepared_path).resolve()),
@@ -201,7 +220,7 @@ class Agent2MaterialReader:
                 view['references'][rid]=dict(producer='python',source_run_id=self.run_id,
                     execution_file=self.delivery['execution_file'],pointer=pointer,
                     validation_scope='Saved derivation, not recomputed by Agent2')
-        # verify_execution_preparation recomputed this copy from the execution when present.
+        # Recomputed list; the cited saved copy equals it (empty when the saved file omits the key).
         for i,result in enumerate(p.query_context.get('assessed_filters',[])):
             if not call_ids.intersection(c['call_id'] for c in result.get('source_calls',[])):
                 continue

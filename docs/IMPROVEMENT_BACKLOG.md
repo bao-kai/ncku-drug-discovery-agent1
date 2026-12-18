@@ -1,5 +1,7 @@
 # Agent 1 Improvement Backlog
 
+This is a historical proposal list, not an authorized implementation queue. See [the 2026-11-13 audit](GTC_PHASE1_PHASE2_CONTRACT_AUDIT_20261113.md) for current status.
+
 ## P0 — Collaboration baseline
 
 - Keep this repository and `D:\NCKU_Drug_Discovery` as the canonical source.
@@ -10,12 +12,11 @@
 
 ## P1 — Close the Plan-to-evidence loop
 
-- Implement the QueryManifestV2 execution compiler.
-- Extend operation contracts with executor, schemas, prerequisites, limits, retry, timeout, and cache metadata.
-- Implement one adapter interface for all four sources.
-- Define bounded collection and completion statuses.
+- Implemented: a bounded QueryManifestV2 executor with sources, prerequisites, trace and completion status. Operation-specific limits and support remain listed in the audit.
+- Implemented in scope: native retrieval adapters for Open Targets, ChEMBL, Europe PMC and ClinicalTrials.gov. A uniform adapter interface was a proposal.
+- Implemented in scope: bounded collection, call and workflow statuses. Broader source-specific policies remain proposals.
 - Finalize `Stage1EvidencePackage`.
-- Implement bounded Agent 2 supplemental requests.
+- Existing Agent 1 bounded supplemental retrieval works for supported requests. Agent 2 implementation remains a separate proposal.
 
 ## P2 — Evidence persistence
 

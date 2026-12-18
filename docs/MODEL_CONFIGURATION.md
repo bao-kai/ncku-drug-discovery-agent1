@@ -1,6 +1,60 @@
 # Model Configuration and Replacement
 
-All model selection is centralized in `model_factory.py`. Planner modules call `get_chat_model()`; do not hard-code a model inside individual planners.
+2026-12-03 new Agent2 analysis entries use `agent2_nim.NimAgent2Adapter` with the
+existing NVIDIA endpoint and Nemotron550B generation settings. Agent1 choices and
+legacy `TargetEvidenceInterpreterAgent`/CLI factory remain unchanged. This adapter
+uses ordinary messages plus strict JSON parsing, not an assumed hosted schema
+feature, and makes one SDK-retries-zero request per stage. Full-request local
+tokenizer estimates plus output reserve use the existing conservative project
+bound 262144; framing and actual hosted capacity remain unverified. No new model
+or research-source calls were made during implementation. See
+[Agent2 complete-evidence workflow](AGENT2_COMPLETE_EVIDENCE.md).
+
+The local/LangChain model paths below use `model_factory.py` and `get_chat_model()`.
+The hosted `run-query` workflow uses `nim_inference.py` for Planner/Organizer and
+`compact_error_diagnosis.py` for Diagnoser. As of 2026-11-25, Diagnoser uses
+`z-ai/glm-5.3-flash` at `https://integrate.api.nvidia.com/v1` with the existing
+`NVIDIA_API_KEY`. Its prompt, streaming, generation parameters, no-retry policy
+and hard deadline are unchanged. Historical MiniMax requests remain historical.
+
+As of 2026-11-26, Organizer uses `nvidia/nemotron-3.5-lightning-30b-a3b`
+in place of GLM, with `extra_body.chat_template_kwargs.enable_thinking=false`.
+Its per-packet `PreparedModelInput.response_schema` remains the authoritative
+selection/source contract. For the current compact contract, `organizer_wire.py`
+derives a model wire schema in `response_format` of type `json_schema`: selected
+question/evidence IDs are unique object keys with value true, rather than free
+ID arrays. All catalog IDs can be selected; there is no arbitrary cap. Python
+restores the original claim list and source-form separation. Raw response text
+and normalized `selection_output` are stored separately; source verification
+re-decodes the raw text against the prepared catalog instead of trusting cached
+normalization. Duplicate raw JSON keys are rejected before they can be lost.
+The final product claims/source format is unchanged; annotations, gaps and
+original empty-response/source validation retain their contracts.
+
+Nemotron Ultra remains the Planner; Diagnoser retains separate GLM configuration.
+As of 2026-12-02, one Organizer logical completion may make at most two identical
+client requests: only create HTTP503 or iterate APIError with explicit
+service_unavailable/code503 qualifies. SDK retries are disabled; each attempt's
+partial, usage, safe error/body/cause/headers is retained separately. The final
+response is one attempt, never a concatenation. Invalid format, references,
+length and generic APIError do not trigger this retry. Short Retry-After is
+honored up to five seconds; longer instructions defer, not an unbounded wait.
+Planner's existing bounded workflow and Diagnoser's one-call worker are unchanged.
+Organizer keeps streaming, temperature=1, top_p=0.95 and max_tokens=16384. No
+plain-text retry or model fallback is performed if the service rejects a schema.
+Saved-packet model regression and production-path offline replay verify the
+repeated-selection repair. This does not establish scientific correctness,
+universal model reliability or full Q2 completeness: case 010 still omits five
+native drug identity/mechanism objects. See PROJECT_STATUS.md and
+`outputs/lightning_schema_repair_20261127/report.md` for evidence and limits.
+
+NVIDIA lists Lightning as 30B total / 3B active with up to 1M context, a free
+hosted endpoint and structured-output support. Its NIM guide recommends disabling
+thinking for structured-output tasks. These advertised capabilities do not
+establish measured hosted speed or scientific quality for this workflow.
+
+- [Hosted model and availability](https://build.nvidia.com/nvidia/nemotron-3.5-lightning-30b-a3b)
+- [Thinking controls and structured JSON](https://docs.nvidia.com/nim/large-language-models/2.0.10/get-started/advanced/get-started-nemotron-3.5-lightning)
 
 ## Option A — Replace the Ollama model without code changes
 

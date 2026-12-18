@@ -6,7 +6,22 @@ is replaced by local Ollama by default.
 
 ## Current scope
 
-The first two research agents are implemented:
+As of 2026-11-25, Python compares saved source material with Plan requirements
+and dispatches only grounded missing-material lookups. Organizer prose does not
+expand the research scope. Normal-tissue expression measurements and existing
+relative rankings are delivered directly by Python with native pointers;
+text/trial material uses local Organizer views. Full raw records remain saved.
+Explicitly named targets receive a deduplicated UniProt protein/isoform inventory;
+source-verified parent-gene results remain labeled background for specified
+isoforms. See PROJECT_STATUS.md and docs/AUTOMATIC_FOLLOWUP.md for boundaries.
+
+Automatic follow-up uses append-only supplementation (2026-11-23). Initial
+organization and citations remain intact. Only newly supplied material is
+organized in separate, verified packets linked to the original gaps. Invalid
+supplements remain failure records; receiving material does not resolve a gap
+or settle conflicts. Existing collection limits and failure diagnosis remain.
+
+The preserved disease-target path provides:
 
 1. **Bioinformatics Evidence Agent** resolves a disease and target, queries Open
    Targets, and produces stable JSON with the overall association score,
@@ -17,6 +32,25 @@ The first two research agents are implemented:
 
 The original ChEMBL drug-properties worker remains available and unchanged in
 scope. Outputs are for research use and are not clinical recommendations.
+
+Plan-retrieved material is delivered independently of Organizer selections.
+`summary.delivery.material_delivery` identifies the complete saved native-record
+ledger and its source/Plan context; `execution_file` retains all raw responses,
+including failures and identity calls. Follow-up points to the newer complete
+ledger while original files and results remain saved. Model-selected claims do
+not remove material from this handoff. These file references do not send the
+whole ledger as one model context. The older Agent 2 CLI still uses its separate
+input. A new Python prototype reads scoped `run-query` material and performs
+structured analysis through an injectable model, with Python-bound source
+references and research EvidenceRequest proposals saved without execution.
+It has passed offline mock contracts, not live-model or biomedical acceptance.
+The newer `Agent2EvidenceWorkflow.run_saved(summary_path, output_dir)` processes
+all selected records through native Python cards, batched text extraction and
+traceable hierarchical synthesis, with at most one local-original readback round.
+Its default is existing NIM Nemotron550B; legacy Agent2 CLI/model behavior remains.
+Research requests are saved without execution. No automatic Agent2 execution or
+new CLI flags are implied. See [complete-evidence interface](docs/AGENT2_COMPLETE_EVIDENCE.md)
+for capacity estimates, offline-only validation and research-quality limits.
 
 ## Contributor handoff
 
@@ -46,6 +80,27 @@ This command calls NVIDIA NIM and the sources selected by the Plan. The local
 output directory receives the Plan, retrieval and organization records. To
 run the offline regression suite, install pytest and run `python -m pytest tests`.
 Replay fixtures live in `tests/fixtures/`.
+
+Organizer uses NVIDIA-hosted `nvidia/nemotron-3.5-lightning-30b-a3b` with
+`chat_template_kwargs.enable_thinking=false`. The API schema derives from the
+packet catalog: selected question/evidence links use unique JSON keys, and
+Python restores the existing delivered claims/source references. Raw wire
+responses stay saved; duplicate JSON keys are rejected before parsing loses
+them. A rejected schema does not trigger an unconstrained retry. Planner remains
+Nemotron Ultra. Saved-packet replay validates the repeat-selection repair, not
+complete Q2 coverage or biomedical correctness; see PROJECT_STATUS.md for the
+known omitted drug material in case 010.
+
+If a hosted workflow still fails after its existing bounded repair, it sends one
+compact packet of the recorded errors, relevant Plan steps/tool arguments and
+operation/rule excerpts to NVIDIA NIM `z-ai/glm-5.3-flash`, using the
+same `NVIDIA_API_KEY`. Successful workflows do not invoke this diagnosis.
+The separate diagnostic request has SDK retries disabled and a 1,200-second
+hard deadline. Its inputs, streaming journal and proposal are saved under the
+run's `diagnosis/` directory. A proposal remains pending human review; it never
+modifies the operation table/rules or reruns the workflow. Diagnostic failures
+preserve the original workflow error. Technical/API failures are identified
+separately and do not establish a research-rule defect.
 
 ## Architecture
 

@@ -1,0 +1,86 @@
+# Plan tools -> evidence organization
+
+Implemented 2026-11-08 in `execution_organization.py`. The bridge uses the existing
+NVIDIA hosted `source_material_v2` organizer and source verifier. Conditional,
+source-grounded one-round supplementation is now connected; see
+`AUTOMATIC_FOLLOWUP.md`. No additional model reviewer is added.
+
+## Entry points
+
+Execute a Plan, then automatically organize the successfully collected material:
+
+```powershell
+.venv\Scripts\python.exe agent.py execute-plan --plan YOUR_PLAN.json --output YOUR_EXECUTION.json --organize
+```
+
+Organize an existing execution without repeating database queries:
+
+```powershell
+.venv\Scripts\python.exe agent.py organize-evidence --execution outputs/plan_organization_20261108/execution.json --output outputs/plan_organization_20261108/my_organization.json
+```
+
+Both use `NVIDIA_API_KEY` in the existing project `.env` and the existing hosted
+model. Each group gets one initial model request, with no hidden SDK retries or
+automatic repair calls. Groups receiving supplemental context get one additional
+organization request. The full 13-group PDAC collection uses 13 initial requests.
+There is no forced truncation of model input or source records; very large groups
+may encounter provider context limits and remain explicit failures.
+
+## Transfer and provenance
+
+The bridge consumes native association rows, target-drug rows, tractability,
+ChEMBL mechanisms, ClinicalTrials.gov studies and Europe PMC core records.
+Identity and target-mapping responses remain in the original execution audit;
+they are not presented as additional drug or efficacy observations.
+
+Each prepared record retains `execution_origin` with run ID, call ID and its
+JSON Pointer into the original response. Its source, URL, retrieval timestamp
+and exact native value are checked against that response before model inference.
+The output links to the saved execution file and preparation file. Selected
+`source_facts` provide field pointers relative to each prepared record, so the
+original path is `execution_origin.json_pointer + source_fact.json_pointer`.
+
+The model selects evidence IDs and identifies missing material. Python copies
+the actual fields into `claims`/`review_flags` and `source_facts`; it does not ask
+the model to transcribe values. Model text is re-parsed and assembled again by
+the existing verifier. Raw model text, reasoning, source records and verification
+results are saved. Results are checkpointed after each group.
+
+Open Targets calls sharing a **native returned target ID** are combined into
+one group: association, drugs and tractability for KRAS can be seen together.
+Different endpoint record shapes do not create synthetic absent-field evidence.
+Other sources retain their call groups; no cross-source identity is inferred
+from similar names or membership in a ChEMBL protein complex.
+
+Truncation, successful empty searches, failed calls and partial operations remain
+in the collection ledger. Failed retrieval is not fabricated into an empty fact.
+`references_validated` means assembly/reference checks passed, not scientific
+approval. Verification can still be `needs_review`. Group-local missing-material
+flags are not globally confirmed gaps. Only explicitly selected, source-grounded
+requests can trigger the bounded follow-up flow after checking collected records.
+
+## Tests and real runs
+
+- Final full offline suite: **288 passed in 5.51 seconds**.
+- Offline tests cover four-source transfer, raw-value and provenance tampering,
+  native target grouping, absence semantics, failed/empty sources, invalid model
+  references, no hidden retries, and preservation of the original execution file.
+- Complete earlier PDAC execution: **223 native records, 13 groups** prepared and
+  checked against saved responses, without additional model calls.
+  Artifact: `outputs/plan_organization_20261108/four_sources_v3.preparation.json`.
+- Small PDAC–KRAS integration: 4 real database calls, then source organization.
+  Initial call-level grouping produced false missing-material flags for the other
+  packet. A scope prompt alone still left one such flag; native target grouping
+  fixed this concrete case. Initial/v2 results are retained for audit.
+- Final `organization_v3.json`: **one NIM call, 14.938 s**, association score,
+  datasource scores and tractability selected from exact native fields; **zero
+  review_flags**, automatic reference checks passed. Overall verification remains
+  `needs_review` because no named semantic reviewer has approved the wording/scope.
+- Three live iterations used **5 NIM calls total** (2 + 2 + 1). The final grouping
+  change did not repeat database retrieval. This is an integration smoke test,
+  not a generalization or quality benchmark across all 13 full-data groups.
+
+Exact-ID cache reconciliation and organizer-to-follow-up execution are now
+connected in `AUTOMATIC_FOLLOWUP.md`; unrestricted semantic gap reconciliation
+remains outside scope. Unsupported Plan operations remain unsupported by the
+source executor, as documented in `PLAN_TOOL_EXECUTION.md`.

@@ -1,22 +1,22 @@
 # Current Problems and Recommended Solutions
 
-## 1. Natural-language plans are not yet automatically executable
+For the current evidence and compatibility audit, see [GTC phase 1–2](GTC_PHASE1_PHASE2_CONTRACT_AUDIT_20261113.md). The proposals below are historical where explicitly marked and do not define the active scope.
 
-**Current state:** Query Manifest V2 planning and validation are mature, but there is no complete compiler from approved operations to retrieval tool calls.
+## 1. Bounded plan execution is implemented
 
-**Solution:** Implement an execution compiler that reads the authoritative operation table and maps each approved operation to an adapter, validated input, bounded execution policy, and typed output.
+**Current state:** `PlanExecutor` runs the bound subset of QueryManifestV2 with preflight checks, native identity verification, source provenance and execution traces. Approved planning vocabulary is broader than the executable subset.
 
-**Done when:** A validated plan can execute against mocked adapters, records an execution trace, and refuses unknown operations without starting retrieval.
+**Open:** Operations without adapters remain unavailable. See the audit for exact scope and limitations.
 
 ## 2. Source support is uneven
 
-**Current state:** Open Targets is the most developed source. ChEMBL is partial/legacy; Europe PMC and ClinicalTrials.gov do not yet have production-level adapters.
+**Current state:** Open Targets is used for identity and multiple retrieval paths. ChEMBL has bounded component and mechanism retrieval. Europe PMC and ClinicalTrials.gov have bounded search and supplemental lookup adapters.
 
-**Solution:** Use one adapter interface with source-native payloads and a common metadata envelope. Every adapter must implement validation, pagination, timeout, retry, truncation, provenance, and explicit completion status.
+**Historical proposal:** A uniform adapter policy across sources. Search coverage and pagination still vary by operation.
 
 ## 3. Collection limits are not scientifically finalized
 
-**Current state:** Planned execution can stop at `collection_policy_not_configured`.
+**Current state:** Existing paths record their bounded collection or page metadata. Coverage differs by adapter. A configured search window does not establish scientific completeness.
 
 **Solution:** The research team defines record, page, byte, and time limits per source. Engineering encodes them as versioned policies.
 

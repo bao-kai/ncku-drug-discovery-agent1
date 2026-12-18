@@ -1,5 +1,1320 @@
 # Project Framework and Coordination Status
 
+## 2026-12-13 Agent2 phases 1–3 (offline implementation)
+
+Staged Agent2 now separates read-irrelevant, read-without-findings, extracted,
+unprocessed, failed and actual record-level citation states. Europe PMC uses
+exact native narrative paths, keeping journal titles as metadata. Irrelevance
+reasons and unit states survive compatible extraction-card reuse.
+
+Synthesis uses scoped research claims and batched not-used dispositions instead
+of long per-node assessments. Python verifies complete batch disposition and
+actual citations; Plan/source statuses are Python availability metadata. Derived
+citations must select concrete child claims, not all batch dependencies. Scope
+checks follow verified native identity/parent-isoform bindings and propagate exact
+record-subject pairs, limitations and contrary/qualified uses across levels.
+Unknowns remain unconfirmed; kind=unknown cannot override a known catalog identity.
+Unconfirmed child interpretations cannot become confirmed support by renaming.
+
+Only offline/socket-blocked fixtures and saved Q2/Q3/Q5/Q6 checks were authorized.
+No model/source calls, Agent1 changes, legacy CLI changes, new scoring, source
+dispatch or model-parameter changes. The batching algorithm is unchanged;
+capacity proxies and cache contracts reflect the new claim representation.
+Evidence and scope diff: `outputs/agent2_phases123_20261213/`; current interface:
+`docs/AGENT2_COMPLETE_EVIDENCE.md`. Offline contracts do not establish hosted
+model compliance or biomedical acceptance.
+
+## 2026-12-13 Agent2 input and response budgeting (offline)
+
+Extraction and synthesis now check an illustrative per-batch JSON response
+against max_tokens in addition to the existing input plus reserve check.
+Run-local field numbers and original offsets identify text units in text_plan.json.
+See docs/AGENT2_COMPLETE_EVIDENCE.md for estimation assumptions.
+
+Socket-blocked tests: 665 passed. Saved Q2–Q6 mock workflows completed
+in outputs/agent2_budget_20261213/saved_cases_verified/verification.json.
+The independent batch_audit.json checks original spans, per-batch coverage
+and mock response lengths. Q6 retained 3,014 records and 2,379 text units.
+Mock calls rose from 30 to 49 (20 extraction, 29 synthesis). Longest mock
+responses measured 10,955 and 6,318 tokens respectively. The estimates do
+not include model reasoning. Hosted limits, real responses and biomedical
+quality remain unverified. No external requests or changes to Agent1.
+
+## 2026-12-03 Agent2 complete-evidence staged workflow (offline)
+
+After the coordinator's second review, `Agent2EvidenceWorkflow.run_saved` now
+reads all selected saved materials, builds native Python cards and status nodes,
+extracts positioned research text in capacity batches, and performs traceable
+hierarchical synthesis. One local-original readback round is supported; further
+needs remain explicit. EvidenceRequests are proposals only, never dispatched.
+Python retains original values, scopes, phase/indication links, units and saved
+rankings. All materials retain extraction/synthesis states; failed or oversized
+items cannot silently become a complete analysis. DOI/PMID/NCT links do not
+merge versions or establish independent study counts.
+
+New analysis entries default to the existing NIM Nemotron550B ordinary-message
+JSON path, with strict parsing/reference checks and SDK retries zero. Agent1 and
+the legacy Agent2 interpreter/CLI are unchanged. Full serialized request estimates
+use the existing frozen tokenizer and 16384 output reserve; 262144 is a conservative
+project working bound, not measured hosted capacity. Missing capacity and
+non-shrinking hierarchy inputs remain incomplete. Completed-card reuse checks
+source/version/question/scope/model/extraction contract and cached content hashes.
+
+Final socket-blocked `pytest tests`: 662 passed (23 new workflow contract cases
+plus the prior 639). Saved Q2-Q6 full-material mechanical audits and incremental
+before/after/diff are in `outputs/agent2_complete_evidence_20261203/`.
+All responses in these audits are mocks: nonempty assessments and source/quote
+validation do not establish biomedical consideration, scientific support or
+research-answer completeness. No live model/source API was called and Q6 live
+testing remains paused. Actual hosted capacity, model extraction/synthesis
+quality and research-team standards remain unverified. See
+`docs/AGENT2_COMPLETE_EVIDENCE.md` for the current entry and limits.
+
+Full Q6 native role inspection corrected a generic-string extraction mistake:
+addresses and bibliographic metadata remain Python-native values, while saved
+research narratives (including trial results/limitations/arms/interventions)
+enter extraction. Text units fell from 26331 to 2379 without deleting native
+fields. Unknown roles stay explicit/unprocessed; this is not relevance filtering.
+
+## 2026-12-03 Agent2 initial implementation after two-stage planning review
+
+The saved initial plan and coordinator's second scope review are recorded in
+`docs/AGENT2_INITIAL_PLAN_20261203.md` (section 9). The prototype adds a local
+source-checked material reader and a structured model analysis method using the
+existing Agent2 model factory. It is not only a reader. Its execution has been
+tested with injected model mocks, not a live LLM. Legacy Agent2 CLI/input behavior
+is unchanged; no new CLI or model setting was added.
+
+TargetDrugLinkCard keeps model interpretation separate from Python-supplied
+source/derived-result pointers and original workflow status. EvidenceRequest is
+a research proposal only, always proposed_not_executed; local candidate presence
+does not establish free-text research sufficiency or dispatch Agent1 retrieval.
+Unknown target bindings, gene/isoform background, excluded scopes, source failures,
+null/false/zero and truncation remain explicit. Existing Python expression groups
+and ranking positions are copied, never recomputed by the model. No scientific
+threshold, confidence score or mandatory ADMET/quality checklist was introduced.
+
+Saved Q2-Q6 fixtures independently check native source pointers and the analysis
+mock path. Q6 has no new model/source test. Real-model capacity and analysis
+quality, research-team standards and automatic EvidenceRequest execution remain
+unverified/unimplemented. Details: `docs/AGENT2_INITIAL.md`; artifacts and scope
+checks: `outputs/agent2_initial_20261203/`.
+Final explicit `pytest tests` run: 639 passed (18 new Agent2 contract cases plus
+the existing regression suite). Saved-case verification was also socket-blocked;
+actual model/source calls remained zero. All matching saved native pointers and
+original source hashes were checked without regenerating evidence.
+
+## 2026-12-03 Q6 saved-packet resume remains service-blocked
+
+After the user's request to resume Q6 repair, the first exact saved literature
+packet was verified again with the unchanged production version, model, schema,
+messages, parameters and SDK. One logical call made its two permitted client
+requests (320.641s total). Both received HTTP200 and partial content before an
+iterate service_unavailable/code503 error. This is a streamed provider error
+report, not an HTTP503 response or proof of its internal cause.
+
+Per the existing stop policy, the second packet, fresh full Q6 and Diagnoser
+were not called. No new research source calls or production edits were made.
+Prior successful exact PMID lookups are explicitly cached historical results;
+missing abstracts remain unavailable. The 48 frozen source hashes are unchanged.
+Per-attempt raw events, requests, safe headers, errors and partials remain separate
+and match the saved result. Evidence: `outputs/q6_service_resume_20261203_v2/`.
+Finite retry execution is verified; provider recovery, Q6 completion and biomedical
+acceptance are not. Further identical blind retries were not performed.
+
+## 2026-12-02 Q6 explicit service-unavailable retry and gap delivery scope
+
+Organizer now permits at most two client requests for one logical completion,
+only for create HTTP503 or an iterate error body with service_unavailable/code503.
+Requests are identical; partials/usage/errors are retained per attempt and never
+joined. SDK retries are zero for actual Organizer clients. Generic APIError,
+length, format/reference failures and close-only errors do not qualify. Planner,
+Diagnoser, model choices and generation parameters are unchanged.
+
+Europe PMC HTTP503 and its existing ReadTimeout retry share a total of two
+requests per page/lookup. Other source status policies are unchanged. A short
+Retry-After is honored (at most five seconds); longer hints defer retry rather
+than waiting indefinitely. No new user option or timeout increase.
+
+organization.gap_availability labels original model statements as unverified
+packet commentary. Its compact comparison uses exact Plan target sets and
+existing source/field availability, preserves joint/unknown scope, and excludes
+other targets. Available material is not declared sufficient. Original flags
+and references remain unchanged; only the existing Plan/material ledger can
+dispatch follow-up. No new Reviewer or scientific inference is introduced.
+
+Evidence and live-stage status: `outputs/q6_service_retry_20261202/`. Q6 precedes
+expert presentation work; no review poster/materials have been created here.
+Local results: `outputs/q6_service_retry_probe_20261202_v2/`. Both exact PMID
+queries succeeded but still lacked abstracts; one actually recovered after a
+ReadTimeout (2 logical calls / 3 client requests). The first saved literature
+packet returned service_unavailable503 on both controlled attempts (1 logical /
+2 requests, 313.906s). Partials and errors remain separate. Per stop policy the
+second packet and fresh full Q6 were not run. Retry execution is verified, not
+external-service recovery or Q6/biomedical acceptance.
+
+## 2026-12-01 ReadTimeout retry extended across research sources
+
+Open Targets, ChEMBL, ClinicalTrials.gov search/exact lookup, Europe PMC
+search/exact lookup/full text, and UniProt now share the same bounded read-timeout
+behavior: the first requests.ReadTimeout repeats only the identical request once.
+Timeouts, queries, cursors, bodies and response validation are unchanged. A second
+timeout stops; successful pages/steps and model APIs are not repeated.
+
+The small source_http utility keeps retry behavior consistent and records safe
+attempt metadata. PlanExecutor captures it beside native raw_response, keeping
+logical calls distinct from client HTTP attempts. Lookup envelopes and UniProt
+retain their own attempts, including failed continuation pages. Source-native
+GraphQL/ChEMBL payloads are not decorated with audit fields.
+
+Open Targets already had transport retries for status/connect/protocol errors.
+Those remain unchanged. Its Retry.increment now hands only ReadTimeoutError to
+the visible single-retry path, avoiding a layered read retry. The existing other
+transport retries mean request-invocation counts are not always wire-attempt
+counts; available urllib3 retry history is retained separately.
+
+Evidence: `outputs/all_sources_readtimeout_retry_20261201/`. Offline verification
+only; no real source/model requests or full Q6 run in this change. Earlier
+Europe-PMC-only notes below describe the prior implementation, now superseded.
+
+## 2026-12-01 Europe PMC search gets one ReadTimeout retry
+
+`query_europepmc.search_publications` now retries the same page once only after
+its first requests.ReadTimeout. Original query/core/pageSize/cursor/order and
+timeout=30 are unchanged. A second timeout stops with the real final error;
+HTTP errors, other network errors and invalid payloads never trigger this retry.
+Successful pages, whole source steps and the full workflow are not repeated.
+Exact PMID/full-text lookups, other sources and model APIs are unchanged.
+
+The existing requests.get path uses a fresh Session with adapter retry total=0;
+the new loop does not stack with an existing transport retry. Each search raw
+response retains `http_attempts` (original parameters, UTC start, elapsed time,
+status and redacted exception chain) and `http_get_attempt_count`. The executor
+still records one logical tool call; attempts are not new evidence records.
+Evidence: `outputs/europepmc_readtimeout_retry_20261201/`. Offline only; no live
+source/model calls or complete Q6 rerun were made in this change.
+
+## 2026-12-01 Q6 interface repairs; local probe passed, full run source-blocked
+
+Diagnoser accepts one complete plain/fenced JSON object, rejects duplicate keys
+and extra/truncated content, and still saves proposals for human review only.
+Completion create/iterate/close failures retain redacted error details, partial
+content and safe transport metadata; a close failure cannot replace the original
+error. This improves diagnosis, not an unproven provider failure.
+
+Compact Organizer gaps select a study subject while Python supplies its native
+locator links. Redundant study locator choices are excluded from gap choices;
+claims and non-locator context keep their existing scope. The native conflict
+validator remains authoritative. The known conflict alone now supplies a narrow
+locator context to Diagnoser, never a full response/source dump.
+
+Supplementary material inherits its existing source/Plan requirement through
+origin locators, and each supplement saves field availability. A successful exact
+PMID request without an abstract stays not_provided_by_source, not resolved.
+Existing Plan/material ledger, not arbitrary model gap prose, controls dispatch.
+
+Evidence: `outputs/q6_engineering_repair_20261201/`. Offline tests and saved Q6
+replays pass; eight Python expression groups remain model-free. After the initial
+approval rejection, the user directly authorized one saved-packet probe and one
+fresh Q6. Results: `outputs/q6_repaired_live_20261201_v2/`. The probe passed source
+references in 17.125s, but emitted no gaps, so nonempty gap binding is untested.
+The fresh run stopped at execution in 338.750s: FAK Europe PMC read timeout;
+Organizer/followup were not reached. Diagnoser's actual fenced JSON now parsed
+to pending_human_review without adoption. Native raw/normal expression remain
+saved; partial source delivery is not completed Organizer delivery. Original
+artifacts, Planner, operation table/rules, models and Agent2 are unchanged.
+Biomedical acceptance and provider-error recovery remain unproven; do not call
+Q6 repaired end to end yet. No whole-question retry was performed.
+
+## 2026-11-29 Python basic-record inventory and single-Q2 verification
+
+`material_delivery` retains its existing complete source/preparation entry and
+now indexes every native basic record by stable snapshot ID, native call/pointer,
+raw-field pointer, actual Plan/source step, native target and original group/filter
+scope. The raw values are referenced rather than duplicated; Organizer-selected
+IDs do not control basic-record delivery. Unmatched Plan requirements stay
+unknown. Supplementary origins are retained so approved follow-up records can
+trace back to their Plan or explicit manifest locator. Source text extraction,
+wire repair, Planner, operation rules and Agent2 implementation are unchanged.
+
+The existing Europe PMC first-round user contract is bibliography, abstracts and
+full-text links (20 relevance-ordered records, no automatic year restriction).
+The adapter already requests core records. Missing-abstract follow-up now uses
+only the actual literature operation family, rather than any retrieve_* operation.
+An explicit native row hasAbstract=N with no abstract is recorded not_available;
+missing marker is not N. A same-source/native-PMID complete cache is reused, and
+an already attempted exact lookup does not loop. This is an existing source
+contract, not a requirement for Plan prose to contain abstractText. Other unknown
+requirements are not inferred. Successful not_found and unavailable statuses
+remain explicit in Plan availability. No new tools, searches or retries.
+
+Saved ACVR1 010 proves six native drug basic records with Plan/source pointers and
+zero follow-up candidates; model's selected subset is untouched. Offline evidence
+and version freeze: `outputs/basic_record_integration_20261129/`. One fresh full
+Q2 test is authorized separately; its final outcome is recorded in its new run
+artifacts, not inferred from offline record completeness or references_validated.
+
+
+## 2026-11-27 Plan-required retrieved material is an independent delivery
+
+Per direct user decision, material retrieved for the Plan must remain retained
+and deliverable regardless of Organizer selection. Existing execution/preparation
+files already retain full raw responses/native records; no new large material
+copy or all-record model prompt is added. `organization.material_delivery` and
+`summary.delivery.material_delivery` now explicitly point to the complete saved
+`source_records`, their `query_context` (Plan, source subjects, filters and
+isoform-background scopes), and collection states. Organizer-selected claims
+remain separate annotations/inventory, not a filter on this material delivery.
+
+The entry exists before Organizer calls. Source-execution failure still delivers
+its saved raw execution; Organizer exceptions retain the available material
+entry without promoting the original failure status. Authorized follow-up raw
+execution is linked immediately after saving, and its complete preparation
+becomes the authoritative material entry when available. Original files/groups
+are unchanged; a newer complete ledger includes earlier records rather than
+being concatenated as duplicate evidence. Even rejected supplements retain the
+retrieved material. Missing/failed/truncated/excluded/background states remain
+as recorded and do not imply qualified evidence or scientific sufficiency.
+
+Saved Q2 case 010 verifies all six Plan-returned drug objects are accessible
+through material delivery while the Organizer's one-drug selection stays
+unchanged. This fixes handoff availability, not that model's selection quality
+or Q2 scientific completeness. Saved Q6 retains 3,014 records; delivery metadata
+is 714 bytes, existing model inputs unchanged. All verification was offline,
+with no model or source requests and no question rerun.
+
+The existing `agent2.py` still accepts `DiseaseTargetEvidence` through its old
+entry; it is not connected to `run-query` delivery. This change implements the
+Agent 1 handoff entry, not an Agent 2 loader/run or a finalized Stage1 framework.
+Evidence: `outputs/plan_material_delivery_20261127/`.
+
+
+## 2026-11-27 Organizer unique-key wire selection repair
+
+The model wire response now encodes selected question/evidence links as unique
+JSON keys (`claims: {Q1: {E1: true}}`). Every ID from the original packet remains
+selectable, including selecting all IDs; no arbitrary count limit was added.
+Omission is set nonmembership, not source absence or a default false value.
+Python restores the existing delivered claim/source-form inventory. Raw model
+text remains saved; the source verifier independently decodes it from the
+original prepared catalog. Duplicate JSON keys are rejected before normal JSON
+parsing can discard them. Existing annotation/gap, source identity and empty
+result validation remain. Planner/Diagnoser, models and retrieval rules did not
+change. Historical expanded-input/results retain their original contract.
+
+Engineering evidence identifies unconstrained repeated-ID selection as the
+failure mechanism. Inlining schema refs changed behavior but did not repair it;
+a complete boolean matrix also produced empty deliveries and was rejected.
+No claim is made that a model-weight or NVIDIA decoder defect is diagnosed.
+Unique-key set regression on five original length failures, two complete but
+repetitive cases and one normal case: 8/8 complete JSON/reference checks, no
+repeated claim selections. Seven select their complete available catalogs;
+010 selects 7/20. Catalogs are not a scientific gold standard. In 010, five of
+six native drug identity/mechanism objects were omitted, so question-material
+coverage remains incomplete; its review flags also need content review. Nothing
+was automatically selected to conceal these omissions. Q2 is not accepted as a
+complete research answer, and biomedical review remains outstanding.
+
+Actual production-path offline replay matches all eight live wire requests'
+schemas/instructions and normalized deliveries. Socket-blocked tests pass;
+raw duplicate-key, unknown-ID/value, and unchanged empty-result rejection are
+covered. Saved Q6 was checked offline for wire size only; no Q6 model call.
+This repair phase made 29 local model calls (21 exploratory/rejected-candidate,
+8 final-candidate regression), zero source calls and zero full-question runs.
+Final eight attempts total 56.982 seconds; all 29 total 547.637 seconds, excluding
+investigation/analysis time. Usage was not returned and stays null.
+Evidence: `outputs/lightning_schema_repair_20261127/report.md`,
+`api_call_ledger.json`, `production_path_verification.json`, `changes.diff`.
+
+
+## 2026-11-26 Organizer replaced with non-thinking Lightning
+
+Per user request to replace GLM for the evidence-selection/structured-output
+step, Organizer now uses `nvidia/nemotron-3.5-lightning-30b-a3b` with explicit
+`enable_thinking=false`. Existing packet schemas, temperature/top_p, output
+budget, streaming and Python source/reference checks remain unchanged. Planner
+and Diagnoser configurations are unchanged. No workflow rerun or external model/
+research-source request was made for this replacement. Offline mock checks
+verify the request setting and preserve rejection of malformed output, bad
+references, interrupted streams and unsupported schemas. Real hosted schema
+compatibility, latency and biomedical selection quality remain untested.
+Evidence: `outputs/organizer_lightning_replacement_20261126/`.
+
+
+## 2026-11-25 Organizer server-side JSON Schema integration
+
+Per user request, Organizer now passes each prepared response schema to the
+hosted API using `response_format.type=json_schema`, including the packet's
+native evidence/coverage enums. Organizer uses `z-ai/glm-5.3-flash` because the
+NVIDIA Nemotron Ultra model card lists structured output as unsupported.
+Planner remains Nemotron; Diagnoser retains its separately configured GLM.
+No operation/rules or source acceptance checks were relaxed. API rejection,
+malformed JSON and interrupted streams still fail without a plain-text fallback.
+Offline evidence: `outputs/organizer_structured_output_20261125/`.
+No live model/source requests or Q1 reruns were performed for this integration.
+
+## 2026-11-25 Diagnoser replaced with GLM-5.3-Flash
+
+Per direct user request, Diagnoser now uses `z-ai/glm-5.3-flash` on the existing
+NVIDIA hosted endpoint; Planner/Organizer and research rules are unchanged.
+One same-input replay of saved Q1 compact errors completed: HTTP 200, stop,
+valid JSON with known citation IDs, 144.328 seconds, decision `neither` for the
+recorded JSON-format error. No table/rule defect was demonstrated; deeper cause
+remains unknown without the original malformed response. Proposal not adopted.
+One model call, zero source/Planner/Organizer calls; original Q1 remains failed.
+This does not establish long-term service stability or clear Q1 Plan scope gaps.
+Evidence: `outputs/q1_glm_diagnosis_once_20261125/report.md`.
+
+## 2026-11-25 Plan-scoped material gaps and named-target UniProt inventory
+
+Implemented the 11/23 meeting decision, continuing the 11/24 work after the
+implementation chat reached its usage limit. Source responses remain saved in
+execution/preparation files before organization. Python records Plan/source
+availability and field states independently of Organizer success. Automatic
+follow-up dispatch now uses explicit question locators and missing abstracts
+from Plan-requested literature retrieval, not new research needs invented by
+Organizer prose. Other unmapped missing fields, failed/empty sources and
+unexecuted steps remain recorded; no broader query or infinite retry is inferred.
+The existing one-round append-only supplement behavior remains.
+
+Organizer packets carry local selectable field IDs and compact run-wide
+availability; omitted fields mean outside the view, not absent from the source.
+Normal-tissue expression is delivered by Python as source-linked measurements
+and the existing Plan-requested relative ranking. No LLM reorganization of those
+numeric records and no toxicity/high-expression inference. Text/trial evidence
+continues through Organizer and its existing validation.
+
+UniProt basic protein identity and alternative-product lists are fetched only
+for targets explicitly mentioned in the question (deduplicated within the run),
+not discovered candidates. Raw pages, native IDs, timestamps and missing/error
+states are retained separately in execution.uniprot_calls / uniprot_targets.
+Only native-confirmed isoform-parent mappings allow parent-gene background
+retrieval; original mentions and background scope remain visible. This does not
+answer isoform-specific efficacy questions or implement Agent2 deep retrieval.
+
+Offline verification artifacts: outputs/plan_local_material_20261124/.
+Final socket-blocked regression: 579 passed in 15.43 seconds.
+Saved Q6: all 3,014 source records unchanged; 8 Python expression groups and
+4 model-input-only packets, 65,038–90,779 locally counted content tokens each,
+within the unchanged 262,144 bound with 16,384 output reserve. No model or
+research-source API calls. Live UniProt alias availability and model quality
+remain untested; mock isoform aliases are not proof of live CLDN18.2 resolution.
+
+## 2026-11-23 Append-only follow-up reconnected
+
+Supersedes the pause below per explicit user direction. Original organized
+groups and citations remain unchanged and are saved before follow-up. Only
+new-to-origin material is organized in independent supplemental packets, with
+their own preparation/catalog and original group/flag links. Verified packets
+are appended under `supplements`; rejected packets are retained as failures for
+Diagnoser, not adopted or used to overwrite original accepted content.
+Existing limits and one-round stopping remain. Gap resolution and old/new
+comparison are `not_assessed`; all original flags remain. No scoring, conflict
+adjudication or automatic proposal adoption was added. No live API calls.
+Offline evidence: `outputs/append_followup_20261123/`.
+
+## 2026-11-22 Automatic follow-up paused pending scoring criteria
+
+Per user direction, `organize_execution` retains its initial results and reports
+`followup.status=disabled`. No automatic supplemental source calls, cache material
+attachment, or second Organizer pass occurs. Initial reference verification,
+missing-data/truncation warnings, delivery and failure diagnosis remain active.
+The standalone follow-up implementation is retained but disconnected; no new
+configuration or scoring mechanism was added. No live workflow was rerun.
+
+Focused offline checks passed (76): initial gaps and cached-material gaps do not
+trigger reorganization, initial errors still fail validation, and the existing
+workflow/diagnosis boundary remains tested. Existing standalone follow-up tests
+explicitly invoke the retained implementation; they do not enable it in workflow.
+
+## 2026-11-15 Text retrieval scope contract
+
+Text retrieval uses AND for the entity references of each step in both
+ClinicalTrials.gov and Europe PMC. Per-source topic behavior is explicit.
+Native batch scope and existing page limits are preserved. 514 offline tests
+passed. No model or real source queries. See `docs/TEXT_SEARCH_SCOPE_20261115.md`
+and `outputs/text_search_scope_20261115/` for evidence.
+
+## 2026-11-14 First-generation input audit
+
+Review closeout: preserve usage actually returned by streaming, including
+usage-only chunks, with no added request parameters. 13 focused offline
+tests passed. Frozen per-case rubric is separate from all 27 requests.
+Development (21) and retained (6) have explicit separate entry points.
+External generation and source testing paused by user direction.
+
+Reviewed actual saved Planner and Organizer requests separately. Aligned
+generation prose with existing source, filter, aggregation and native
+reference contracts. Prepared nine matched inputs for each of three
+conditions, with examples isolated to experiments. 506 offline tests passed.
+No model or source calls. Reviewer materials retained without integration.
+See `docs/GENERATION_INPUT_AUDIT_20261114.md` and
+`outputs/generation_input_audit_20261114/` for prompt diffs and snapshots.
+
+## 2026-11-14 Reviewer feasibility materials
+
+Phase 3 review fixes independently rechecked (59 focused tests passed).
+Prepared nine fixed fixtures across five question families for offline
+Reviewer feasibility design. Reviewer-facing files and engineering draft
+labels/provenance are physically separated. Calibration and retained
+partitions keep variants in the same family. No model selected, API called
+or production integration. See `docs/REVIEWER_FEASIBILITY_DESIGN_20261114.md`
+and `outputs/reviewer_feasibility_20261114/`.
+
+## 2026-11-14 Phase 3 question requirement and scope checks
+
+Review corrections: require a recognizable affirmative request before imposing
+expression, comparison or molecular requirements. Bind explicit filters to
+the requested disease and its input branch. Check ranking in that branch,
+and keep inseparable scopes uncertain. The original 494-test run did not cover
+these review counterexamples. Full regression after corrections: 506 passed
+in 10.51s. See `tests.review_fixes.xml` and `review_fixes/manifest.json` in the
+artifact directory below. Q4/Q6 saved cases remain in the regression suite.
+
+Added offline checks over executable Plan fields for explicitly recognized
+question clauses and confirmed scope. Saved Q4 prose-only filters and Q6
+expression omission reproduced against the prior baseline. Current Planner
+and Executor carry requirement findings and block known violations. Repair
+retains previously covered clauses. Unrecognized intent and biomedical
+sufficiency remain for review.
+
+494 tests passed in 11.64s. Before/after snapshots and results are under
+`outputs/gtc_requirement_audit_20261114/`. No API calls or new live results.
+See `docs/GTC_PHASE3_REQUIREMENT_AUDIT_20261114.md` for scope and evidence.
+
+## 2026-11-13 GTC history and operation contract audit
+
+Audited the six historical questions and follow-ups, all 64 canonical operations
+(24 executable, 40 unbound), Planner checks and Organizer contracts. Corrected
+outdated executor and source-adapter descriptions in the historical backlog.
+Aligned exact-pair entity refs and cardinality, exact-pair ranking, Open Targets
+drug-count requirements for filtering, literal search inputs and candidate scope,
+legacy content-annotation IDs and explicit follow-up request retention.
+Existing operation IDs and historical acceptance equivalences remain supported.
+
+482 offline tests passed in 13.41s. Saved Q4 replay retains the original invalid
+response and scope flag, without redundant cache reorganization. The measured
+Q4 run remains incomplete at 1087.856 seconds. No model/source APIs or poster edits.
+Before/after source SHA-256 manifests, snapshots, regression and replay are in
+`outputs/gtc_contract_audit_20261113/`. See
+`docs/GTC_PHASE1_PHASE2_CONTRACT_AUDIT_20261113.md` for gaps and pending decisions.
+
+## 2026-11-11 Q4 fresh run finished incomplete; offline parity fixes verified
+
+Direct user consent authorized one complete fresh Q4 with existing credentials,
+NIM and necessary source APIs. Run 8cc67479-05e5-463f-98f2-5e76a75b097b:
+1087.856s / 18分07.9秒, incomplete, frozen version b550c044202e... .
+13 NIM requests (2 Planner,11 organizer),12 Open Targets calls; usage absent.
+Top10/7656 source candidates:10evaluated/0qualified/0unknown/10excluded;
+bounded result only. One CDKN2A metadata content annotation failed validation.
+Poster row saved with incomplete status; no poster edits.
+
+Post-run offline only: native annotation schema now matches existing validator;
+present truncated collection scope flag retained without redundant cache reorg.
+Missing/null/unknown/failed/foreign/explicit material request counterexamples
+preserved.480tests passed/10.92s; actual10saved-response replay remains incomplete,
+original bad response still rejected,0 real calls,0 cache reorganization.
+New source version356af680d90a... has not been live-tested; no second fresh run.
+Q6/Q3/Q5/Qwen remain stopped. Reports:
+docs/GTC_Q4_FINAL_FRESH_20261110.md and docs/GTC_Q4_POSTRUN_PARITY_20261110.md.
+Artifacts:outputs/gtc_q4_empty_result_fix_20261110/fresh_q4/ and
+outputs/gtc_q4_postrun_parity_20261110/ . Historical blocked state below is superseded.
+
+## 2026-11-10 Q4 empty-result contract fixed; new full timing run blocked
+
+Only Q4 active; Q6/Q3/Q5/Qwen stopped. Generic source_material_v4 now accepts
+empty claims/flags only with a source-reproduced evaluated filter outcome or
+verified excluded background. Predicate, evaluated/qualified/unknown/excluded
+counts, source call URLs, result pointers and retrieved-only scope preserved.
+Unknown required values, source failure, forged zero and nonempty results retain
+original obligations. Typed predicate fields already present/evaluated do not
+trigger cache reorganization merely for zero matches; original flags retained.
+Packet Q1 is the local questions-map key for the original question, not external
+test-number confusion. No need to manufacture a source_subject_ref annotation.
+
+Saved-native10-group offline replay:10evaluated/0qualified/0unknown, empty
+claims/flags accepted, no followup.9new counterexamples; full478tests/12.83s.
+Final source SHA b550c044202e... . Legacy outputs/contracts preserved.
+Final answer renderer uses readable predicates/counts/provenance and bounded
+claims; background cannot become qualified results. No model/source calls here.
+
+Prepared one new full fresh Q4 runner with perf_counter timing from preconfirmed
+question passed into Planner to final answer/checkpoint saved, including in-run
+wait/repair/followup. Records UTC/Taipei start/end, seconds/mm:ss, status/version/
+model/calls and one poster row; no code/test/auth wait mixed in. Same-root stop
+is this explicitly instructed run observer, not a new global policy.
+
+Normal review rejected BEFORE process start: general pursuing-Q4/timing consent
+not accepted as explicit exact fresh-payload/NIM+external-destination approval.
+No bypass/retry. New full run0,model0,source0; poster time N/A, status not started.
+Do not use single-group49.739s or concatenate runs. Await direct approval in this
+testing chat for the new complete workflow. Report:
+docs/GTC_Q4_EMPTY_RESULT_FIX_20261110.md; artifacts:
+outputs/gtc_q4_empty_result_fix_20261110/ (poster_row.json is pending/N/A).
+
+## 2026-11-10 exact Q4 payload consent accepted; single-group reference pass
+
+Direct human annotation consent for the exact saved Q4 input/NIM destination
+passed normal review. Ran only one historic KRAS failure group,49.739s,
+finish_reason stop/references_validated; all automated checks pass, source
+verification needs_review. Exact approved message hash matches; production c559df
+unchanged. Excluded/background and qualified_count0 preserved. content_annotations
+is empty, so actual source_subject_ref use is NOT demonstrated. Model put the
+valid empty result into missing_material review_flag; empty-set semantics still
+needs review. Not a complete fresh Q4 pass, no retry/other groups/followup.
+Service returned no usage. Stage now has16source+1metadataGET+1inference=18
+explicit API requests,3web lookup tool calls separate. Q6 inference remains0.
+
+Offline same-current-encoding comparison per initial organizer request:
+Q1 median36,924/max111,137; Q2 median37,737/max111,903; Q4 single18,970;
+Q6 prepared12 packets median212,038.5/max724,185. Q6 max about6.5x Q1/Q2 max,
+38.2x this Q4 group. Q6 output reserve16,384 gives740,569 before framing.
+Different materials/scopes, not a controlled complexity benchmark. No extra API
+for comparison; no automatic next phase. Report:
+docs/GTC_Q4_SINGLE_GROUP_AND_INPUT_COMPARISON_20261110.md; followup artifacts
+in outputs/gtc_phase1_q4_q6_20261110/ (earlier rejection/status retained).
+
+## 2026-11-10 first30min stage closed; Q4 blocked, Q6 inputs measured
+
+User authorized only phase1: one saved Q4 group, hosted capacity metadata/docs,
+Q6 input/source-only inventory. Closed after about11min, before30min deadline;
+no auto-advance to complete workflows or later stages. Production SHA c559df...
+unchanged (469-test frozen version), no production edits.
+
+Q4 exact historical KRAS failure group prepared with current v3 packet: 18,970
+content tokens,55,782 serialized bytes, excluded/background, qualified set empty.
+Normal review rejected before process start, citing missing explicit consent for
+this exact saved-evidence payload and NIM destination despite general phase
+approval. No bypass/retry/inference. Original prompt/output/sources and actual
+new input are reviewable in q4_payload_ready/. Single-group result unknown.
+
+Hosted official page advertises1M, but account-readable GET /v1/models HTTP200
+returns only id/object/created/owned_by, no context configuration. Actual account
+limit remains unknown; no large request/padding/validation POST probe.
+
+Bounded Q6 source-only preparation:16 source requests(12OT,2EuropePMC,2CTGov),
+11.951s, native FAK/PTK2 and SHP2/PTPN11 aliases/IDs verified. FAK baseline1474
+rows; first20 per target/source safety keyword candidates(80 rows), all safety
+queries truncated. No safety relevance/inhibitor-risk interpretation or fulltext.
+PTPN11 saved1460-row component kept in its own run; not relabelled fresh.
+Measured all12 prepared requests:4 savedPTPN11 +4FAK expression +4safety.
+Largest new request724,185 input +16,384 reserve=740,569 before unknown framing.
+All below advertised1M arithmetically; actual capacity/whole same-run context
+and material sufficiency unconfirmed. Do not sum groups as one request.
+
+Total explicit APIs17 including1metadataGET;3official web lookup tool calls
+separate (underlying web HTTP count unknown). Inference/Planner/followup/full
+workflows0. Report: docs/GTC_PHASE1_Q4_Q6_20261110.md; artifacts:
+outputs/gtc_phase1_q4_q6_20261110/. Q3/Q5,Qwen,poster untouched.
+
+## 2026-11-10 lossless organizer packet and discovered-target scope fixed offline
+
+Latest instruction is NO LIVE TESTS: model/source/documentation/capacity network
+probes and fresh workflows paused. This phase has zero external calls/downloads.
+Q6 self-contained references_v1 tables preserve every native record/value,
+provenance and absence state. Share run/call metadata and schema EvidenceId enum;
+catalog/scalar counts/rankings reference values in the SAME model packet. Keep
+all-run coverage fully visible once plus explicit alias; no batching/pruning.
+Exact 1343-row packet: 2,128,292 -> 640,264 content tokens (-69.9%); serialized
+messages 4,878,867 -> 976,155 bytes. All original fields/refs/coverage/ranking
+roundtrip identically. With 16,384 output reserve: at least656,648 tokens plus
+chat framing. Hosted limit/model behavior unconfirmed; safety material/FAK and
+whole Q6 workflow remain unvalidated. This is not full-question readiness.
+
+Q4 proof: old molecular schema offered only null/disease e1, no explicit native
+discovered-target ref; null WAS legal, so saved disease binding is also a model
+error. Added run-scoped source_subject_ref namespace from native execution IDs,
+separate from Planner entities, with target/run/evidence/isoform constraints.
+New source_material_v3 selection/reassembly/verification agree. Legacy expanded
+preparations/v2 outputs retain old contract; all8 saved old verification statuses
+unchanged (6 failed,2 needs_review), JSON Extra data still rejected.
+
+Empty Q4 selection remains empty; all20 audit records/10 groups retained and
+tagged excluded/background. Per disease-target memberships stay separate.
+No change to model invocation/empty-set delivery or automatic stopping policy.
+469 tests /9.20s,16 new cases; final SHA c559df747606... . Six production files,
+no new dependency/source/model stage. Q3/Q5 isoform,Qwen,poster/history untouched.
+Report: docs/GTC_LOSSLESS_PACKET_FIX_20261110.md; artifacts:
+outputs/gtc_lossless_packet_fix_20261110/ (final replay: verified_replay/).
+
+## 2026-11-10 Q4 direct consent accepted; single fresh run stopped in organization
+
+User directly approved Q4 external data/credential/cost use in THIS testing chat.
+Normal escalation accepted; the two earlier rejections started no process.
+Executed exactly one fresh run on SHA 916d21d2f179... (453 tests / 8.12s).
+Planner passed first attempt in 114.295s; all 5 execution steps completed,
+12 Open Targets calls in 4.704s. Native PDAC identity verified. Correct strict
+association >0.7 AND inclusive predicted-or-co-crystal flag, evidence classes
+separate. Retrieved 10/7656 (truncated), max score .529198; qualified/unknown
+counts both zero. Rank remained empty. This is a bounded valid empty result,
+not an exhaustive database conclusion.
+
+Organization did not complete: 8 saved group responses, 2 references_validated,
+6 invalid (5 repeated target-content annotation bound to disease entity, 1 JSON
+Extra data). Stop decision was late; same error recurred before the exact exec
+session was interrupted. No further groups, followup or prompt/API reruns.
+9 saved completed NIM responses including Planner; at most one additional
+in-flight organizer request interrupted without response/usage (attempt bound10).
+Saved organizer responses total331.156s; exact total wall not written on interrupt.
+Original running checkpoints preserved; q4_fresh/interruption.json is final
+effective stopped_repeated_organizer_failures state. Frozen source hashes match.
+
+Report: docs/GTC_Q4_FRESH_20261110.md; fresh_verification.json in
+outputs/gtc_q4_inclusive_20261110/. Q6 diagnostic and lossless candidates only,
+no Q6 API or transport implementation. Safety material still required. Q3/Q5,
+Qwen, poster and historical criteria/scores unchanged.
+
+## 2026-11-10 packet bloat diagnosed; inclusive Q4 fixed, review still rejects
+
+Q6 exact local-tokenizer decomposition: 2,128,292 content tokens contains only
+513,100 raw-record tokens (24.1%). Largest blocks: catalog 598,221; raw 513,100;
+per-record metadata 317,971; ranking 185,912; scalar counts 178,579. Schema repeats
+the same 6705-ID enum three times; full-run coverage is serialized twice.
+The current packet is oversized, but this does not prove native evidence is
+intrinsically too large or batching is necessary. Lossless reference/metadata
+sharing candidates documented; no Q6 production transport changes, sampling,
+pruning, new batching, model/source calls or downloads in that diagnostic.
+Report: docs/GTC_PACKET_DIAGNOSTIC_20261110.md.
+
+Q4 truth table exposed experimental-only exclusion by predicted-only predicate.
+Minimal generic correction adds small_molecule_pocket_evidence: native SM
+High-/Med-Quality Pocket OR Structure with Ligand true. Prediction/experimental
+flags and source pointers stay separate; strict association >0.7 unchanged.
+12 new cases, full suite 453 passed / 8.12s; frozen SHA 916d21d2f179... .
+Saved top10 remains empty after strict association filter; not a fresh answer.
+
+Verified direct human consent "可以同意第四題" by reading orchestrator chat,
+including the preceding external-data/cost approval question. Normal escalation
+was resubmitted with evidence and rejected again before process start: reviewer
+classifies other-chat consent as tool output rather than a trusted user message
+in this execution transcript. No bypass, fresh process, model or source calls.
+Direct human authorization in THIS testing chat is still needed for normal
+approval review. Q3/Q5/Q6/Qwen not run, poster/history unchanged.
+Report: docs/GTC_Q4_INCLUSIVE_20261110.md; artifacts:
+outputs/gtc_q4_inclusive_20261110/ and outputs/gtc_packet_diagnostic_20261110/.
+
+## 2026-11-10 clarified pocket / relative expression implemented; fresh work blocked
+
+Saved original Q4/Q6 plus relayed explicit user Q/A as separate run-scoped
+clarifications. Q4 now supports native SM High-/Med-Quality Pocket true with
+strict association >0.7 AND; experimental Structure with Ligand remains separate.
+Only retrieved top10 are filtered, with false/null/unknown and truncation retained.
+Saved native component replay: 10 candidates, valid empty result, no threshold
+relaxation. This is not a fresh Q4 answer.
+
+Q6 uses native donor median ranking separately by target/source/datatype/unit,
+native source target, annotation/cell-type and QC scope. Zero/ties/missing values
+retain their meanings; no high cutoff, pooling, specificity substitution or harm
+inference. 1460 saved rows / 357 comparable scopes pass offline provenance.
+Official tokenizer precheck finds a 1343-record organizer input of 2,128,292
+content tokens, exceeding even documented extended maximum 1,048,576. Q6 stopped
+before fresh work; safety material remains required and uncollected for this run.
+No batching framework, source pruning or expression-only completion claim added.
+
+Q3/Q5 saved Plans audited per operation; native DB joins retain necessary IDs,
+literal publication/trial topics need no canonical target ID. No new proven
+contract contradiction found, no prompt/API reruns, no isoform replacement or
+full-comparison success claim. Existing prerequisite repair-scope fix preserved.
+
+441 tests / 8.13s, 12 new cases. Frozen source SHA 0bec1370f0fb... unchanged.
+Q4 one-time fresh runner is prepared but auto-review rejected credentialed
+network execution before process start, citing missing direct trusted user
+authorization for external data/cost side effects. Await direct user approval;
+do not bypass review. All new original workflows/model/research-source calls 0.
+Report: docs/GTC_CLARIFIED_Q4_Q6_20261110.md; artifacts:
+outputs/gtc_clarified_q4_q6_20261110/. Historical criteria/scores, poster and Qwen
+unchanged; temporary official-tokenizer download is separate from research calls.
+
+## 2026-11-10 prerequisite repair scope fixed offline
+
+Replayed the saved Q3 initial Plan and failed patch without changing either.
+Historical scope rejects the resolver and datasource consumer; pre-fix current
+catalog still rejects the required resolver. Generic input_repairs now derives
+bounded provider/consumer permissions from operation declarations and entity
+scope. The saved patch is accepted unchanged; a separate offline dependency
+patch connects the publication consumer to the same disease resolver and passes
+structural rules. This does not resolve CLDN18.2 identity, unnecessary DB joins,
+or establish a complete original-question success.
+
+18 new regression cases; full suite 429 passed / 8.15s. Zero model/source calls
+and zero fresh original workflows. Final source SHA 0ca715eaff75...; original
+frozen results retained. Q4 pocket and Q6 abundance semantics unchanged.
+Report: docs/GTC_PREREQUISITE_SCOPE_FIX_20261110.md; artifacts:
+outputs/gtc_prerequisite_scope_fix_20261110/. Poster handled separately.
+
+## 2026-11-10 minimal bindings implemented; components pass, original flows blocked
+
+Implemented deterministic strict-gt numeric filter/AND with unknown/provenance
+and downstream selection preservation; generic 20-result Europe PMC publication
+retrieval without requiring a gene ID; existing-organizer content annotations
+separating overlapping content from provenance and entity scope; native Open
+Targets baselineExpression acquisition/preparation/coverage with separate units.
+No independent model judge, new external provider, gene-to-isoform substitution
+or Q4 whole-database scan. Withdrawn earlier claim that Q4's 'list' requires full
+pagination; existing first-10 bound is retained and explicit.
+
+Official docs identify High-/Med-Quality Pocket as DrugEBIlity computational
+assessments/predicted pockets. Physical-known pocket predicate remains unbound.
+Native baseline expression includes healthy RNA/protein data and native units;
+high specificity is not high abundance, no high-abundance cutoff invented.
+These conditions block new Q4/Q6 original runs; source/filter components only.
+
+Source smoke found a precise baseline pagination defect: index 1 shifts one row
+(499/500 overlap), not one page. Preserved pre-fix code/raw responses, switched
+this endpoint to cumulative rowOffset, offline tested and retested only that
+component. 1460 PTPN11 native rows / 4 assay-source-unit groups pass provenance;
+generic publication smoke returned 20/327 records. Final real-response offline
+replay passes, with no extra APIs.
+
+Exactly one frozen fresh original Q3 and Q5 each with their own human PDAC
+context: Q3 225.204s, 3 NIM/4 source calls; Q5 54.002s, 1 NIM/4 source calls.
+Both blocked_at_execution, zero actual publication search / organizer / followup
+calls. Q3 still attempts unresolved isoform DB join and omits native disease
+upstream for literature; Q5 combines target resolution, so CLDN18.2 failure
+blocks literature despite PDAC native ID/name success. No manual Plan fix or
+partial delivery; stop further same-root API/prompt retries.
+
+Frozen original-workflow version 779b4f99fb71... passed 408 tests. After live ended,
+fixed observed catalog/preflight parity for datasource_scores and human-scope
+native resolution, plus annotation entity binding. Final 6cd6b1a8c4fb... passes
+411 tests / 8.57s and true-response offline replay; no original reruns on final
+version. Totals: 23 source probes/wrappers + 4 NIM (web documentation research
+separate); fresh-workflow wall sum 279.206s. No token usage estimate.
+
+Report: docs/GTC_CAPABILITY_IMPLEMENTATION_20261110.md. Artifacts:
+outputs/gtc_capability_implementation_20261110/. History/frozen 0/6 unchanged;
+no complete new original-question pass, no live organizer classification proof,
+poster/Qwen remain stopped.
+
+## 2026-11-10 offline capability inventory; Q3/Q4/Q5 scope confirmed, no reruns
+
+User explicitly confirmed each of Q3/Q4/Q5's Chinese disease mentions means
+PDAC / MONDO_0005184, preserving CLDN18.2 and all original conditions. Saved
+separate prospective contexts (run_id null), relayed confirmation/date records;
+no failure outputs overwritten, source identity must still be freshly verified
+in any future authorized run. Original verbatim user Q/A/timestamp was not
+provided, so records identify the relay and local recording time explicitly.
+
+Offline only: zero model/source API calls, production changes or new tests.
+Found a saved isoform-specific PDAC IHC abstract (PMID 42946432); generic Europe
+PMC transport exists, but runtime only binds safety/negative searches. Current
+target resolver is gene-level; entity schema accepts CLDN18.2 text but lacks
+isoform scope/mapping semantics. Gene evidence must remain separate. One abstract
+does not supply canonical isoform mapping or comparative evidence distribution;
+saved metadata flags the full text as subscription-only, not retrieved.
+
+Saved native SM tractability includes High-/Med-Quality Pocket and Structure
+with Ligand flags. Definitions/structural IDs/coordinates are absent; no physical
+pocket acceptance predicate proposed as already justified. Numeric gt 0.7 filter
+has a minimal existing-architecture plan, not implemented; complete Q4 additionally
+needs pagination/intersection and semantically sufficient pocket evidence.
+Saved Target schema has baselineExpression(page), so Q6 is missing operation,
+native child-schema/unit proof and preparation/coverage mapping, not proof that
+Open Targets has no expression data. Do not infer units or use literature hits
+as completed expression retrieval. Q5 ChEMBL timeout remains a separate external
+technical incident, not a user-scope decision.
+
+Short decision table: docs/GTC_OFFLINE_CAPABILITY_PLAN_20261110.md. Contexts and
+offline evidence: outputs/gtc_remaining_offline_capability_review_20261109/.
+No new workflows until capability/method decisions; original scientific history
+unchanged, poster/Qwen remain stopped.
+
+## 2026-11-09 original Q3-Q6: all four fresh tests executed, workflows incomplete
+
+User explicitly authorized the remaining four original questions. Ran exactly
+one fresh workflow each, same frozen source manifest f64d9997fb24... as human-
+confirmed Q2, with no human context passed to any of Q3-Q6. New run/messages/
+directories per question; code hashes unchanged before/after every question and
+at batch end. Original questions and frozen scientific criteria unchanged.
+
+Per-question workflow wall time sum 435.118 s (~7m15s), 7 NIM and 26 source
+wrappers (25 successful Open Targets, one ChEMBL ReadTimeout). Q3/Q4/Q5 each
+passed Planner on first attempt, then blocked_at_execution: Q3 57.152s/8 sources,
+Q4 75.139s/4 sources, Q5 119.482s/14 sources. Q3 and Q5 cannot verify CLDN18.2
+from CLDN18 gene identity; disease scope unresolved/ambiguous without new human
+confirmation. Q5 verifies KRAS identity and tractability, but independent drug
+step also errors on a 30s ChEMBL timeout; raw request/error retained, no response
+body to save. Q4 additionally leaves >0.7/intersection as prose, with no runtime
+filter, and describes all targets despite top-10 executor bounds. These remain
+necessary parameter/capability gaps even if disease scope is later confirmed.
+
+Q6 183.345s/4 NIM, blocked_at_planner: normal-tissue expression operation is
+unimplemented; deletion/replacement attempts rejected (2 and 4), empty patch
+rejected (3). Zero sources. All four have zero organizer/followup calls: not
+organizer failures, no partial branch delivery, no full research answers.
+
+No production changes, new unit-test runs, prompt/rule/API reruns, disease/isoform
+substitutions, Qwen or poster. Human items collected once in report: independent
+disease scope for Q3-Q5, isoform-specific evidence for Q3/Q5, executable threshold/
+pocket conditions for Q4, expression capability for Q6. A name confirmation alone
+does not implement missing capabilities. Historical 0/6/frozen quality preserved.
+
+Report includes current six-question table across selected fresh runs: Q1 uses
+older V0 / 6e67e7fd8290... without later human context; Q2 V1 with explicit A;
+Q3-Q6 V1 without A. This is not a single controlled six-question comparison or
+new aggregate quality score. Report: docs/GTC_REMAINING_FOUR_20261109.md.
+Artifacts: outputs/gtc_remaining_q3_q6_20261109/.
+
+## 2026-11-09 human-confirmed original Q2: bounded full workflow completed
+
+User explicitly answered A to confirm the entire original Q2, including the
+Chinese cancer mention, means PDAC / MONDO_0005184. Added minimal generic
+question/run-scoped human entity context after finding no existing usable
+interface. Original question and approval Q/A remain separate; same Planner
+generates Plan, Python checks/binds only confirmed literal mentions, and source
+still freshly verifies native ID/name. No disease dictionary, fixed biomedical
+prompt example, manual Plan, branch deletion or cross-question evidence reuse.
+
+Offline regression: 395 passed / 7.71 s (10 new cases). Exactly one fresh
+original-Q2 workflow completed references_validated in 1352.990 s (22m33s):
+1 Planner call (171.934 s), all 6 execution steps successful / 34 source wrappers
+(32 Open Targets + 2 ChEMBL, 86.418 s), 11 initial organizer calls plus 3 same-run
+cache-driven reorganizations. Total 15 NIM / 34 source wrappers; one followup
+round finished with 5 already_collected requests, 3 unmapped and zero new source
+calls. No internal Planner repair or second workflow. Frozen code hashes match.
+
+Source identity response is freshly MONDO_0005184 / pancreatic ductal
+adenocarcinoma. All 183 prepared records belong to the new run and source
+integrity/reference reconstruction passed, with zero automated/source check
+failures. No observed major scope-binding/native-ID/isolation/source-alignment
+error in this bounded run; full semantic/scientific correctness is not certified.
+All 11 research verification statuses remain needs_review. Initial flags 8,
+final flags 3; disappearance of five after cache reuse does not resolve the
+retained clinical-stage/empty-result uncertainties because no source data was
+added. Initial groups/decisions and unmapped requests remain preserved.
+
+This is a human-confirmed independent engineering workflow test, not a blind
+six-question rerating or automatic cross-language success. Original frozen
+scientific criteria/history remain unchanged. No partial-delivery workaround,
+poster, Qwen, other five questions or extra API batches. Report:
+docs/GTC_HUMAN_CONFIRMED_Q2_20261109.md. Artifacts:
+outputs/gtc_human_confirmed_q2_20261109/.
+
+## 2026-11-09 cross-language search candidates: scope unresolved, stopped
+
+After explicit renewed authorization for a concrete method, added per-entity
+search_candidates (text/generation_basis) from the same Planner output, separate
+from literal mention and unverified ID/canonical_name. Executor records candidate
+generation, native identity proof, definition/hierarchy and scope_status
+separately, without changing run_query's all-steps-success gate. Attribution
+correction: the final scope gate only compares literal_names against source
+_identity_alias_terms for normalized exact matches. Description/parents/ancestors
+are saved but do not participate in semantic scope judgment.
+
+Offline regression: 385 passed / 7.77 s (10 new cases). One minimal identity-only
+live question generated candidates in one Planner call. Initial source lookup
+hit a GraphQL parents sub-selection error; fixed that technical contract and
+replayed the unchanged saved Plan once with no model call. Totals: 1 NIM,
+11 source wrappers including schema precheck, zero organizer / fresh original Q2.
+
+Source verified English MONDO_0021040 pancreatic neoplasm, whose definition
+includes benign or malignant neoplasms. It did not establish equivalence to the
+Chinese cancer mention. The direct runtime rejection was the absence of an exact
+original-Chinese name/alias, not automatic recognition of the benign/malignant
+scope difference; that difference is a post-run human review risk supported by
+the saved definition. Even a fully correct English candidate still necessarily
+gets needs_review when the source lacks the original-Chinese exact alias. Search
+candidates have therefore not established a cross-language acceptance basis;
+this is not purely a model failure or something candidate regeneration alone
+can solve. The 385 tests verify implementation paths and rejection behavior,
+not a solution to cross-language resolution. Original Chinese remains unresolved / needs_review;
+execution incomplete. No false Chinese identity promotion was observed, but the
+complete specified engineering workflow is not accepted. This method's rule/API
+loop is stopped at that recurring scope blocker. No partial delivery workaround,
+poster, Qwen or six-question batch; historical scientific criteria/0 remain
+unchanged. Report: docs/GTC_CROSSLANGUAGE_CANDIDATES_20261109.md.
+
+## 2026-11-09 stopped repeated language-identity repair/testing loop
+
+Per the user's instruction to stop when similar unresolved problems keep
+recurring, this repair/live-test loop is **stopped**. Keep all validated generic
+changes and historical artifacts. No further prompt/rule changes, API batches,
+partial-delivery implementation, question rewriting or forced removal of the
+Chinese branch. Poster, Qwen and fresh six-question batches remain stopped.
+
+Current state: literal-name preservation, association-scope references and PDAC
+native identity verification progressed; the valid PDAC branch acquired its
+source material. Chinese cross-language identity remains unresolved, the full Q2
+workflow is incomplete, and organizer was not executed. Partial organization is
+only a separately discussed delivery option; it would not resolve Chinese
+identity or increase the count of complete successes.
+
+Resume only after deciding a concrete, verifiable new method and its capability
+scope, rather than another prompt variation and retry. This closeout adds no
+code change, test or model/source request. See the stop note in
+docs/GTC_ENTITY_HANDOFF_FIX_20261109.md.
+
+## 2026-11-09 literal entity handoff fix and one fresh Q2 result
+
+Four-state appendix: docs/GTC_DECISION_APPENDIX_20261109.md. Original confirmed
+full passes remain 0, which does not mean six proved quality failures; unrun
+organization is not an organizer failure.
+
+After renewed authorization, replaced overbroad bilingual/entity merging prompt
+with shared contiguous-alias versus distinct-scope policy. Grounding repair can
+split literal entities and rebind only affected entity_refs/descriptions; wrong
+entities remain removable, other step fields remain protected. Python supplies
+literal occurrence context; no new QueryManifest/offset schema, disease dictionary
+or biomedical few-shot. Saved old scope rejected the needed split; new scope
+accepts it offline. Full regression **375 passed / 10.63 s**, including eight
+synthetic handoff/permission cases, not claims of model ability.
+
+One fresh original Q2: 102.653 s, 1 Planner/NIM, 36 source wrapper calls. The
+initial Plan preserves Chinese and PDAC separately, correctly binds association
+to PDAC, and source-verifies PDAC via exact native alias. Six of seven steps
+complete, including PDAC acquisition/inventory/ranking. Independent Chinese
+resolution still fails; global execution incomplete triggers run_query's existing
+early return before organization. No organizer or second workflow was run.
+This is progress in handoff/verified source acquisition, not full Q2 success.
+Whether to deliver explicitly incomplete partial organization is a separate
+behavior/use decision, proposed but not implemented. Poster/Qwen remain paused.
+
+Report: docs/GTC_ENTITY_HANDOFF_FIX_20261109.md. Artifacts:
+outputs/gtc_entity_handoff_fix_20261109/.
+
+## 2026-11-09 isolation audit and same-standard PDAC review
+
+Audited the saved six fresh runs: six distinct execution run IDs, no other full
+question in each first Planner payload, no cross-question snapshot intersection,
+and Q1 organization/context/cache source IDs remain in its own run. Only Q1
+reached organization in that batch; this is not evidence of six complete live
+organization tests. Same-query target groups may share their run's cached data;
+different questions may not. Shared SDK client and schema-only introspection
+cache do not carry evidence between these runs.
+
+Same-standard PDAC comparison: 11/8 fresh, six-batch Q1 fresh and coverage-only
+reorganization all resolved MONDO_0005184 and had references_validated status.
+All 35 saved native responses are byte-equivalent under canonical JSON hashing;
+the first two have identical hashes for all ten originally recorded core source
+files and the same model parameters. 11/8 used case acceptance feedback; later
+fresh Q1 did not; coverage_q1 is not a new fresh run. There is no evidence that
+the same PDAC resolver regressed. Bounded target material stays supported;
+packet-local invisibility must not be overclaimed as a proved global factual
+falsehood, nor normal truncation/queried-empty automatically scored as failure.
+Per-criterion gap scope/proof and original-question acceptance remain separate.
+Historical 0/6 is retained, not interpreted as model quality zero.
+
+Offline synthetic counterexamples exposed boundary validation gaps, not observed
+historical contamination. Added run-envelope checks before followup/model input
+and run-scoped cache matching. Normal two fresh synthetic queries sharing one
+client stay isolated. Full suite **367 passed / 10.77 s**, after preserving the
+pre-fix four failing rejection cases. No new model/source API calls, poster work
+or six-question batch. Q2 handoff and Q3-Q6 known capability gaps remain; the
+audit lists expected blockers before any further fresh API spend.
+
+Report: docs/GTC_ISOLATION_PDAC_AUDIT_20261109.md. Evidence/diffs/source snapshot:
+outputs/gtc_isolation_pdac_audit_20261109/.
+
+## 2026-11-09 field-reference contract review and entity handoff trace
+
+Coverage now exposes field IDs from existing native evidence units; Python maps
+them to record-relative pointers. Legacy unresolvable positions without a known
+field contract are unverified/invalid references, not evidence of absent fields.
+Collection partial/queried-empty status remains independent; null, false, zero,
+empty containers and proven absent fields are distinct observations.
+
+Exact saved 11-flag replay: 7 missing_or_partial -> unverified field reference,
+2 -> no returned records (reference unverified), 2 unspecified unchanged.
+Zero collection/cache decision changes; original 29 cache candidates unchanged.
+One saved TOP1 group live: 113.417 s, 1 NIM/0 new sources, valid field IDs resolve
+to /datasourceScores and /action_type; both collections remain partial. Field
+position passed, selection relevance and scientific completeness remain pending.
+No extra cache reorganization or Q2 live run. Full suite **359 passed / 8.63 s**.
+
+Saved Q2 trace proves model repair dropped the separate English mention; actual
+normalization did not remove it. Existing separate entities can transport both
+names (offline fixture: Chinese unresolved, PDAC verified, no synonym merge).
+Reliable automatic candidate/scope linkage needs an explicit contract; source
+span/search-candidate proposal delivered without changing Planner/Manifest or
+lowering source identity checks. Original six full-quality result remains 0/6.
+Details: docs/GTC_FIELD_HANDOFF_REVIEW_20261109.md; artifacts:
+outputs/gtc_field_contract_20261109/.
+
+## 2026-11-09 generic coverage and source-alias repairs
+
+Added native execution coverage references distinguishing collected elsewhere,
+partial/truncated, queried-empty, errors and unexecuted operations. Original gap
+prose and typed decisions are retained; exact cached snapshots reuse the existing
+one-round context/reorganization path. No keyword gap deletion or separate judge.
+Q1 saved-execution reorganization: 572.503 s, 12 NIM, zero new source calls;
+11 groups references validated, 29 snapshots reused in one group. Final 11 flags
+classify as 9 partial and 2 queried-empty, with no observed prior TOP1/POLE/POLD1
+cross-packet false gap in this batch. Native-record pointer selection still needs
+review; this is not new end-to-end or full scientific acceptance.
+
+Shared exact source-alias verification now serves standalone and V2 resolvers.
+Official native identities confirm PDAC, SHP2 and FAK aliases; CLDN18.2 is not
+silently mapped to CLDN18. Q2 PDAC resolver replay and Q6 SHP2/FAK resolver-only
+replay pass with cached native responses. One fresh Q2 run still fails: repaired
+Planner selected only the Chinese disease mention, source search returns zero
+candidates; 77.952 s, 2 NIM, 1 source call, no organizer. No second batch started.
+
+Full offline suite: **346 passed in 7.16 s**. Round total: 14 NIM and 17 new source
+wrapper calls (16 official schema/alias probes + 1 Q2); no Q1 source refresh.
+Per-batch source hashes stayed fixed. Original six-question full quality result
+remains **0/6**. No general filters, tissue/isoform sources, Agent2 inference,
+Qwen comparison or poster added. Existing free-text requirements cannot establish
+first-Plan coverage; a minimal typed requirement/binding contract is proposed,
+not implemented. Details: docs/GTC_GENERIC_REPAIRS_20261109.md.
+
+## 2026-11-09 six-question hosted diagnostic and repair regression
+
+Frozen six original questions and minimum delivery criteria before production
+`run_query`; no per-question rubric/answers supplied to Planner. Initial connected
+batch: generic first-pass Planner 2/6, organization delivery 1/6, complete
+minimum-quality delivery **0/6**. Total 1096.052 s, 22 NIM calls (11 planning,
+11 organization), 44 source wrapper calls, zero real supplementation. Connection-
+restricted attempts are retained separately (24 APIConnectionError attempts).
+
+Q1 returned native PDAC material and valid references but retained eight unmapped
+flags including cross-packet false gaps. Q2/Q3/Q5 stopped at alias/Chinese/isoform
+resolution; Q4/Q6 additionally exposed the same generic defect: repair removed
+unimplemented filtering/tissue-expression requirements, then passed runtime checks.
+Do not count those Plans as research-quality successes.
+
+Added a scoped runtime repair regression check preserving unresolved operations
+instead of deleting/substituting them to pass. Exact captured Q4/Q6 deletion
+patches now fail in offline replay. Full offline suite **323 passed in 5.96 s**
+(baseline 316 passed in 5.53 s). This does not validate arbitrary first-Plan
+requirement coverage. Live Q4/Q6 retests and limits are recorded separately in
+docs/GTC_SIX_DIAGNOSTIC_20261109.md; source snapshots and hashes are preserved.
+Retest Q4: 43.919 s, 1 NIM/1 source call; first Plan still leaves filtering as
+text-only post-processing, then resolution blocks. Retest Q6: 309.012 s, 4 NIM/
+0 source calls; unavailable requirements retained, blocked at Planner. The new
+check rejected a deletion on live attempt 3. Neither retest meets delivery quality.
+Connected original+retest total: 1448.983 s, 27 NIM, 45 source wrapper calls.
+No new filtering/tissue/isoform source capability, Agent2 inference, poster or
+Qwen comparison was added. Cross-group false gaps remain unresolved.
+
+Artifacts: outputs/gtc_six_diagnostic_20261109_network/ (original six),
+outputs/gtc_six_diagnostic_20261109_repaired/ (affected-question retest and replay).
+
+## 2026-11-08 executable hosted workflow: completed with unresolved source gaps
+
+Implemented shared Planner/executor capability checks, native-ID evidence inventory,
+distinct native Open Targets drug counts, and executable ranking. Undefined
+tractability_score is rejected; native modality/label/value is retained. New
+`agent.py run-query` connects hosted natural-language planning to execution,
+organization and existing bounded follow-up. Plan-only research mode is unchanged.
+
+Fresh original PDAC question: 2 Planner calls (one acceptance-guided repair),
+6 successful steps, 35 database calls, 11 organized groups, 430.965 seconds total.
+All groups passed reference checks; no manual Plan editing. This is not a
+first-pass success or expert scientific approval. Five gaps remain unmapped:
+Open Targets/ChEMBL truncation and missing target-drug material. No supplemental
+network call occurred in this run. Earlier exact-PMID follow-up success remains
+a separate fixture, not evidence that this PDAC run supplemented its gaps.
+
+Artifacts: outputs/gtc_complete_workflow_20261108/. Details and CLI:
+docs/GTC_EXECUTABLE_WORKFLOW.md. Offline suite: **316 passed in 5.88 seconds**.
+Qwen comparison has not been executed. Historical failure below is preserved.
+
+## 2026-11-08 fresh natural-language end-to-end test (failed at execution boundary)
+
+User requested one full-architecture test and a Qwen comparison methodology.
+Fresh hosted-NIM run of the original PDAC therapeutic-target question: Planner
+passed schema, existing operation rules and case acceptance on its first call,
+27.531 s (maximum four repair attempts allowed, none used). Generated Plan was
+not manually edited. Executor preflight rejected stratify_target_evidence_layers
+(unimplemented) and rank_targets secondary known_drug_count/tractability_score
+(no executable native-score binding). **0 database calls; organization/follow-up
+not run. End-to-end completion 0/1**, total 27.634 s. This is a catalog/executor
+contract gap, not evidence that the complete architecture has passed.
+
+Artifacts, original prompts/response/Plan/settings and source hashes:
+outputs/architecture_e2e_20261108/. No production behavior was changed for the test.
+Actual cost: one NIM call; Qwen was not started. Local settings read as qwen3:14b,
+8192 context, 4096 generation limit, temperature 0. Model digest/quantization and
+hardware must be captured before a formal new baseline run.
+
+docs/GTC_QWEN_COMPARISON_PLAN.md proposes controlled current-code model comparison,
+separate deployment comparison, stage-specific denominators, independent evidence
+selection and cache/follow-up metrics, fixed snapshots and a small paired pilot.
+Verified existing split is 12 development + 6 internal_holdout; historical old-code
+Qwen results are not a causal model comparison. No new Qwen measurements claimed.
+
+## 2026-11-08 conditional automatic follow-up connected
+
+Existing organization CLI routes now continue through `automatic_followup.py`:
+source-/question-grounded NCT, PMID, PMCID and cursor candidates -> organizer
+selects optional followup_request_id -> Python checks all current-run records
+and deduplicates -> exact lookup or one same-query page -> source-linked context
+-> re-organize only affected groups. No guessed IDs, new free-form queries,
+hidden retries, or second supplemental round. Unmapped/failed/exhausted gaps stay
+visible. Cached material is reused rather than fetched again.
+
+Preserves initial results, original source pointers, request-to-flag links,
+supplemental raw calls, new snapshot IDs, final organization and verification.
+Explicit not_found/unavailable/error remain distinct. Full-text XML passes through
+the same source bridge, but live full-text success remains unverified.
+
+Live cached NCT01767311 fixture -> missing PMID40042496 abstract -> real Europe PMC
+lookup -> final native abstract/citation selection, zero remaining flags. Two NIM
+calls (23.375 s, 9.000 s) plus one source lookup; no repeated trial request. This
+tests the follow-up path, not fresh Planner generation or broad model quality.
+Artifacts: outputs/automatic_followup_20261108/. Semantic review stays needs_review;
+reference validity is not expert approval. See docs/AUTOMATIC_FOLLOWUP.md.
+Full offline suite: **303 passed in 5.24 s**, including existing saved-response
+compatibility and the new bounded follow-up integration cases.
+
+## 2026-11-08 tool execution -> evidence organization connected
+
+`execution_organization.py` converts four-source native execution responses into
+the existing source_material_v2 organizer input, verifies copied values/URLs/
+timestamps/call IDs/pointers, invokes hosted NIM once per group and runs existing
+source verification. CLI: `execute-plan --organize` or `organize-evidence
+--execution ... --output ...` for saved execution without re-fetching. Original
+execution, prepared material, raw model results and verification remain traceable.
+
+Native Open Targets target IDs now join association/drugs/tractability into one
+organization packet; other source groups remain separate. Full prior PDAC data:
+223 native records, 13 groups prepared offline (not 13 live model evaluations).
+Live small PDAC–KRAS case: 4 source calls, three organizer iterations using 5 NIM
+calls total. First call-level packets caused false cross-packet gaps; prompt-only
+revision still left one. Final target-grouped v3: one call, 14.938 s, expected
+source fields selected, zero gaps, reference checks pass. Semantic verification
+still needs_review; do not call this expert approval or broad model robustness.
+Artifacts: `outputs/plan_organization_20261108/`, especially organization_v3.json
+and four_sources_v3.preparation.json. See docs/EXECUTION_ORGANIZATION.md.
+Final offline suite: **288 passed in 5.51 s**; existing saved-output compatibility
+also passes. No API keys or model defaults changed.
+
+Remaining: global gap reconciliation / automatic supplementation, unsupported
+Plan analysis operations, and broad multi-source model quality validation.
+
+## 2026-11-08 Plan -> tools execution bindings
+
+Added `plan_execution.py` and `agent.py execute-plan --plan ... --output ...`.
+Supported V2 operations now resolve identities, discover targets, query exact
+pairs/scores, retrieve target drugs/tractability, search trials/literature, and
+rank retrieved association scores. Four-source mappings use verified upstream
+IDs, native UniProt/ChEMBL component mappings and bounded source search calls.
+Each call saves arguments, source URL, raw response and timestamps; downstream
+errors block dependent steps without inventing empty evidence. Unsupported source,
+operation, filter, aggregation or ranking fails before network calls.
+
+Full suite: **277 passed in 5.06 s**, including 17 new executor tests and PAI-1
+exact-ID regression. Final CLI live fixture: **6/6 steps, 37 calls, 20.43 s**,
+no model requests. PDAC resolves to MONDO_0005184; 10 targets, native drug and
+tractability records, ChEMBL 20/126 mechanism records (mapping also truncated),
+ClinicalTrials.gov 20/704, Europe PMC safety-topic candidate documents 20/21599.
+Artifacts: `outputs/plan_execution_20261108/plan.json`, `execution_v2.json`;
+first-run output retained. Fixture is manually authored, not a Planner benchmark.
+
+This completes the supported source-execution layer, not arbitrary operation-table
+semantics or the GTC end-to-end flow. Free-text stratification/custom filters and
+ranking remain unsupported; existing full PDAC v4 still cannot execute unchanged.
+Organizer input conversion and automatic gap-to-follow-up orchestration remain
+separate work. Exact NCT/PMID/full text are still separate follow-up adapters.
+See `docs/PLAN_TOOL_EXECUTION.md` for bindings and limitations.
+
+## 2026-11-08 ClinicalTrials.gov / Europe PMC callable source tools
+
+User requested both sources support their relevant operation needs. Confirmed
+first-page 20/source/operation, Europe PMC metadata+abstract+full-text links,
+relevance first with no default year restriction; full text only when needed.
+Implemented bounded search and exact PMID lookup in query_europepmc.py, optional
+PMCID XML retrieval, and bounded search in query_clinicaltrials.py. Registered
+search/exact/full-text wrappers in DISEASE_TARGET_TOOLS for the existing worker.
+Planner remains tool-free; V2 execution/compiler and organizer integration remain
+pending. One page per adapter call; cumulative operation budgets require the
+pending executor, not merely tool registration.
+
+Offline suite: **260 passed in 5.42 s**. Live study search returned 20/792 and a
+continuation token; NCT01767311 exact lookup succeeded. Literature search returned
+20/16725 and a cursor; PMID33865446 core lookup succeeded. Two publicly marked OA
+full-text requests (PMC8053280, PMC13539521) returned HTTP 500; both errors saved,
+full-text live success remains unverified. No model calls or automatic pagination.
+Initial live launch was blocked by approval-review usage limit; user continuation
+then succeeded through normal approval. See docs/SOURCE_TOOL_CAPABILITIES.md and
+outputs/source_tools_20261108/ for contracts, operation boundaries and evidence.
+
+## 2026-11-08 GTC scope corrected by user
+
+GTC must demonstrate natural language -> Plan -> automatic tools -> organization
+-> necessary automatic follow-up -> updated final delivery, within Agent 1.
+Do not substitute the previously narrowed organizer-only scope. Current component
+tests are not end-to-end results. Poster production stays deferred. Detailed
+acceptance boundary is recorded at the top of docs/GTC_SUBMISSION_DRAFT.md.
+Implementation remains incomplete: V2 execution mapping and organizer-to-follow-up
+integration are missing; source adapters must actually supply declared operation
+outputs. Follow-up is conditional and respects the existing one-round policy.
+
+## 2026-11-07 study-subject linkage repair and live revision batch
+
+Active organizer contract is now `source_material_v2`. Python builds NCT study
+subjects from native Open Targets/registry locator fields, narrowing by explicit
+study IDs in the original question. A unique subject is inherited by gaps;
+multiple subjects require subject_ref. Python attaches existing locator IDs,
+independently of whether missing_material repeats the NCT. Explicit conflicting
+study locator selections are rejected. A requested but uncollected study retains
+an empty locator list, never inheriting another study. No automatic retrieval is
+added; this is NCT study linkage, not a general entity resolver. Historical v1
+responses remain validated under their original contract.
+
+Changed evidence_selection/preparation, run_nim_evidence and verification; updated
+architecture/preparation documentation. Offline suite **242 passed in 5.40 s**,
+including all three real empty-link failures, mixed studies, unknown/conflicting
+subjects and absent sources. Original responses are not changed.
+
+Six new frozen NIM calls under `outputs/gtc_pilot_subjects_v2_20261107`:
+direct applicable gap links **3/3**, versus baseline 0/3; required references 6/6;
+requested outcome exact in 3/3 result-bearing runs; all copied values match
+snapshots in 6/6. Strict minimal-set agreement 5/6. Median stream latency 25.867 s,
+range 13.437–70.359 s. No hidden retries or retrieval calls. Code hashes remained
+unchanged during the batch. See engineering_review.json for raw/assembled links.
+
+The requested linkage defect passes this scoped check. Full protocol does not:
+results_2 overselected metadata and described the absence of the result in Open
+Targets as a gap even though the registry result was supplied and selected.
+This remaining packet-vs-source completeness issue is separate from provenance
+linkage. Existing Open Targets field-collection warnings remain needs_review.
+Baseline artifacts are unchanged. No poster work started.
+
+## 2026-11-07 GTC scope freeze and six-call evidence-organizer pilot
+
+Current priority is GTC submission only. User requested completing the scope
+and fixed evaluation first, deferring poster/material production. Documented
+scope and protocol in `docs/GTC_EVALUATION_PROTOCOL.md`; final pilot report in
+`docs/GTC_PILOT_RESULTS.md`. No production implementation changes in this batch.
+
+Two frozen views of NCT01767311, three repetitions each, six NIM calls, no SDK
+retry or retrieval. Inputs, hashes, responses and reviews are saved under
+`outputs/gtc_pilot_20261107`. All six complete and preserve requested references;
+all three result-bearing runs select and exactly retain Month 12 ADCOMS. Strict
+minimal-set agreement is 4/6 (two runs add contextual source units). Missing-result
+descriptions are correct in 3/3 reference-only runs, but direct gap source links
+fail in 3/3: model IDs empty and no explicit identifier in the gap prose.
+The deterministic explicit-ID fallback consequently adds no links.
+
+Median API stream latency 20.688 s, range 11.703–34.047 s. Engineering review
+compares all selected values to saved raw snapshots. Existing collection warnings
+remain. Evaluation complete, overall protocol not passed. This is a repeated
+development case, not general accuracy or NVIDIA-vs-other-model performance.
+No poster work started. Do not describe source-link fallback as generally solved;
+the earlier successful replay used an explicitly named NCT absent in this batch.
+
+## 2026-11-07 focused follow-up: responsibility boundary only
+
+Completed the first architecture-review action only. The current natural-language
+Planner prompt and `stratify_target_evidence_layers` description now assign
+Agent 1 source-grounded evidence organization and Agent 2 scientific sufficiency,
+strength, efficacy and causality assessment. Evidence dimensions may overlap;
+combining drug and tractability records does not justify a highest-support tier.
+Positive/negative/inconclusive labels must be explicitly source-reported;
+otherwise retain native observations without a scientific verdict. Source-based
+sorting remains allowed under existing data/operation requirements.
+
+Preserved operation names, `target_translation_layer`, output schemas, validator
+decisions and tool behavior. Updated `docs/ARCHITECTURE.md` and the prompt/catalog
+regression check. Full offline suite: **236 passed in 5.89 seconds**. No NIM call
+or retrieval was made; model compliance with this latest wording is unverified.
+The v4 Plan remains failed. Tool-contract alignment, acceptance redesign and
+feedback-driven live repair tests are still pending, outside this focused change.
+
+Latest implementation update: 2026-11-07, Agent 1 source-material handoff
+(details in the dated entry below).
+
 Last framework confirmation: 2026-09-15
 
 ## Canonical source directory
@@ -882,3 +2197,498 @@ Four regression tests cover direction resolution, reduced context, adaptive
 retry feedback, and repeated-failure termination. The complete suite now passes
 150 tests in 1.73 seconds, with only the existing harmless pytest cache warning.
 The revised dependency prompt has not yet been tested with the real model.
+
+## 2026-11-06 structured evidence and single-study supplemental lookup
+
+At the user's request, the first real-data structured-output/follow-up case is
+implemented. `evidence_followup.py` defines an experimental `0.1` envelope for
+source snapshots, directly copied source-field facts (`claims`), collection gaps
+(`review_flags`), and an exact-ID supplemental request. Snapshot/field references
+are validated against the raw source values. This is the deterministic factual
+baseline, not the model-based grouped organizer or a finalized scientific
+taxonomy. No numerical confidence is generated.
+
+`query_clinicaltrials.py` and `tools/clinicaltrials_tools.py` fetch one study by
+NCT ID, preserve its complete raw response and provenance, check response ID,
+and distinguish error/not-found/partial/successful collection. They are not
+automatically registered in the Planner or Supervisor. Existing JSON contracts
+and tools are unchanged; V2 execution, NIM, Parquet/DuckDB, and pruning remain
+unimplemented by this change.
+
+The live case uses saved Alzheimer/APP evidence
+`6631aff5404c8963172da6ef343edcd5617b8c41` and `NCT04241068`. Supplemental
+retrieval returned `TERMINATED`, `Sponsor's Decision`, and last posted update
+`2025-02-21`. Detailed safety/efficacy causes remain unsupported by that text.
+The separately saved artifact
+`outputs/evidence_followup/APP_NCT04241068_20261106.json` contains two raw
+snapshots, eight facts, one resolved collection gap, and one completed request.
+Completed denotes requested field availability, not scientific sufficiency.
+The original evidence file is unchanged. Fourteen new offline regression checks
+bring the full suite to 164 passed in 1.53 seconds. The initial full run had
+nine temporary-directory setup errors; rerunning with a fresh workspace-local
+temporary directory resolved all of them. No LLM was invoked. Details and data
+contracts: `docs/EVIDENCE_FOLLOWUP_CASE.md`.
+
+## 2026-11-06 evidence organization: ready for model, no API invocation
+
+While NVIDIA account verification is blocked, the authorized offline preparation
+is complete in `evidence_preparation.py`. It consumes saved Agent1RunOutput JSON
+and an optional already-collected EvidenceFollowupCase. Every raw record and
+null field is preserved with source provenance. Records are grouped by source,
+datasource, disease, target, and drug label (case/whitespace normalization only,
+no synonym or chemical-identity inference). Explicit source disease/target IDs
+take precedence over the enclosing query context. Field presence is counted
+without converting collection gaps into negative scientific evidence.
+
+Saved supplemental snapshots must match their original records and run. Original
+and supplemental records remain distinct, with bidirectional context links.
+Each group receives complete system/user messages, a provisional claims and
+review_flags response schema, exact snapshot/JSON-Pointer references, and its
+serialized message byte count. The response-contract checker validates structure
+and reference existence/scope; it does not establish scientific entailment. No
+scientific taxonomy or numerical confidence has been approved by this change.
+
+Actual offline preparation of the APP run plus saved NCT04241068 supplement
+produced 144 snapshots (143 Open Targets + 1 ClinicalTrials.gov), 24 groups and
+24 model inputs. Largest serialized messages: 223715 bytes; this is not a token
+count or endpoint compatibility guarantee. Output:
+`outputs/evidence_preparation/APP_ready_for_model_20261106.json`.
+Persisted payloads were checked against their raw snapshots and source-field
+references. The original APP evidence SHA-256 remains unchanged.
+
+Thirteen added offline tests cover row/field preservation, grouping, source
+matching, failed supplementation, JSON Pointers, response reference scope, and
+CLI behavior without importing model code. Full suite: 177 passed in 3.20 seconds
+using a fresh workspace-local pytest temporary directory. No external retrieval
+or model call was made. No dependency or existing CLI behavior was changed.
+Instructions: `docs/EVIDENCE_PREPARATION.md`.
+
+Remaining: NVIDIA account/API access, actual model organization and semantic
+verification, model-result persistence/Parquet/DuckDB, and the separate V2 tool
+execution compiler. This milestone is explicitly `ready_for_model` with
+`model_invoked=false`, not completed synthesis or an Agent 2 handoff package.
+
+## 2026-11-06 NVIDIA NIM runner implemented; awaiting key entry/live execution
+
+The user reports a second NVIDIA account can obtain an API key. At the user's
+request, `run_nim_evidence.py` now connects the first prepared APP evidence group
+to the hosted `nvidia/nemotron-3-ultra-550b-a55b` endpoint using the official-style
+OpenAI-compatible SDK. `.env` and `.env.example` contain an empty NVIDIA_API_KEY
+entry; no real key was requested, printed, or inserted by the agent. Existing
+Ollama/Planner provider settings are unchanged.
+
+The runner retains the supplied example's generation parameters (temperature=1,
+top_p=0.95, max_tokens=16384, thinking enabled, streaming enabled), makes one
+selected-group request with SDK retries disabled, separates streamed reasoning
+from the final answer, validates JSON and source references, and saves output
+or failure diagnostics to `outputs/evidence_organization/APP_nim_group_1.json`.
+`references_validated` denotes structural/reference validity only. Incomplete
+generation and invalid answers are not promoted to structured evidence. The
+1200-second network-operation timeout is not a total streaming wall-clock limit.
+
+Added `openai>=1.0.0` to requirements and installed SDK 3.46.0 plus dependencies
+in the D-drive project venv. Nine new simulated-stream tests bring the suite to
+186 passed in 3.81 seconds. An additional real-SDK/local-MockTransport exercise
+confirmed request serialization and SSE parsing without any external request.
+`pip check` reports no broken requirements. No real NVIDIA model call or live
+model-quality test has run. Usage is documented in `docs/EVIDENCE_PREPARATION.md`;
+the user can fill the `.env` key and run `.venv\\Scripts\\python.exe run_nim_evidence.py`.
+
+## 2026-11-06 live NIM evidence tests and source-support reports
+
+The user filled the API key and authorized testing. An initial sandbox attempt
+failed with APIConnectionError; the same authorized request succeeded with
+network-enabled execution. No credentials were displayed or saved in diagnostics.
+Three actual model responses are preserved: LECANEMAB v1 (160.579s), LECANEMAB v2
+(378.094s), and saved NCT04241068 supplementation v2 (331.672s). No new database
+retrieval was made. All responses passed JSON and raw-field-reference existence
+checks; none passed the subsequent complete source-support review.
+
+`evidence_verification.py` now produces per-item reports with exact model wording,
+referenced raw values, provenance, collection warnings/count checks and explicit
+named source-support decisions. Missing decisions remain needs_review. Python
+recomputes group statistics rather than trusting cached summaries. This is not
+an automatic semantic judge or domain-expert/biomedical-truth certification.
+
+The first response contained wrong counts, a populated literature field cited as
+missing, populated direction fields listed as missing, and collection metadata
+wrongly cited as raw data. EvidencePreparation now supplies scalar-value counts;
+generic prompting assigns statistics to Python, limits claims to source
+observations, and narrows missing-data flags. The original preparation and model
+response remain preserved. New input: `APP_ready_for_model_v2_20261106.json`.
+Default NIM runner reads v2 and writes an initial .verification.json after each
+response, keeping unreviewed semantics pending.
+
+Named engineering reviews are stored beside each frozen response as .reviews.json
+and .verification.json. LECANEMAB v1: 1 supported, 6 unsupported, 3 needs_review;
+LECANEMAB v2: 7 supported, 1 unsupported, 3 needs_review. V2 counts improved, but
+the model still restated statistics and cited null warningMessage for a warning
+only present in collection metadata. This remaining citation-scope gap is not
+hidden by new case-specific rules.
+
+The supplementation response: 14 supported, 2 unsupported, 4 needs_review. It
+retained TERMINATED versus nonspecific Sponsor's Decision, but mistranslated TEAE
+as causally treatment-related and generalized a 5% threshold to all adverse-event
+data despite 299 seriousEvents entries, including rare events. These defects
+were found by explicit source review, not automatically detected by Python.
+Different response item sets and development-only source reviews do not establish
+overall accuracy, model superiority or generalization.
+
+Original APP evidence is unchanged. Current documented limits: raw-only citation
+format cannot directly cite collection metadata; prompt compliance is imperfect;
+semantic/terminology/condition review is not automated or expert-certified.
+Parquet/DuckDB and V2 tool execution remain separate unfinished work. See
+`docs/EVIDENCE_VERIFICATION.md` for results and report semantics.
+
+Final validation for this change: 198 tests passed in 8.42 seconds, including
+raw-statistics tampering and an integration check that automated source failure
+returns a nonzero CLI exit even when model JSON/references are valid. A zero exit
+denotes completed/reference-valid generation, not approval of pending semantics.
+No additional real model call followed these reporting/exit-code checks.
+
+## 2026-11-06 option A: separate model initial check plus source comparison
+
+The user selected A. `evidence_semantic_checker.py` now issues one separate NIM
+check against final candidate items and complete supplied source/context data,
+without the organizer's reasoning or reference-review answers. It validates
+exact once-only item coverage, reasons, group and source references, and binds
+the review to candidate_sha256. The same Nemotron weights are used with separate
+messages, not assumed to provide independent errors. No automatic rewrite,
+pruning, hidden retries, or new quality threshold was introduced.
+
+ModelEvidenceReference now supports raw_record and collection_metadata scopes.
+Metadata citations resolve the exact run/datasource of an allowed source anchor;
+ambiguous/missing collections fail instead of being guessed. Existing saved
+responses retain raw-record meaning. V3 preparation preserves prior artifacts:
+`outputs/evidence_preparation/APP_ready_for_model_v3_20261106.json`.
+
+`nim_inference.py` shares the existing streamed request implementation between
+organization and checking. The default runner now performs organization then
+one initial check after automated source checks, saves .semantic.json and an
+explicit model_initial .verification.json, and keeps source_comparison_pending
+true even when every model verdict says supported. Failed/incomplete checker
+responses cannot approve unreviewed items. Raw organization output and its
+pending baseline report are saved before the extra call.
+
+Two actual checker calls completed: LECANEMAB v1 in 448.235s and NCT04241068 v2
+in 279.984s. Both passed output-contract/reference checks. LECANEMAB identified
+2 of 6 known unsupported items (UNKNOWN and score counts), missing 4 including
+qualification/citation/missing-data errors. The clinical case labeled all 20
+items supported and missed both confirmed TEAE-causality and event-threshold
+scope errors. Its reasoning acknowledged rare seriousEvents without rejecting
+the original claim that such information was missing. Initial-check reports
+were not substituted for the original source-comparison judgments.
+
+The known-error development total was 2 identified / 8 targeted errors; this is
+not a population accuracy estimate, blinded benchmark, or expert gold standard.
+The implemented check is advisory and not reliable enough to approve semantics.
+No further model calls or expansion to all 24 groups were made after these two
+tests. Per-item comparisons and summary:
+`outputs/evidence_organization/semantic_checker_evaluation_20261106.json`.
+
+Full suite: 212 passed in 4.26s. Tests cover metadata scope, no answer/reasoning
+leakage, coverage/duplicate/cross-group checks, candidate binding, failure
+handling, two-call runner integration, and preserving pending source comparison
+despite all-supported model output. No dependency or API-key change was needed.
+Remaining quality gap is model false approval, not API connectivity or JSON.
+Details: `docs/SEMANTIC_CHECKER.md`.
+
+## 2026-11-06 remove the extra model check from the default workflow
+
+At the user's explicit request, `run_nim_evidence.py` no longer imports or calls
+the semantic-check model. The default path makes one organization request,
+performs Python checks, and saves the result plus a pending source-comparison
+report. No enable/disable setting was added. The experimental checker and its
+historical outputs remain preserved; metadata reference scopes and deterministic
+verification remain intact.
+
+An existing integration test now asserts exactly one SDK request and no new
+.semantic.json output. Unreviewed semantics keep source_comparison_pending=true
+instead of implying completion merely because the active method is source
+comparison. Complete offline suite: 212 passed in 4.43s. No live API request was
+made for this removal. The proposed finer-grained comparison design has not
+been implemented; the user requested an explanation of its purpose and limits.
+
+## 2026-11-06 source-linked evidence selection
+
+The normal organizer now accepts a research question and returns group-local
+evidence IDs plus interpretations. Python assembles exact source fields, matching
+snapshot counts, original trial outcomes with denominators and conditions, and
+source links. Missing-field IDs are checked against the scoped field state.
+Verification reassembles the output. Historical prose reports remain readable.
+One hosted organizer request per group; no model reviewer.
+
+Two live runs used explicit pilot questions and the existing saved APP evidence.
+Lecanemab took 51.328 s (44 selected units, 471 referenced source values);
+NCT04241068 took 112.079 s (11 units, 11 referenced source values). All selected
+values matched their source records or collection metadata. OT counts were
+also checked against matching rows. The model selected all seven Lecanemab
+stages and the five primary core-period trial outcomes, but its interpretations
+still exceeded the evidence, including ongoing-trial wording, publication support,
+the scope of the adverse-event threshold, and exclusion of safety-related
+reasons for stopping. Both failed targeted engineering wording review. Questions
+differed from the historical runs, so this is a regression comparison, not a
+controlled accuracy or speed benchmark. The reserved third case was not run.
+
+Per-case results and targeted reviews are in
+`outputs/evidence_organization/{lecanemab,NCT04241068}_source_selection_v1{,.verification,.source_comparison}.json`.
+Current prepared input: `outputs/evidence_preparation/APP_ready_for_selection_20261106.json`.
+Offline suite: 215 passed. Clinical sufficiency and generalization remain open.
+
+## 2026-11-06 interpretation prompt replay on the same two cases
+
+Changed the organizer's interpretation instructions only. The two live results
+matched their previous question, source run, group, model and generation settings.
+Each used one NIM request. Both responses were rejected; neither produced
+structured_output. The following observations refer to the saved raw responses:
+
+- Lecanemab (105.953 s): selected all seven stages and did not describe the
+  trials as ongoing. The first missing-field list wrongly included 46 populated
+  units, including E68 (evidenceDate = 2026-01-01). Still recited counts and
+  linked direction labels into an unsupported mechanism.
+- NCT04241068 (177.375 s): selected the five core-period primary outcomes but
+  invented group_id core_treatment_period_safety_results. Still extended a
+  frequency threshold across event types and ruled out a safety-related stop
+  from the sponsor category and participant withdrawals.
+
+Raw responses and Python checks are saved under
+`outputs/evidence_organization/{lecanemab,NCT04241068}_interpretation_pilot_2{,.verification}.json`.
+No retry, second reviewer or holdout request. Offline suite: 215 passed.
+One sample per prompt and case does not establish a difference in model accuracy.
+
+## 2026-11-06 evidence linked by research subquestion
+
+The normal organizer now returns question spans and group-local evidence IDs for
+direct observations and unresolved questions. Python binds the request to its group
+and assembles native fields, field states, counts and provenance. Model-written
+scientific conclusions do not enter the formal claims. Historical results retain
+their original reader. Current prepared input: `APP_ready_for_question_evidence_20261106.json`.
+
+Two offline examples use hand-assigned subsets of the previous raw selections.
+These demonstrated the output format and exposed a missing trial design citation.
+Acceptance criteria were written in `docs/EVIDENCE_SELECTION_PILOT.md` before live inference.
+One NIM request per case, same question, snapshots, model and generation settings:
+
+- Lecanemab, 80.609 s: all seven stages and target/direction annotations selected;
+  collection warning was relevant, but review_flags also included unrelated empty
+  fields (e.g. cases with qualifying variants). Failed relevance review.
+- NCT04241068, 147.281 s: all five core-period outcomes including denominators and
+  observation windows, plus design and registered stop reason. The causal question
+  received identical direct and pending links. The underlying stop rationale was
+  not flagged as unresolved. Failed coverage/placement review.
+
+Both assembled successfully. All 300 and 13 selected source-value references
+respectively matched the snapshots/collection metadata. Third case not invoked.
+Offline samples, live outputs and per-item reviews are under `outputs/evidence_organization`
+with suffixes `_question_evidence_offline.json`, `_question_evidence_v1.json` and
+`_question_evidence_v1.source_comparison.json`. Offline suite: 216 passed.
+
+## 2026-11-06 clarify the remaining question in a review flag
+
+Added optional `review_flags[].unresolved_question` while retaining the exact
+input span and evidence IDs. A stop-reason regression checks that a narrower
+question can be assembled, rejects that field in direct claims, and re-verifies
+the saved previous response. Offline suite: 217 passed.
+
+One hosted NCT04241068 replay used the same research question, group, source
+run, model and settings. It finished in 23.25 s with stop but appended a lone
+closing Markdown fence to the JSON. The production parser rejected the full
+response, and structured_output is null. No retry or parser change.
+For diagnosis only, decoding the complete JSON object before that suffix
+validated five claims and two flags against the group. The stop flag cited the
+registry reason, its limitations text and the Open Targets reason/category,
+and asked whether the safety results explain the sponsor decision. It did not
+rule out a safety motive. Both questions were English with declarative preambles;
+the causality flag also omitted the design unit. The trial has not passed full
+acceptance. Saved response and check: `outputs/evidence_organization/NCT04241068_unresolved_question_pilot{,.verification}.json`.
+
+## 2026-11-06 three repair rounds on the saved stop-reason case
+
+Three hosted requests, one per repair round. Same research question, snapshots,
+group, model and generation settings. No hidden retry or holdout inference.
+The parser now accepts a lone closing fence on its own line after one complete
+JSON object. Regression checks reject extra prose, multiple objects, arrays,
+incomplete JSON and repeated fences. Offline replay of the original raw response
+assembled five claims and two flags. Each round is saved separately under
+`outputs/evidence_organization/NCT04241068_repair_round_{1,2,3}.json`.
+
+| Round | Change | Live outcome against the case rubric |
+| --- | --- | --- |
+| 1 (26.156 s) | Parser, language of the question, attribution references | Valid assembly. Selected all five core outcomes and cited design and event definitions for causality. Stop fields present but the specific reason was not flagged. |
+| 2 (30.032 s) | Distinguish a recorded decision/category from its underlying rationale | Valid assembly, both issues flagged in Chinese. Stop question speculated about motives. The full-period event module was also linked as a direct core-period result. |
+| 3 (38.015 s) | Show native title/timeFrame in the catalog where available; constrain scope and speculative phrasing | Raw selection uses the five core outcomes for core results. Both flags present, but stop flag adds participant flow and focuses on safety causality. The model spliced nonadjacent words for its stop question_span. Strict validation rejected the official response. |
+
+After round 3 the field description was clarified to quote a shorter contiguous
+topic in coordinated questions. Offline diagnostic substitution of only the
+offending span with the literal 停試原因 assembled five claims and two flags;
+the saved live response remains rejected. This last instruction has not been
+live-tested. Case acceptance and model stability remain open.
+
+## 2026-11-06 question-ID binding and question-intent contrasts
+
+The active organizer and verifier use question_evidence_v2. The evidence input
+provides the original question without anchored Plan subquestions, so Python
+maps Q1 to the entire original string. Multiple items may select Q1. The verifier
+still reads historical span-based outputs. Offline replay of the previous failed
+compound response with only the anchors replaced by Q1 assembled 5 claims and
+2 flags. Offline suite: 219 passed.
+
+Ten hosted calls across three iterations used the saved public trial or Lecanemab
+group, one call per question per iteration, with no secondary model. All ten
+bound the exact question and all selected source values matched their snapshots.
+The initial trial safety question added an unsupported example. The second
+iteration met the three trial intent criteria; the safety note still repeated
+the source labels. On the second and third iterations the literature listing
+returned all 48 distinct PMIDs, while the efficacy question failed both times.
+The last run marked efficacy pending but put metadata and null fields in direct
+claims and used an English gap question. It did not demonstrate generalizable
+selection of evidence for efficacy. Only the literature pair was rerun with the
+third prompt. The reserved Donanemab group was not used.
+
+See `docs/EVIDENCE_SELECTION_PILOT.md` and `outputs/evidence_organization/qid_contrast_review.json`
+for the predefined criteria and engineering review of each call.
+
+## 2026-11-07 Agent 1 / Agent 2 responsibility correction and paired live test
+
+The active contract is now `source_material_v1` / `MaterialHandoff`. Agent 1
+selects retrieved references and native observations with their conditions,
+preserves traceability, and names missing raw material. Agent 2 determines
+scientific sufficiency, efficacy, strength and causality. Historical outputs are
+still readable; their mixed interpretation rubrics are labelled historical.
+
+Changes: `evidence_selection.py` defines `missing_material` and Python-derived
+source formats (reference, reported_outcome_table, source_field), retaining the
+exact source values. `evidence_preparation.py` supplies the allowed catalog IDs
+as a per-request schema enum and places the catalog/question after raw input.
+`run_nim_evidence.py` uses the new contract and prepared input, with one model
+request and no extra model review. `evidence_verification.py` reviews published
+assembled items after source-format separation. Architecture, preparation and
+verification documentation and associated regression tests were updated.
+No efficacy conclusion is required from the organizer, and emitting a gap does
+not itself execute supplemental retrieval.
+
+Live test: two views of the same NCT01767311 / Open Targets Lecanemab input,
+one with references only and one with the complete native trial snapshot (15
+outcome tables). The question requests references and core Month 12 ADCOMS.
+NCT03887455 was first retrieved but had no outcome table; NCT01767311 supplied
+the positive case. Two public registry requests and six hosted NIM requests
+were made across three paired repair rounds, without hidden model retries.
+
+| Round | Result and correction |
+| --- | --- |
+| 1 | References correct; positive selected the requested outcome plus 10 unrelated outcomes. Clarified study/variable/period matching and reuse of locators for gaps; moved catalog/question after raw input. |
+| 2 | Both responses used a source snapshot UUID as a catalog ID and were rejected. Added the actual catalog-ID enum and clarified the identifier distinction. |
+| 3 | Both used valid IDs. Reference-only correctly named missing results; positive selected only the requested outcome plus the same-study trial locator and six PMIDs. |
+
+Offline comparison confirms the positive preserves all six group values,
+dispersion, denominators, units, population and time frame exactly from the saved
+native outcome. The original Agent 1 run SHA-256 is unchanged. Full offline
+suite: **220 passed in 4.16 seconds**. Live artifacts are
+`outputs/evidence_organization/material_{references,results}_{1,2,3}.json`.
+Source comparison and round summary are saved in
+`outputs/evidence_organization/material_pair_review_20261107.json` and
+`material_{references,results}_3.source_comparison.json` in that directory.
+
+Remaining limits: the reference-only gap still has empty `evidence_ids`, though
+its trial locator and PMIDs are present in claims for the same Q1; direct
+gap-to-locator linkage is not complete. Both verification reports also retain
+`needs_review` for the existing Open Targets expanded-field fallback warning
+(all 143 rows retained, but nested field completeness is not established).
+The scoped positive selection passed engineering source comparison; this is
+not full end-to-end acceptance or evidence of general model stability. No
+automatic supplementation or Agent 2 scientific assessment was added.
+
+## 2026-11-07 gap-to-source linkage repair
+
+Completed the requested missing-source-link repair in `evidence_selection.py`.
+Python supplements material-gap links by matching explicitly named NCT/PMC IDs
+or labelled PMIDs against native locator fields in the current catalog. It
+preserves and deduplicates model-selected links and attaches the source facts
+and provenance. Shared question IDs, general numbers, drug names and identifier
+prefixes are not sufficient matches. No new model call or supplemental retrieval
+is introduced. The model's raw response is retained unchanged.
+
+Offline replay of the saved third-round reference-only failure now links its
+Month 12 ADCOMS gap to E29, the exact NCT01767311 clinicalReportId. Claims and
+the positive paired output remain unchanged. Both replayed outputs pass all
+automated checks and the item-level engineering source comparison. The inherited
+Open Targets field-collection warning still keeps the overall reports at
+`needs_review`; this repair does not resolve that upstream warning.
+
+Validation: **232 tests passed in 4.10 seconds**. The initial targeted invocation
+encountered two temporary-directory setup errors; the complete rerun used a new
+D-drive temporary directory and passed. Regression cases cover the actual saved
+failure, wrong/longer IDs, absent identifiers, multiple studies under Q1, numeric
+non-identifiers, explicit PMIDs/PMC IDs, registry locators, deduplication,
+unchanged model response and detection of tampered assembled links.
+
+Artifacts: `outputs/evidence_organization/material_gap_link_review_20261107.json`
+and `material_{references,results}_3.gap_link_replay{,.verification}.json` in the
+same directory. These are explicitly labelled offline replays, not new NIM runs.
+An unanchored gap still cannot be automatically linked by inference; automatic
+supplementation and scientific sufficiency remain outside this repair.
+
+## 2026-11-07 one-shot PDAC Plan using hosted NIM
+
+At the user's request, ran the PDAC known-therapeutic-targets question once with
+`nvidia/nemotron-3-ultra-550b-a55b`, using the existing DirectJsonPlanAgent prompt,
+full operation table, metric catalog and QueryManifestV2 schema. Few-shot stayed
+off. No retrieval ran, no automatic repair followed, and project default provider
+settings were not changed. A previously started local Qwen run was cancelled;
+Ollama logged task cancellation and all slots idle, with no completed local Plan.
+
+The hosted run made one request and completed in 13.97 seconds. Schema validation
+passed; all six required operations and their dependencies were present. Hidden
+case acceptance failed on `target_translation_layer` aggregation: the candidate
+only grouped by `translation_layer`. General rules rejected its unregistered
+`translation_layer` filter in ranking. The raw candidate has not been repaired or
+promoted to a final Plan. Matching the existing case changed only punctuation
+in its question, preserving the user's exact input in the generated Plan.
+
+Artifacts: `outputs/plans/pdac_known_targets_nim_once_20261107.candidate.json`,
+`.report.json`, `.nim.json` and `.input.json` under the same basename.
+The one-run harness is `tmp/run_pdac_nim_plan_once.py`. This result demonstrates
+a schema-valid first draft, not full acceptance or general model reliability.
+
+## 2026-11-07 general Planner contract clarification, three NIM checks
+
+Updated the existing stratification operation description in
+`planner_acceptance.py`: define the join, group-membership conditions, overlaps,
+missing-data handling and disease/indication scope in
+`aggregation.target_translation_layer`. This exposes the format the current
+acceptance rubric already requires; no disease-specific answer, score cutoff,
+operation, filter permission or extra retrieval stage was added. Instructions
+distinguish a retrieved record from positive evidence and overlapping evidence
+dimensions from scientific strength ordering. These instructions are not a
+deterministic scientific-quality verifier.
+
+`natural_language_planner.py` now clarifies the existing filter allowlist,
+retention of candidates, upstream evidence needed for ranking, threshold
+authority even inside prose, and preservation of explicitly supplied aliases.
+`operation_rules.py` retains the same acceptance decisions but provides targeted
+corrections: actual supported filters, or each unavailable metric and its
+required upstream capability. It does not give irrelevant filter instructions
+for a metric-only failure.
+
+Three one-call NIM runs used the same PDAC question; no retrieval, hidden retry
+or automatic repair was performed. Artifacts use
+`outputs/plans/pdac_known_targets_nim_contract_v{2,3,4}_20261107` with input,
+raw NIM response and report JSON. Failed runs retain candidate files.
+
+| Run | Duration | Result |
+| --- | --- | --- |
+| v2 | 21.37 s | Passed current automatic checks. Manual review found that nonempty tractability evidence could be mistaken for positive support. Prompt clarified record presence vs reported values. |
+| v3 | 44.79 s | Original aggregation/filter failures absent. Failed literal entity coverage and unavailable highest_clinical_stage metric. Manual review also found invented association/tractability thresholds. |
+| v4 | 27.80 s | Hidden case rubric passed; general rules rejected highest_clinical_stage without clinical_stage_evidence. Explicit layering and empty filters fixed the original two failures; manual review still found an unsupported "highest translational support" label for combined drug/tractability evidence. |
+
+No fourth call was made. Latest v4 is not a final accepted Plan. v2 automatic
+success must not be interpreted as scientific-quality approval or stability.
+The final targeted feedback improvement was verified offline, not by a further
+model repair call. The local default provider remains unchanged; these tests
+used the explicitly supplied hosted NIM adapter.
+
+Offline verification: **236 tests passed in 4.21 seconds**. New minimal
+regressions cover the original failure, identical filter handling under two
+disease names, and metric-specific missing-data feedback. They do not establish
+cross-disease model generalization. Full pipeline execution and broad model
+quality remain unverified.

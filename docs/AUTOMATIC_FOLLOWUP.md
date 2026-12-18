@@ -1,0 +1,163 @@
+# One-round evidence follow-up
+
+## Current dispatch (2026-11-25)
+
+Source records are saved first. Python compares Plan/source availability and
+native fields, preserving zero, false, null, absent, empty result, unqueried and
+source failure as distinct states. The model does not decide new research needs.
+`planned_material_gaps` links Python-selected requests to supplements; original
+model review flags remain unchanged and do not themselves trigger retrieval.
+
+Executable gap bindings currently cover exact NCT/PMID/PMCID locators explicitly
+requested in the question and missing abstracts in Plan-requested Europe PMC
+records. Complete cached abstracts are reused; an attempted identical lookup is
+not repeated. Other missing fields and unavailable/unexecuted sources remain
+visible in `material_requirements` and `plan_material_status`. A generic new
+source query, scientific sufficiency decision or automatic exhaustive pagination
+is not inferred. Existing one-round limits remain.
+
+Gap accounting and dispatch are independent of Organizer JSON success. A failed
+initial group remains failed even when its grounded supplement succeeds. Empty
+initial material can still dispatch an explicit question locator. New records
+are appended, never used to rewrite old claims or citations.
+
+Q6-style normal-tissue expression is a Python-produced native inventory with
+the already requested source/method/unit-specific relative ranking. All rows
+and source pointers are retained and independently checked; this is not model
+interpretation or a biological safety conclusion. Other Organizer inputs use
+Plan-local field views and local selectors, with full-run availability summaries
+to avoid confusing outside-packet material with missing source data. The full
+source ledger is saved locally. No live validation has been performed for this
+revision. Evidence: `outputs/plan_local_material_20261124/`.
+
+The sections below describe the previous model-selected dispatch and the
+unchanged source bindings/append-only storage. Current workflow dispatch follows
+the narrower Python selection described above.
+
+**Current status (2026-11-23): reconnected as append-only supplementation at the
+user's request.** Initial organized content, citations and verification remain
+unchanged. Only newly supplied material is organized; accepted supplements are
+appended with original gap links. Failure diagnosis remains active. No scoring
+mechanism or automatic conflict/gap-resolution decision has been introduced.
+
+Implemented 2026-11-08. Both `agent.py execute-plan --organize` and
+`agent.py organize-evidence` use the same conditional follow-up flow:
+
+**organization -> grounded request selection -> cache check -> source tool ->
+organize only supplemental material -> verify -> append accepted packets.**
+
+## Request binding
+
+`automatic_followup.py` builds candidates from native NCT/PMID/PMCID fields,
+native continuation tokens, and identifiers explicitly present in the original
+user question. It does not extract commands or guessed IDs from model gap prose.
+
+The existing organizer may select `followup_request_id` on a `review_flags` item.
+Python supplies the source/tool/parameters and original locator. The response
+schema enumerates valid candidates, and runtime verification checks them again.
+The model does not receive permission to invent a new tool or search expression.
+
+| Selected material | Binding |
+| --- | --- |
+| Study record | `get_clinical_trial(nct_id)` |
+| Publication metadata/abstract | `get_publication_by_pmid(pmid)` |
+| Available full text | `get_open_access_full_text(pmcid)` |
+| More studies for an existing search | Same `search_clinical_trials` parameters + native next page token |
+| More publications for an existing search | Same `search_publications` query + native next cursor |
+
+Search continuation is one further page of up to 20 records, only if selected.
+It is not automatic exhaustive pagination. The bridge does not broaden keywords,
+change ranking/date filters, or invent another database query to answer a gap.
+Unmapped scientific questions remain explicit unresolved flags.
+
+## Cache, limits and append-only organization
+
+Before calling a tool, Python checks **all records in the current execution**,
+including records outside the current organizer group. It does not claim to
+search every historical file in the workspace. A cached exact-ID result is
+organized as supplemental material without another source request; only the
+requested matching record is used, not every study in its search page. Records
+already visible to the originating group do not trigger another Organizer call.
+
+Duplicate requests across groups are merged. An already attempted identical
+request is not silently retried. At most one supplemental network round is run;
+subsequent generated requests remain unresolved with their disposition. A new
+PMCID learned from a PMID supplement cannot initiate a second supplemental round.
+
+Initial `groups`, their preparation file and source execution reference remain
+unchanged. Accepted packets are appended under `supplements`; each has its own
+group ID, preparation file, result, verification and `origin_flags` identifying
+the original group and flag index. Evidence IDs are local to each packet and
+are never merged into the original ID namespace. The model receives only the
+supplemental records and original gap descriptions, not the old organized result.
+The complete source ledger remains in local preparation files to verify native
+collection counts; it is not all sent as record content to the model.
+
+Failed packets remain in `followup.failed_supplements`, are not added to accepted
+content, and keep the overall workflow incomplete for failure diagnosis. They do
+not invalidate or overwrite an accepted original packet. Original review flags
+are retained, with `gap_resolution` and `comparison_with_original` recorded as
+`not_assessed`. Receiving new evidence does not prove the gap is resolved. Old
+and new findings coexist for review, including potential conflicts; neither
+supersedes the other automatically. No second supplemental round is triggered.
+
+Transport errors, not-found records and unavailable full text remain distinct.
+They never become fabricated empty evidence or a resolved gap. Other validated
+groups can still request follow-up when a group has an invalid model response.
+
+## Saved chain
+
+For an organization output `result.json`, retain:
+
+- `result.preparation.json`: initial model input and records.
+- `result.followup.execution.json`: original source calls plus supplemental raw
+  responses, original locator/flag links and `followup_round=1`.
+- `result.followup.preparation.json`: augmented source ledger.
+- `result.supplement.N.preparation.json`: independent supplemental group and its
+  input/catalog; original group records are not added to its selectable content.
+- `result.json`: original groups, accepted supplements, failed supplement records,
+  request decisions, returned snapshot IDs, verification and unresolved flags.
+
+Follow-up files are written only when requests/flags need processing. Existing
+source execution files cannot be overwritten by these derived output paths.
+No API keys are included in the audit.
+
+## Validation
+
+Append-only offline validation (2026-11-23) covers exact original-result
+preservation, new-record-only model inputs, separate independently verifiable
+citations, cached record reuse, rejected references, verification/transport
+failures, Diagnoser visibility and stopping after one round. No new live calls
+were made for this change. See `outputs/append_followup_20261123/`.
+
+The following live results describe the historical replacement flow, not live
+validation of the new append-only implementation.
+
+Full offline suite: **303 passed in 5.24 seconds**.
+
+Live fixture replays the previously collected NCT01767311 native record and asks
+for the original abstract of its cited PMID40042496. It is a follow-up integration
+test, not a newly generated Planner benchmark or a biomedical efficacy evaluation.
+
+`outputs/automatic_followup_20261108/organization.json` demonstrates:
+
+1. Initial organizer identifies missing abstract and selects the grounded PMID
+   request, linked to the original trial reference and NCT subject.
+2. One live Europe PMC lookup returns PMID40042496 core metadata and abstract.
+3. The affected group is re-organized with the new publication as context.
+4. Final output selects native `/abstractText` plus citation metadata; zero
+   remaining flags. Automatic source/reference checks pass; semantic review
+   remains `needs_review` rather than claiming expert approval.
+
+Live cost: **2 NIM calls** (23.375 s and 9.000 s), **1 source lookup**, no repeated
+trial retrieval or second supplemental round. Historical artifacts remain intact.
+
+Offline coverage includes exact routing, native and user-provided locators,
+unknown request rejection, study conflicts, cache reuse, duplicate merging,
+same-query pagination, one-round stopping, source failures/not-found/unavailable,
+XML preservation, source pointers and prevention of overwriting source artifacts.
+
+Boundaries: full-text orchestration is covered offline but its successful live
+retrieval has not been demonstrated; previous Europe PMC full-text requests
+returned HTTP 500. Free-form re-planning, cross-source scientific equivalence and
+global scientific sufficiency judgments remain outside this source-material loop.

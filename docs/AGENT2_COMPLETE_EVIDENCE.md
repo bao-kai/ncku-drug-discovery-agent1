@@ -1,0 +1,72 @@
+# Agent2：保存證據的分批抽取與綜合
+
+## Citation links and structured facts (2026-12-15)
+
+Staged synthesis uses Python-built batch-local `citation_links` for native facts, extracted findings, readbacks and individual child claims. Model evidence contains only `link_id`, `applies_to` (zero-based positions in that claim's subjects) and `role`. Source entities remain provenance; Python does not add them to claim subjects. Unknown links, invalid slots and known parent/isoform mismatches fail validation. Native subject IDs and child claim IDs are resolved by Python, not redeclared by the model.
+
+Cards store native values once in `native_entries`; `facts` index coherent fields or complete array rows, with exact source pointers and shared record context. False, zero, null, units and missing fields retain their native meaning. Findings retain exact quotes on original cards; normalized spans locate those quotes without copying them into every synthesis level. These structures do not compute new scores or establish biomedical support.
+
+Canonical claims and provenance belong to graph nodes. Model-facing retained citations use node/claim locators plus concise statements, subjects, limitations, roles and scope checks; full provenance is not repeatedly included. Delivery materializes full retained claims in the existing root audit output. Selected child claims preserve per-record/per-subject links across levels, including contrary evidence and unconfirmed restrictions.
+
+## 2026-12-13 前三階段契約更新
+
+本輪僅封網離線驗證，沒有模型或來源實測。新的契約只適用分階段 `Agent2EvidenceWorkflow`；舊 CLI 與初版單 slice 介面不改。
+
+- **處理狀態與引用分開**：抽取 `accounts` 表示已讀，`irrelevant` 表示已讀且判不相關（附理由），`unprocessed` 表示尚未完成處理。錯誤由 Python 記錄 failed；有引文發現者標 extracted，讀過但無發現者標 reviewed_no_findings。不相關而沒有發現仍可完成相關性判斷。這不是生醫完成。逐片段狀態與原因保留到 cache，紀錄層 `citation_status` 另依最終主張計算；紀錄被引用不代表每個文字片段都被引用。
+- **Europe PMC 原生路徑**：只有根路徑 `/title`、`/abstractText` 與已保存全文欄位進文字抽取。`/journalInfo/journal/title` 等期刊 metadata 保留原生欄位，不當成論文敘述；未分類欄位保留且明示未處理。
+- **Research claims**: each claim contains statement, subjects, local citation links/applicability slots, roles and limitations. `not_used` records unused input nodes with reasons; Python checks complete, nonoverlapping input disposition. `summary_claims` selects validated claims rather than an unrestricted free summary.
+- **Plan／來源狀態**：由 Python 在 `python_availability` 與本機 `material_context.json` 傳遞，保留失敗、截斷與未提供等限制，不再要求模型逐筆研究 assessment。相關狀態卡及來源回查仍留存，但不混入研究引用節點。
+- **Actual hierarchical citations**: local links select concrete child claims. Batch `record_ids` are processing dependencies; `cited_record_ids` are actual citations, propagated through validated record/subject pairs rather than a Cartesian product. Background, indirect and unconfirmed child claims cannot be renamed into confirmed direct support. Limitations and contrary evidence remain in claims and audit lineage; selecting one subject does not directly cite another subject's records.
+- **結構化範圍核對**：只用已有 native target／drug IDs 及來源 verified isoform-parent 綁定；已知 catalog 身分優先於模型的 kind=unknown 宣告。父基因不得直接支持異構型，正確標示的背景、間接或比較可保留。真正未知回報 unconfirmed；沒有證據連結的已宣告對象標 unconfirmed_no_evidence_link。來源身分符合也不代表主張受到生醫支持，系統不分析自由文字猜映射或創造生醫門檻。
+
+完整狀態、容量估值、cache 契約與分層引用同步更新；仍是一輪本機原文回查、研究補查只提案。模型設定、`_pack` 分組演算法、Agent1、來源／排序與舊 CLI 保持。規劃：[AGENT2_PHASES123_20261213.md](AGENT2_PHASES123_20261213.md)；本輪證據：`outputs/agent2_phases123_20261213/`。下方為既有流程背景；其中舊逐項 assessment 描述已由本節取代。
+
+2026-12-03。本版提供單一 Agent2 的分階段 Python 入口，預設處理選定問題範圍內的全部保存紀錄。已作離線 mock 驗證；沒有新的模型／資料來源請求，沒有驗收生醫分析能力。Q6 實測仍暫停。
+
+```python
+from agent2 import Agent2EvidenceWorkflow
+
+report = Agent2EvidenceWorkflow().run_saved(
+    "path/to/workflow/summary.json",
+    "path/to/new_agent2_output",
+)
+```
+
+未提供 scope 時讀取該保存 run 的全部可用材料；`source`、`target_id`、`drug_id`、`disease_id`、`study_id`、`snapshot_ids` 沿既有 reader 的原生識別範圍。局部 scope 的完成不代表原題全資料完成。沒有有效 preparation 的來源 partial 保留入口與未完成狀態。
+
+此方法可能呼叫外部模型；本次驗證全部注入 mock。新版預設為既有 NVIDIA NIM `nvidia/nemotron-3-ultra-550b-a55b`，使用現有環境憑證及既有 generation 參數。舊 `TargetEvidenceInterpreterAgent` 與 CLI 仍沿原 model factory，沒有改 Agent1 模型或研究規則。
+
+## Python 與模型分工
+
+Python 驗證原 run、來源紀錄、pointer、scope 與原生值，建立完整材料清單及基本卡；保留欄位意義、疾病／藥物／標的關聯、原生分期與單位、0/false/null。既存排序與篩選結果照保存值供應，不由模型重算。基本卡不是把整份來源回應改名塞入一格。
+
+研究文字按完整紀錄分批抽取。單篇過長才按原欄位與字元位置切段，保留重疊、來源紀錄與原始 offset。引文必須是該段原文，不能混綁不同紀錄。原生結構化卡過大則按有定位的完整條目分部，重複必要藥物／標的／分期 scope；單一條目仍過大就明示未處理，不裁字丟列。
+
+抽取依原生欄位角色分流，不按生醫相關性刪選。Europe PMC 的研究標題／摘要／已保存全文欄位與 ClinicalTrials 的研究敘述進文字抽取；後者包括 resultsSection 的 outcome／adverse-event 說明、結果限制／解釋，以及 intervention／arm 描述。地址、城市、郵編、機構、書目與原生分類值由 Python 保留；這不表示它們沒有研究意義。未知文字欄位保留基本卡、標為未分類且不稱文字分析完成。現階段基本卡仍把完整原生條目交給分批綜合，沒有行政資料相關性刪選；可用既有本機原文回查定位特定字串。
+
+模型負責文字內容抽取與跨證據綜合；Python 保存各層 dependencies、實際引用 lineage、相反觀察、限制、未處理與研究需求。卡片放不進一批時按容量作分層比較，再重算完整下一層輸入。下一層必須實際縮小並能推進合併，否則停止且保存未完成結果，不無限摘要。全批處置檢查只是機械覆蓋，不能證明模型實質考慮了全部生醫內容。
+
+最終綜合可要求本機原文字段／範圍回查，不把全 ledger 再送模型。首版最多一輪；再次要求或無法讀取者保留待處理並標未完成。研究性 `EvidenceRequest` 只保存 `proposed_not_executed` 與本機候選定位，不自動呼叫 Agent1 或新工具。本機有候選不表示研究問題已解決。
+
+## 容量與輸出契約
+
+使用普通 messages 內的 JSON 實例要求與 schema 文字，不假定 550B 支援託管 `json_schema`。嚴格解析單一 plain/fenced JSON 物件；重複鍵、雜文、未知引用、錯引文或中斷保留為失敗，沒有自動修復或重試。
+
+自 2026-12-13 起，抽取與各層綜合在分批及送出前都使用專案既有的 Nemotron tokenizer 做兩項檢查。
+
+1. 完整請求估值（含指令及 schema）加上 16,384 個輸出 tokens，須在專案工作界線 262,144 內。
+2. 依本批內容估算的回覆須在 16,384 tokens 內。抽取按每段一則說明、一筆發現及該段完整引文估算；前三階段更新後，綜合示例按每節點一則有對象／引用用途／限制的主張估算，衍生節點另列子主張引用。實際允許共同主張及批次未採用理由。此範例只用來估算長度，不送給模型，也不要求每段必須有研究發現。超出時沿用分批或原文切段流程，單項仍放不下則明示未完成。
+
+抽取 ID 的格式為 `T欄位序號_起始位置`，僅在同一次執行中使用。依 `text_plan.json` 回查紀錄、原始欄位與起訖位置。Python 按實際回覆逐項核對，缺項不會自動算成已處理。
+
+每批 `capacity.json` 保存 `input_estimate`、`output_estimate` 與 `output_reserve`。輸出估值不含模型思考、額外發現及額外回查需求，與實際回覆長度可能不同。未驗證託管容量或訊息封裝成本。缺少計數工具時仍回報 unknown 並停止，模型回覆截斷仍視為失敗。
+
+## 回查與限制
+
+輸出保留 manifest、完整基本卡、逐筆／逐段狀態、各層綜合、來源 references、實際 request、raw response/partial、usage 原值與去敏錯誤。相同來源／版本／問題／scope／抽取契約／模型設定的已完成卡可重用；完整 cache key、內容 hash 與原文位置再核對，歷史執行目錄不覆寫。
+
+DOI/PMID/NCT 只建立可確認的同來源識別碼關聯；保留每份報告與版本，不合併、不刪列，也不據此宣稱獨立研究數。父基因背景不變為異構型證據，未綁定仍未綁定。
+
+`completed_selected_scope` 只表示本次所選材料的階段與結構／定位檢查完成。完整讀取、非空 assessment、引用存在或引文逐字吻合，都不能證明主張支持、生醫正確或研究資料充分。真模型容量、分析品質、研究團隊評分標準與原題可回答程度仍待驗證。
+
+規劃與第二次審視：[AGENT2_COMPLETE_EVIDENCE_PLAN_20261203.md](AGENT2_COMPLETE_EVIDENCE_PLAN_20261203.md)。離線證據與差異保存在 `outputs/agent2_complete_evidence_20261203/`。初版單 slice 入口另見 [AGENT2_INITIAL.md](AGENT2_INITIAL.md)，不能以單 slice 結論代表完整綜合。

@@ -125,7 +125,7 @@ def test_empty_execution_explicit_gap_is_saved_and_dispatched(monkeypatch,tmp_pa
     import automatic_followup,run_nim_evidence
     e=execution();e['calls']=[];e['steps']=[];e['manifest']['original_question']='Retrieve PMID 456'
     monkeypatch.setitem(automatic_followup.TOOLS,'get_publication_by_pmid',lambda **kw:publication(**kw))
-    def model(client,messages, response_schema=None):
+    def model(client, role, messages, response_schema=None):
         d=unpack_input(json.loads(messages[1]['content']))
         return dict(status='response_received',finish_reason='stop',response_text=json.dumps({
             'claims':[dict(question_id='Q1',evidence_ids=[next(iter(d['catalog']))])],'review_flags':[]}))

@@ -1,4 +1,4 @@
-"""Shared streamed NIM request for evidence organization and semantic checking."""
+"""Streamed NIM completion for one named model role (`model_roles`): planner, organizer, Agent 2, checker."""
 
 from __future__ import annotations
 
@@ -8,22 +8,7 @@ from typing import Any
 from copy import deepcopy
 from diagnosis_stream import error_record, HEADERS
 from source_http import service_retry_delay
-
-
-MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
-BASE_URL = "https://integrate.api.nvidia.com/v1"
-GENERATION_PARAMETERS = {
-    "temperature": 1,
-    "top_p": 0.95,
-    "max_tokens": 16384,
-    "extra_body": {"chat_template_kwargs": {"enable_thinking": True}},
-    "stream": True,
-}
-ORGANIZER_MODEL = 'nvidia/nemotron-3.5-lightning-30b-a3b'
-ORGANIZER_GENERATION_PARAMETERS = {
-    "temperature": 1, "top_p": 0.95, "max_tokens": 16384, "stream": True,
-    "extra_body": {"chat_template_kwargs": {"enable_thinking": False}},
-}
+from model_roles import HOSTED_JSON_SCHEMA, role as nim_role
 
 
 def _completion_attempt(client, result, request_kwargs):
@@ -75,11 +60,12 @@ def _completion_attempt(client, result, request_kwargs):
     return result
 
 
-def stream_nim_completion(client: Any, messages: list[dict[str, str]], response_schema: dict | None = None) -> dict[str, Any]:
-    # Planner keeps its existing request. Organizer supplies the actual per-packet
-    # schema to a model whose hosted endpoint advertises structured output.
-    model = MODEL if response_schema is None else ORGANIZER_MODEL
-    parameters = GENERATION_PARAMETERS if response_schema is None else ORGANIZER_GENERATION_PARAMETERS
+def stream_nim_completion(client: Any, role: str, messages: list[dict[str, str]], response_schema: dict | None = None) -> dict[str, Any]:
+    """One logical streamed completion for a named `model_roles` role; the role alone sets model, parameters and retries."""
+    spec = nim_role(role)
+    if (spec.output_mode == HOSTED_JSON_SCHEMA) != (response_schema is not None):
+        raise ValueError(f'Role {spec.name} ({spec.output_mode}) and response_schema disagree')
+    parameters = spec.parameters()
     request_messages = messages
     wire_schema = None
     if response_schema is not None and 'EvidenceId' in response_schema.get('$defs', {}):
@@ -88,23 +74,23 @@ def stream_nim_completion(client: Any, messages: list[dict[str, str]], response_
     format_args = {} if response_schema is None else {'response_format': {
         'type': 'json_schema', 'json_schema': {'name': 'organizer_selection', 'schema': deepcopy(wire_schema if wire_schema is not None else response_schema)}}}
     result: dict[str, Any] = {
-        "model": model, "base_url": BASE_URL,
+        "model": spec.model, "base_url": spec.base_url,
         "generation_parameters": deepcopy(parameters),
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "status": "api_error", "reasoning_text": "", "response_text": "",
         "finish_reason": None, "error": None, "usage": None,
+        "model_role": spec.record(),
     }
     if format_args:result.update(deepcopy(format_args))
     if wire_schema is not None:
         result["selection_wire_contract"] = "selected_reference_set_v1"
     started = monotonic()
-    request_kwargs = dict(model=model, messages=request_messages, **parameters, **format_args)
-    if response_schema is not None and isinstance(getattr(client, 'max_retries', None), int) and client.max_retries != 0:
-        client = client.with_options(max_retries=0)
+    request_kwargs = dict(model=spec.model, messages=request_messages, **parameters, **format_args)
+    if isinstance(getattr(client, 'max_retries', None), int) and client.max_retries != spec.sdk_retries:
+        client = client.with_options(max_retries=spec.sdk_retries)
     attempts = []
-    # Only source organization gets the new service retry. Planner's existing
-    # bounded generation/repair and Diagnoser's separate worker stay unchanged.
-    for number in range(1, 3 if response_schema is not None else 2):
+    # Only a qualifying service 503 earns another identical request, up to the role's max_attempts.
+    for number in range(1, spec.max_attempts + 1):
         current = _completion_attempt(client, deepcopy(result), request_kwargs)
         current['attempt'] = number
         attempts.append(current)
@@ -114,7 +100,7 @@ def stream_nim_completion(client: Any, messages: list[dict[str, str]], response_
             error.get('stage')=='create' and error.get('http_status')==503 or
             error.get('stage')=='iterate' and isinstance(body,dict) and
             body.get('type')=='service_unavailable' and str(body.get('code'))=='503')
-        if not transient or number==2 or response_schema is None:
+        if not transient or number==spec.max_attempts:
             break
         headers = error.get('safe_headers') or (current.get('transport') or {}).get('safe_headers', {})
         delay = service_retry_delay(headers)
@@ -125,7 +111,7 @@ def stream_nim_completion(client: Any, messages: list[dict[str, str]], response_
         sleep(delay)
     result = deepcopy(attempts[-1])
     result['elapsed_seconds'] = round(monotonic()-started, 3)
-    if response_schema is not None:
+    if spec.max_attempts > 1:
         result['attempts'] = attempts
         result['attempt_count'] = len(attempts)
     if result["status"] == "response_received" and wire_schema is not None:

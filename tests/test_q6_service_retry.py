@@ -34,7 +34,7 @@ def test_nim_retry_keeps_attempt_partials_separate_and_request_identical(monkeyp
     first.response=SimpleNamespace(status_code=200,headers={'x-request-id':'first'})
     second=FakeStream([chunk('{"complete":true}'),chunk(finish='stop')])
     client=Mock();client.chat.completions.create.side_effect=[first,second]
-    result=nim.stream_nim_completion(client,[{'role':'user','content':'saved source'}],{'type':'object'})
+    result=nim.stream_nim_completion(client,'organizer',[{'role':'user','content':'saved source'}],{'type':'object'})
     assert result['status']=='response_received' and result['response_text']=='{"complete":true}'
     assert result['attempt_count']==2 and result['attempts'][0]['response_text']=='{"partial":'
     assert result['attempts'][0]['error']['stage']=='iterate' and result['attempts'][0]['error']['safe_body']['code']==503
@@ -48,22 +48,22 @@ def test_nim_budget_sdk_retry_after_and_nonservice_failures(monkeypatch):
     schema={'type':'object'};messages=[{'role':'user','content':'saved'}]
     child=SimpleNamespace(max_retries=0,chat=SimpleNamespace(completions=SimpleNamespace(create=Mock(side_effect=[create_error(),create_error()]))))
     client=SimpleNamespace(max_retries=2,with_options=Mock(return_value=child))
-    result=nim.stream_nim_completion(client,messages,schema)
+    result=nim.stream_nim_completion(client,'organizer',messages,schema)
     client.with_options.assert_called_once_with(max_retries=0)
     assert result['attempt_count']==child.chat.completions.create.call_count==2
     assert result['status']=='api_error' and all(a['error']['http_status']==503 for a in result['attempts'])
     client=Mock();client.chat.completions.create.side_effect=create_error('40')
-    result=nim.stream_nim_completion(client,messages,schema)
+    result=nim.stream_nim_completion(client,'organizer',messages,schema)
     assert result['attempt_count']==client.chat.completions.create.call_count==1
     assert result['attempts'][0]['retry_deferred']
     for error in [APIError('generic',request=httpx2.Request('POST','https://offline.invalid'),body=None),
                   APIError('not service_unavailable',request=httpx2.Request('POST','https://offline.invalid'),body={'code':503})]:
         client=Mock();client.chat.completions.create.return_value=FakeStream([chunk('partial'),error])
-        result=nim.stream_nim_completion(client,messages,schema)
+        result=nim.stream_nim_completion(client,'organizer',messages,schema)
         assert result['attempt_count']==client.chat.completions.create.call_count==1
     client=Mock();client.chat.completions.create.side_effect=create_error()
     # Planner's own bounded workflow logic is unchanged, not multiplied here.
-    assert nim.stream_nim_completion(client,messages)['status']=='api_error'
+    assert nim.stream_nim_completion(client,'planner',messages)['status']=='api_error'
     client.chat.completions.create.assert_called_once()
 
 
@@ -73,7 +73,7 @@ def test_length_and_wire_validation_never_trigger_service_retry(monkeypatch):
     for text,finish,status in [('partial','length','incomplete_response'),
         ('{"claims":{"Q1":{"UNKNOWN":true}},"review_flags":[]}','stop','invalid_response')]:
         client=Mock();client.chat.completions.create.return_value=FakeStream([chunk(text),chunk(finish=finish)])
-        result=nim.stream_nim_completion(client,prepared.messages,prepared.response_schema)
+        result=nim.stream_nim_completion(client,'organizer',prepared.messages,prepared.response_schema)
         assert result['status']==status and result['attempt_count']==1
         client.chat.completions.create.assert_called_once()
 

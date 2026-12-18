@@ -12,9 +12,23 @@ or research-source calls were made during implementation. See
 
 Since 2026-12-19 the tokenizer is a declared dependency: `tokenizers==0.23.3` in `requirements.txt`, and `python agent.py setup-tokenizer` downloads `tokenizer.json` from `https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-NVFP4/resolve/02462641f13d3af838b904f48195b9bb8a1e4ebc/tokenizer.json` into the git-ignored `model_assets/nemotron_tokenizer/`, keeping it only if its SHA256 is `623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7` (`nemotron_tokenizer.py`). The Lightning repos ship the byte-identical file, so one tokenizer serves both models. Nothing from the model repo is committed. `NimAgent2Adapter` without an injected counter fails at construction, naming the setup command, when the package or the verified file is missing.
 
+## Hosted NIM roles (`model_roles.py`)
+
+Since 2026-12-19 every hosted NVIDIA NIM role is one entry in `model_roles.ROLES`: model, endpoint, generation parameters, output mode, `max_attempts` (client requests per logical completion; a second only after a qualifying service 503), SDK timeout, SDK retries (always 0). Changing a model is an edit to that role's entry only.
+
+| Role | Model | Output mode | Max attempts | Caller |
+|---|---|---|---|---|
+| `planner` | `nvidia/nemotron-3-ultra-550b-a55b`, thinking on | ordinary JSON | 1 | `agent1_workflow.HostedPlannerModel` |
+| `organizer` | `nvidia/nemotron-3.5-lightning-30b-a3b`, thinking off | hosted `json_schema` (wire-encoded for reference catalogs) | 2 | `run_nim_evidence.run_prepared_group` |
+| `agent2` | `nvidia/nemotron-3-ultra-550b-a55b`, thinking on | ordinary JSON | 1 | `agent2_nim.NimAgent2Adapter` (extract and synthesize) |
+| `semantic_checker` | `nvidia/nemotron-3-ultra-550b-a55b`, thinking on | ordinary JSON | 1 | retained `evidence_semantic_checker` |
+| `diagnoser` | `z-ai/glm-5.3-flash` | ordinary JSON | 1 | `compact_error_diagnosis` -> `diagnosis_stream.worker` subprocess, per-operation timeouts 30/1200/30/30 s |
+
+`nim_inference.stream_nim_completion(client, role, messages, response_schema=None)` takes the role by name; a `hosted_json_schema` role requires a schema and every other role refuses one. `model_roles.nim_client(roles, api_key)` is the only OpenAI SDK client constructor (`agent.py` run-query/organize-evidence, `run_nim_evidence.main`, `NimAgent2Adapter`, `diagnosis_stream.worker`); it refuses roles that would need different clients. Every saved stream result carries `model_role` (`name`, `output_mode`, `max_attempts`, `sdk_retries`) beside its existing `model`, `base_url` and `generation_parameters`; the diagnosis `manifest.json` and the Agent 2 model contract carry it too. Requests sent, saved request files and client construction were byte-identical before and after this binding on the offline fixtures for every role.
+
 The local/LangChain model paths below use `model_factory.py` and `get_chat_model()`.
-The hosted `run-query` workflow uses `nim_inference.py` for Planner/Organizer and
-`compact_error_diagnosis.py` for Diagnoser. As of 2026-11-25, Diagnoser uses
+The hosted `run-query` workflow uses the `planner` and `organizer` roles and
+`compact_error_diagnosis.py` the `diagnoser` role. As of 2026-11-25, Diagnoser uses
 `z-ai/glm-5.3-flash` at `https://integrate.api.nvidia.com/v1` with the existing
 `NVIDIA_API_KEY`. Its prompt, streaming, generation parameters, no-retry policy
 and hard deadline are unchanged. Historical MiniMax requests remain historical.

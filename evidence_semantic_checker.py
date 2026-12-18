@@ -153,7 +153,7 @@ def run_semantic_check(
     }
     if not _paths(candidate):
         return {**identity, "status": "not_run_no_items"}
-    response = {**stream_nim_completion(client, messages), **identity}
+    response = {**stream_nim_completion(client, 'semantic_checker', messages), **identity}
     if response["status"] != "response_received":
         return response
     try:

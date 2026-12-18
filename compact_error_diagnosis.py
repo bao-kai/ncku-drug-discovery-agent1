@@ -9,12 +9,11 @@ from pathlib import Path
 import platform
 import shutil
 
-from diagnosis_stream import LIMIT, NETWORK_TIMEOUT, digest, error_record, read, redact, save, supervise
+from diagnosis_stream import LIMIT, digest, error_record, read, redact, save, supervise
+from model_roles import role as nim_role
 
 ROOT = Path(__file__).resolve().parent
-MODEL = 'z-ai/glm-5.3-flash'
-BASE_URL = 'https://integrate.api.nvidia.com/v1'
-PARAMETERS = dict(stream=True, temperature=1, top_p=0.95, max_tokens=16384)
+DIAGNOSER = nim_role('diagnoser')
 PROMPT = """只診斷提供的既有 workflow 已偵測錯誤，不主動找錯、不探索檔案或網路、不全面審查專案。
 判斷是否需要改 operation table、rules、兩者、都不改或資料不足。技術/服務/連線錯誤不等於研究規則缺陷；
 沒有證據不要強改任一層。保留能力、容量與未驗證狀態，不因通過驗收而降低原需求。
@@ -315,15 +314,15 @@ def diagnose_failure(summary, output_dir, exception=None):
     directory.mkdir(exist_ok=False)
     material, sources=build_materials(summary,output_dir,exception)
     save(directory/'input.json',material)
-    request=dict(model=MODEL,messages=[dict(role='system',content=PROMPT),
-                 dict(role='user',content=json.dumps(material,ensure_ascii=False))],**PARAMETERS)
+    request=dict(model=DIAGNOSER.model,messages=[dict(role='system',content=PROMPT),
+                 dict(role='user',content=json.dumps(material,ensure_ascii=False))],**DIAGNOSER.parameters())
     save(directory/'request.json',request)
     worker=ROOT/'diagnosis_stream.py'
     shutil.copyfile(worker,directory/'runner.py.snapshot.txt')
     save(directory/'manifest.json',dict(input_sha256=digest(directory/'input.json'),
         request_sha256=digest(directory/'request.json'), runner_sha256=digest(worker), sources=sources,
-        endpoint=BASE_URL, model=MODEL, max_calls=1, sdk_retries=0, hard_total_seconds=LIMIT,
-        network_timeout_seconds=NETWORK_TIMEOUT))
+        endpoint=DIAGNOSER.base_url, model=DIAGNOSER.model, max_calls=DIAGNOSER.max_attempts, sdk_retries=DIAGNOSER.sdk_retries,
+        hard_total_seconds=LIMIT, network_timeout_seconds=DIAGNOSER.timeout, model_role=DIAGNOSER.record()))
     save(directory/'environment.json',dict(python=platform.python_version(),system=platform.system(),
         sdk_versions={p:importlib.metadata.version(p) for p in ['openai']},credential_source='existing NVIDIA_API_KEY; not logged'))
     (directory/'started').open('x').close()

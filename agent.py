@@ -464,13 +464,12 @@ def parse_args() -> argparse.Namespace:
 
 def _organize_execution_with_nim(execution, output_path, execution_path):
     import os
-    from openai import OpenAI
     from execution_organization import organize_execution
-    from nim_inference import BASE_URL
+    from model_roles import nim_client
     key = os.getenv('NVIDIA_API_KEY', '').strip()
     if not key:
         raise ValueError('Set NVIDIA_API_KEY in the project .env')
-    with OpenAI(base_url=BASE_URL, api_key=key, max_retries=0, timeout=1200) as client:
+    with nim_client(('organizer',), key) as client:
         result = organize_execution(execution, client, output_path, execution_path=execution_path)
     console.print(f"Organization: {result['status']}; {len(result['groups'])} groups; {output_path}")
     if result['status'] not in {'references_validated', 'no_material'}:
@@ -486,13 +485,12 @@ def main() -> None:
         return
     if args.command == 'run-query':
         import os
-        from openai import OpenAI
         from agent1_workflow import run_query
-        from nim_inference import BASE_URL
+        from model_roles import nim_client
         key = os.getenv('NVIDIA_API_KEY', '').strip()
         if not key:
             raise ValueError('Set NVIDIA_API_KEY in the project .env')
-        with OpenAI(base_url=BASE_URL, api_key=key, max_retries=0, timeout=1200) as client:
+        with nim_client(('planner', 'organizer'), key) as client:
             result = run_query(args.question, client, args.output_dir)
         console.print(f"{result['status']}; {args.output_dir}")
         if result['status'] != 'references_validated':

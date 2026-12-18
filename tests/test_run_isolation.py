@@ -71,7 +71,7 @@ def test_two_fresh_queries_share_client_but_not_messages_or_source_records(monke
     active={}
     planner_messages=[]
     organizer_inputs=[]
-    def planner(actual_client,messages):
+    def planner(actual_client, role, messages):
         assert actual_client is client
         question=next(q for q in ('Find targets for SYNTHETIC_ALPHA','Find targets for SYNTHETIC_BETA')
                       if q in json.dumps(messages))
@@ -92,11 +92,11 @@ def test_two_fresh_queries_share_client_but_not_messages_or_source_records(monke
             if 'associatedTargets' in raw['disease']:
                 raw['disease']['associatedTargets']['rows'][0]['target']['approvedSymbol']='EVIDENCE_ONLY_'+active['marker']
         return raw
-    def organizer(actual_client,messages, response_schema=None):
+    def organizer(actual_client, role, messages, response_schema=None):
         assert actual_client is client
         from evidence_packet import unpack_input
         organizer_inputs.append(unpack_input(json.loads(messages[1]['content'])))
-        return fake_stream(actual_client,messages)
+        return fake_stream(actual_client,role,messages,response_schema)
     monkeypatch.setattr(agent1_workflow,'stream_nim_completion',planner)
     monkeypatch.setattr(plan_execution.ot,'_graphql',graphql)
     monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',organizer)

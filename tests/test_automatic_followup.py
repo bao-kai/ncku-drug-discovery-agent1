@@ -25,7 +25,8 @@ def response(payload):
     return dict(status='response_received', finish_reason='stop', response_text=json.dumps(payload))
 
 
-def organizer(client, messages, response_schema=None):
+def organizer(client, role, messages, response_schema=None):
+    assert role == 'organizer'
     from evidence_packet import unpack_input
     data = unpack_input(json.loads(messages[1]['content']))
     claims = [{'question_id': 'Q1', 'evidence_ids': [next(iter(data['catalog']))]}]
@@ -56,7 +57,7 @@ def test_workflow_appends_new_material_without_reorganizing_original(monkeypatch
         assert result['prepared_input_file']==input_file
         return result
     monkeypatch.setattr(bridge,'finish_followup',finish)
-    def initial_only(client, messages, response_schema=None):
+    def initial_only(client, role, messages, response_schema=None):
         from evidence_packet import unpack_input
         data=unpack_input(json.loads(messages[1]['content']))
         model_calls.append(data)
@@ -65,7 +66,7 @@ def test_workflow_appends_new_material_without_reorganizing_original(monkeypatch
             assert data['group']['context_snapshot_ids']==[]
             assert data['query_context']['supplement_origins'][0]['missing_material']=='Publication metadata and abstract'
             assert 'append-only supplement' in messages[0]['content']
-        return organizer(client, messages)
+        return organizer(client, role, messages)
     monkeypatch.setattr(run_nim_evidence, 'stream_nim_completion', initial_only)
     monkeypatch.setitem(followup.TOOLS, 'get_publication_by_pmid', lambda **kw: calls.append(kw) or publication(**kw))
     e = trial_execution()
@@ -128,14 +129,14 @@ def test_unsuccessful_lookup_remains_unresolved(monkeypatch, tmp_path, status):
 def test_rejected_supplement_preserves_original_and_remains_diagnosable(monkeypatch,tmp_path,failure):
     initial=[]
     actual_verify=bridge.verify_evidence_result
-    def model(client,messages, response_schema=None):
+    def model(client, role, messages, response_schema=None):
         from evidence_packet import unpack_input
         data=unpack_input(json.loads(messages[1]['content']))
         if not data['query_context'].get('supplement_origins'):
-            result=organizer(client,messages);initial.append(result);return result
+            result=organizer(client,role,messages);initial.append(result);return result
         if failure=='exception':raise RuntimeError('Supplement interrupted')
         if failure=='invalid_reference':return response({'claims':[dict(question_id='Q1',evidence_ids=['OLD_PACKET_ID'])],'review_flags':[]})
-        return organizer(client,messages)
+        return organizer(client,role,messages)
     def verify(p,result):
         if p.query_context.get('supplement_origins') and failure=='verification':
             return dict(status='failed',automated_checks=[dict(status='failed',message='Test source mismatch')])

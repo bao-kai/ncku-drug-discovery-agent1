@@ -11,7 +11,6 @@ from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parent
 LIMIT = 1200
-NETWORK_TIMEOUT = dict(connect=30, read=1200, write=30, pool=30)
 HEADERS = {'x-request-id', 'request-id', 'nvcf-reqid', 'retry-after', 'content-type', 'date'}
 
 def read(path):
@@ -75,13 +74,12 @@ def worker(directory):
 
     state()
     from dotenv import load_dotenv
-    from openai import OpenAI, Timeout
+    from model_roles import nim_client
 
     load_dotenv(ROOT / '.env')
     req = read(directory / 'request.json')
     try:
-        with OpenAI(base_url='https://integrate.api.nvidia.com/v1', api_key=os.environ['NVIDIA_API_KEY'],
-                    max_retries=0, timeout=Timeout(**NETWORK_TIMEOUT)) as client:
+        with nim_client(('diagnoser',), os.environ['NVIDIA_API_KEY']) as client:
             metrics['api_attempts'] = 1
             state('waiting_headers')
             response = client.chat.completions.with_raw_response.create(**req)

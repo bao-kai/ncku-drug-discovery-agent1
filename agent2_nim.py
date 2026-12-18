@@ -1,5 +1,4 @@
 """Agent2-only 550B NIM calls and existing-tool capacity estimates; no retrieval."""
-from copy import deepcopy
 import hashlib
 import json
 import os
@@ -7,9 +6,11 @@ from pathlib import Path
 
 import nim_inference as nim
 import nemotron_tokenizer
+from model_roles import nim_client, role as nim_role
 from compact_error_diagnosis import _parse_proposal
 
 PROJECT_BOUND=262144  # Existing conservative project working bound, not verified hosted capacity.
+AGENT2=nim_role('agent2')  # Own role entry: the planner's model can change without moving Agent 2.
 
 
 def digest(value):
@@ -71,8 +72,9 @@ class NimAgent2Adapter:
 
     @property
     def contract(self):
-        return dict(model=nim.MODEL,base_url=nim.BASE_URL,parameters=deepcopy(nim.GENERATION_PARAMETERS),
-                    protocol='ordinary_messages_strict_json_links_v3',bound=self.bound,counter_basis=self.counter_basis)
+        return dict(model=AGENT2.model,base_url=AGENT2.base_url,parameters=AGENT2.parameters(),
+                    protocol='ordinary_messages_strict_json_links_v3',bound=self.bound,counter_basis=self.counter_basis,
+                    model_role=AGENT2.record())
 
     def request(self,stage,payload,schema):
         stage_instruction=(
@@ -101,9 +103,9 @@ class NimAgent2Adapter:
             'Research needs remain proposed, not executed; any readback must name an available record/field/range. '
             'Return one JSON data instance matching the following schema, not its definition or Markdown.\n'
             +json.dumps(schema.model_json_schema(),ensure_ascii=False,separators=(',',':')))
-        return dict(model=nim.MODEL,messages=[dict(role='system',content=instruction),
+        return dict(model=AGENT2.model,messages=[dict(role='system',content=instruction),
             dict(role='user',content=json.dumps(payload,ensure_ascii=False,separators=(',',':')))],
-            **deepcopy(nim.GENERATION_PARAMETERS))
+            **AGENT2.parameters())
 
     def capacity(self,request):
         count=self.counter(json.dumps(request,ensure_ascii=False,separators=(',',':'))) if self.counter else None
@@ -133,16 +135,15 @@ class NimAgent2Adapter:
         if capacity['status']!='estimated_within_project_bound':
             raise CapacityError(capacity['status'])
         if self.client is None:
-            from openai import OpenAI
             # Read existing environment only. Never load/print .env or credentials.
-            self.client=OpenAI(base_url=nim.BASE_URL,api_key=os.environ['NVIDIA_API_KEY'],max_retries=0,timeout=1200)
+            self.client=nim_client(('agent2',),os.environ['NVIDIA_API_KEY'])
         client=self.client
-        if getattr(client,'base_url',None) is not None and str(client.base_url).rstrip('/')!=nim.BASE_URL.rstrip('/'):
+        if getattr(client,'base_url',None) is not None and str(client.base_url).rstrip('/')!=AGENT2.base_url.rstrip('/'):
             raise ValueError('Agent2 client must use the existing NVIDIA NIM destination')
         if isinstance(getattr(client,'max_retries',None),int) and client.max_retries!=0:
             client=client.with_options(max_retries=0)
         save(directory/'client_invocation.json',dict(client_requests=1,sdk_retries=0))
-        result=nim.stream_nim_completion(client,request['messages'])  # No response_schema/response_format.
+        result=nim.stream_nim_completion(client,'agent2',request['messages'])  # ordinary_json: no response_format.
         save(directory/'raw_result.json',result)
         if result['status']!='response_received' or result.get('finish_reason')!='stop':
             raise Agent2ModelError(result)

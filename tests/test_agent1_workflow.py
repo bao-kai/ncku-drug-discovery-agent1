@@ -12,7 +12,8 @@ from test_execution_organization import fake_stream
 def test_natural_language_to_final_delivery_uses_runtime_contract(monkeypatch, tmp_path):
     payload = runtime_payload()
     payload['plan_steps'][2]['sources'] = ['open_targets']
-    def planner(client, messages):
+    def planner(client, role, messages):
+        assert role == 'planner'
         assert 'source_evidence_inventory_v1' in json.dumps(messages)
         return {'status': 'response_received', 'finish_reason': 'stop',
                 'response_text': json.dumps(payload, ensure_ascii=False)}

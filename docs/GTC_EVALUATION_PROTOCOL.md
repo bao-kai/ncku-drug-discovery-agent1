@@ -36,8 +36,8 @@ results view adds the complete native registry snapshot with 15 outcomes.
 Asked outcome: core Month 12 ADCOMS change from baseline. Freeze preparation
 and messages for each view once. Three repetitions per view in alternating
 order, six requests total. No hidden SDK retries or post-failure replacement.
-Retain failed runs in the denominator. Use current MODEL/GENERATION_PARAMETERS
-from nim_inference.py, including thinking and streaming. No retrieval calls.
+Retain failed runs in the denominator. Use the current `planner` role in
+`model_roles.py`, including thinking and streaming. No retrieval calls.
 
 ## Measures
 

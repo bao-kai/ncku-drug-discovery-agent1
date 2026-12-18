@@ -22,7 +22,7 @@ class HostedPlannerModel:
         self.calls += 1
         prefix = self.output_dir / f'planner_call_{self.calls}'
         prefix.with_suffix('.input.json').write_text(json.dumps(messages, ensure_ascii=False, indent=2), encoding='utf-8')
-        result = stream_nim_completion(self.client, messages)
+        result = stream_nim_completion(self.client, 'planner', messages)
         prefix.with_suffix('.result.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
         if result['status'] != 'response_received':
             raise RuntimeError(f'Planner generation failed: {result["status"]}')

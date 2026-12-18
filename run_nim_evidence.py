@@ -15,7 +15,8 @@ from evidence_preparation import (
 from evidence_selection import (ScopedMaterialHandoff, assemble_question_selection, validate_content_annotation_scopes,
     group_source_subjects,group_selection_scope,attach_packet_scope,assemble_organizer_selection)
 from evidence_verification import verify_evidence_result
-from nim_inference import ORGANIZER_MODEL as MODEL, BASE_URL, ORGANIZER_GENERATION_PARAMETERS as GENERATION_PARAMETERS, stream_nim_completion
+from nim_inference import stream_nim_completion
+from model_roles import nim_client
 from filter_assessment import group_assessed_result
 
 
@@ -41,7 +42,7 @@ def run_prepared_group(
                     validation_scope='native_measurements_and_existing_Python_ranking_only')
     prepared, units = selection_input(preparation, groups[0], question)
     result: dict[str, Any] = {
-        **stream_nim_completion(client, prepared.messages, prepared.response_schema),
+        **stream_nim_completion(client, 'organizer', prepared.messages, prepared.response_schema),
         "source_run_id": preparation.source_run_id,
         "group_id": group_id,
         "output_contract": ("source_material_v7" if preparation.query_context.get('local_material_contract') else "source_material_v6") if prepared.input_contract=='references_v1' else "source_material_v2",
@@ -87,7 +88,7 @@ def main() -> None:
     if not api_key:
         raise SystemExit(f"Fill NVIDIA_API_KEY in {PROJECT_ROOT / '.env'} before running.")
     try:
-        from openai import OpenAI
+        import openai  # noqa: F401  (nim_client imports it lazily)
     except ImportError as exc:
         raise SystemExit("Install dependencies: .venv\\Scripts\\python.exe -m pip install -r requirements.txt") from exc
     try:
@@ -99,9 +100,8 @@ def main() -> None:
 
     group_id = preparation.model_inputs[0].group_id
     print(f"Calling NVIDIA NIM for evidence group 1/{len(preparation.model_inputs)}: {group_id}", flush=True)
-    # One selected group only. Disable hidden SDK retries; timeout is per network
-    # operation, not a total wall-clock deadline for the complete streamed response.
-    with OpenAI(base_url=BASE_URL, api_key=api_key, max_retries=0, timeout=1200) as client:
+    # One selected group only; SDK retries and per-operation timeout come from the organizer role.
+    with nim_client(('organizer',), api_key) as client:
         result = run_prepared_group(preparation, group_id, client)
     result["prepared_input_file"] = str(INPUT_PATH)
     OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)

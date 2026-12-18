@@ -9,7 +9,11 @@ from openai.types import CompletionUsage
 
 import run_nim_evidence as nim
 from evidence_preparation import prepare_evidence
-from nim_inference import stream_nim_completion,MODEL as PLANNER_MODEL,GENERATION_PARAMETERS as PLANNER_PARAMETERS
+from nim_inference import stream_nim_completion
+from model_roles import role as nim_role
+
+PLANNER = nim_role('planner')
+ORGANIZER = nim_role('organizer')
 from test_evidence_followup import saved_run
 
 
@@ -57,13 +61,36 @@ def test_stream_retains_reported_usage_without_requesting_new_parameters(placeme
     client = Mock()
     client.chat.completions.create.return_value = FakeStream(chunks)
     messages = [{"role": "user", "content": "offline test"}]
-    result = stream_nim_completion(client, messages)
+    result = stream_nim_completion(client, 'planner', messages)
     assert result["status"] == "response_received"
     assert result["response_text"] == "{}"
     assert result["usage"] == (None if placement == "none" else usage.model_dump(mode="json"))
     client.chat.completions.create.assert_called_once_with(
-        model=PLANNER_MODEL, messages=messages, **PLANNER_PARAMETERS
+        model=PLANNER.model, messages=messages, **PLANNER.parameters()
     )
+    assert result["model_role"] == PLANNER.record()
+
+
+@pytest.mark.parametrize("role,schema", [("planner", {"type": "object"}), ("organizer", None), ("agent2", {"type": "object"})])
+def test_role_and_response_schema_must_agree_before_any_request(role, schema):
+    client = Mock()
+    with pytest.raises(ValueError, match=role):
+        stream_nim_completion(client, role, [{"role": "user", "content": "offline"}], schema)
+    client.chat.completions.create.assert_not_called()
+
+
+def test_client_factory_serves_only_roles_sharing_endpoint_and_timeout(monkeypatch):
+    import openai
+    import model_roles
+    made = []
+    monkeypatch.setattr(openai, "OpenAI", lambda **kwargs: made.append(kwargs))
+    model_roles.nim_client(("planner", "organizer"), "fake-key")
+    model_roles.nim_client(("diagnoser",), "fake-key")
+    assert made[0] == dict(base_url="https://integrate.api.nvidia.com/v1", api_key="fake-key", max_retries=0, timeout=1200)
+    assert (made[1]["timeout"].connect, made[1]["timeout"].read) == (30, 1200) and made[1]["max_retries"] == 0
+    for roles in [("planner", "diagnoser"), ("unknown",), ()]:
+        with pytest.raises(ValueError):
+            model_roles.nim_client(roles, "fake-key")
 
 
 def test_one_request_uses_official_parameters_and_separates_reasoning_from_json():
@@ -75,8 +102,8 @@ def test_one_request_uses_official_parameters_and_separates_reasoning_from_json(
     client.chat.completions.create.return_value = stream
     result = nim.run_prepared_group(prepared, prepared.groups[0].group_id, client)
     client.chat.completions.create.assert_called_once_with(
-        model=nim.MODEL, messages=prepared.model_inputs[0].messages,
-        **nim.GENERATION_PARAMETERS,
+        model=ORGANIZER.model, messages=prepared.model_inputs[0].messages,
+        **ORGANIZER.parameters(),
         response_format={'type':'json_schema','json_schema':{
             'name':'organizer_selection','schema':prepared.model_inputs[0].response_schema}},
     )
@@ -221,7 +248,7 @@ def test_main_uses_only_one_model_call_and_keeps_semantics_pending(monkeypatch, 
     nim.main()
     dotenv.assert_called_once_with(nim.PROJECT_ROOT / ".env")
     constructor.assert_called_once_with(
-        base_url=nim.BASE_URL, api_key="fake-unit-test-key", max_retries=0, timeout=1200,
+        base_url=ORGANIZER.base_url, api_key="fake-unit-test-key", max_retries=0, timeout=1200,
     )
     result = json.loads(output.read_text(encoding="utf-8"))
     assert result["status"] == "references_validated"

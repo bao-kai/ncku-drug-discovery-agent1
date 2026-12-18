@@ -52,7 +52,7 @@ Python 驗證原 run、來源紀錄、pointer、scope 與原生值，建立完�
 
 ## 容量與輸出契約
 
-使用普通 messages 內的 JSON 實例要求與 schema 文字，不假定 550B 支援託管 `json_schema`。嚴格解析單一 plain/fenced JSON 物件；重複鍵、雜文、未知引用、錯引文或中斷保留為失敗，沒有自動修復或重試。
+使用普通 messages 內的 JSON 實例要求與 schema 文字，不假定 550B 支援託管 `json_schema`。模型、端點與參數來自 `model_roles.py` 的獨立 `agent2` 角色（自 2026-12-19；值與 Planner 相同，但改動 Planner 不再連帶改變 Agent 2），抽取與綜合共用同一角色；模型契約與每次 `raw_result.json` 記錄 `model_role`。嚴格解析單一 plain/fenced JSON 物件；重複鍵、雜文、未知引用、錯引文或中斷保留為失敗，沒有自動修復或重試。
 
 自 2026-12-13 起，抽取與各層綜合在分批及送出前都使用專案既有的 Nemotron tokenizer 做兩項檢查。自 2026-12-19 起，tokenizer 是宣告的依賴：`tokenizers==0.23.3` 列在 `requirements.txt`，`tokenizer.json` 由 `python agent.py setup-tokenizer` 從固定 commit 的 Hugging Face 網址下載到 git 忽略的 `model_assets/`，SHA256 不符即拒收（`nemotron_tokenizer.py`）。Ultra 與 Lightning 共用同一個檔案。未注入計數器時，缺少套件、缺少檔案或雜湊不符都在建立 `NimAgent2Adapter` 時失敗，錯誤訊息指出安裝指令，不再逐批記為 `capacity_blocked`。
 

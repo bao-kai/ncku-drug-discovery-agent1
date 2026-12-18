@@ -49,7 +49,7 @@ def test_stream_failures_keep_safe_details_partial_primary_and_phase():
             client.chat.completions.create.return_value=stream
             if phase=='iterate':stream.chunks=[chunk('partial'),error];stream.close.side_effect=OSError('close failed')
             else:stream.close.side_effect=error
-        result=stream_nim_completion(client,[{'role':'user','content':'offline'}])
+        result=stream_nim_completion(client,'planner',[{'role':'user','content':'offline'}])
         assert result['status']=='api_error' and result['error']['stage']==phase
         assert result['error']['safe_body']['code']=='synthetic'
         assert result['error']['causes'][1]['type']=='RuntimeError'

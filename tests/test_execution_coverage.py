@@ -117,7 +117,7 @@ def test_model_cross_group_request_does_not_expand_plan_requirements(monkeypatch
     index = p.query_context['execution_coverage']
     entry = next(c for c in index if c['subject_ref']=='target:'+providing.target_id and c['material_kind']=='target_drugs')
     seen=[]
-    def model(client,messages, response_schema=None):
+    def model(client, role, messages, response_schema=None):
         from evidence_packet import unpack_input
         data=unpack_input(json.loads(messages[1]['content']))
         seen.append(data['group']['group_id'])

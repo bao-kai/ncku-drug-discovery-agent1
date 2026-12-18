@@ -215,7 +215,7 @@ def test_organization_transport_failed_checks_stay_technical(tmp_path):
 
 def test_service_error_logs_status_body_cause_and_only_safe_headers(monkeypatch,tmp_path):
     import openai
-    write(tmp_path/'request.json',dict(model=diagnosis.MODEL,messages=[],**diagnosis.PARAMETERS))
+    write(tmp_path/'request.json',dict(model=diagnosis.DIAGNOSER.model,messages=[],**diagnosis.DIAGNOSER.parameters()))
     error=RuntimeError('service unavailable')
     error.status_code=529;error.request_id='request-test'
     error.response=SimpleNamespace(headers={'retry-after':'30','authorization':'private'})
@@ -240,7 +240,7 @@ def test_service_error_logs_status_body_cause_and_only_safe_headers(monkeypatch,
 
 def test_worker_stream_append_journal_headers_and_usage_without_network(monkeypatch,tmp_path):
     import openai
-    write(tmp_path/'request.json',dict(model=diagnosis.MODEL,messages=[],**diagnosis.PARAMETERS))
+    write(tmp_path/'request.json',dict(model=diagnosis.DIAGNOSER.model,messages=[],**diagnosis.DIAGNOSER.parameters()))
     class Chunk:
         def __init__(self,delta,finish=None,usage=None):
             self.choices=[] if delta is None else [SimpleNamespace(delta=SimpleNamespace(**delta),finish_reason=finish)]
@@ -260,7 +260,7 @@ def test_worker_stream_append_journal_headers_and_usage_without_network(monkeypa
     def create(**kwargs):params.append(kwargs);return Response()
     class Client:
         def __init__(self,**kwargs):
-            assert kwargs['max_retries']==0 and kwargs['base_url']==diagnosis.BASE_URL
+            assert kwargs['max_retries']==0 and kwargs['base_url']==diagnosis.DIAGNOSER.base_url
             self.chat=SimpleNamespace(completions=SimpleNamespace(with_raw_response=SimpleNamespace(create=create)))
         def __enter__(self):return self
         def __exit__(self,*args):pass

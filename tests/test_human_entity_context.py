@@ -165,7 +165,7 @@ def test_run_query_preserves_original_confirmation_and_propagates_to_organizer(m
     p['plan_steps'][2]['sources']=['open_targets']
     c=context(p['original_question'],None)
     c.entities[0].source_name='PDAC'  # Native mock source label, not a real-world terminology claim.
-    def planner(client,messages):
+    def planner(client, role, messages):
         text=json.dumps(messages,ensure_ascii=False)
         assert p['original_question'] in text and 'explicit_user_scope_confirmation' in text
         return {'status':'response_received','finish_reason':'stop','response_text':json.dumps(p)}

@@ -236,7 +236,7 @@ class Agent2EvidenceWorkflow:
             # Zero-record/failed Plan steps also belong to a full-run analysis.
             self.context['plan_steps']=deepcopy(reader.preparation.query_context.get('manifest',{}).get('plan_steps',[]))
             self.context['collections']=deepcopy(reader.preparation.source_collections)
-            self.context['plan_material_status']=deepcopy(reader.organization.get('plan_material_status',[]))
+            self.context['plan_material_status']=deepcopy(reader.plan_material_status)
         self.graph={};self.requests=[];self.readbacks=[];self.readback_outcomes=[];self.level_costs=[];self.halted=False;self.card_states={}
         self.identities=[dict(mention=u.get('mention'),binding={k:v for k,v in u.get('binding',{}).items()
             if k in ('original_mention','status','parent_gene','parent_gene_id','scope')}) for u in self.view['context'].get('identities',[])]

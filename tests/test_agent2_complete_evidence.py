@@ -248,23 +248,28 @@ def test_cached_card_tampering_and_changed_model_contract_are_not_reused(materia
     with pytest.raises(ValueError,match='stored version'):flow.run(reader,out)
 
 
-def test_saved_collection_and_zero_record_plan_failure_reach_synthesis(material_run,tmp_path):
-    org=material_run.with_name('organization.json');original=json.loads(org.read_text())
-    original['plan_material_status']=[dict(step_id='missing_step',state='source_failed',call_ids=['failed_call'])]
+def test_saved_collection_and_zero_record_plan_failure_reach_synthesis(monkeypatch,tmp_path):
+    from test_evaluated_empty_result import source_execution
+    summary=persist_material_run(source_execution(monkeypatch,fail=True),tmp_path)
+    org=summary.with_name('organization.json');original=json.loads(org.read_text())
+    # An Organizer-only status must not reach synthesis; the failed Plan call must, from the execution.
+    original['plan_material_status']=[dict(step_id='forged_step',state='retrieved',call_ids=['forged_call'])]
     org.write_text(json.dumps(original))
-    reader=Agent2MaterialReader(material_run);client=NIM();report=runner(client).run(reader,tmp_path/'flow')
+    reader=Agent2MaterialReader(summary);client=NIM();report=runner(client).run(reader,tmp_path/'flow')
     assert report['status']=='completed_selected_scope'
     nodes=[node for request in client.requests for node in json.loads(request['messages'][1]['content']).get('nodes',{}).values()]
     availability=[json.loads(r['messages'][1]['content'])['python_availability'] for r in client.requests if 'nodes' in json.loads(r['messages'][1]['content'])]
     assert not any(n.get('kind')=='saved_plan_source_status' for n in nodes)
     statuses=[s for a in availability for s in a['plan_status']+a['collections']]
-    assert original['plan_material_status'][0] in statuses
-    # Independent native fixture count=10, rows=1: the source collection must remain truncated.
-    assert any(s.get('datasource_id')=='association' and s['truncated'] is True for s in statuses)
+    assert original['plan_material_status'][0] not in statuses
+    # Fixture tractability source raised: zero records, the Plan step still reports its failed call.
+    assert any(s.get('step_id')=='tract' and s.get('state')=='source_failed' and s['call_ids'] for s in statuses)
+    # Independent native fixture count=100, rows=1: the source collection must remain truncated.
+    assert any(s.get('source')=='open_targets' and s.get('truncated') is True for s in statuses)
     manifest=json.loads((tmp_path/'flow/manifest.json').read_text())
     assert set(manifest['sources'])=={'summary_file','organization_file','execution_file','preparation_file'}
     original['plan_material_status'][0]['state']='not_provided';org.write_text(json.dumps(original))
-    with pytest.raises(ValueError,match='incompatible'):runner(NIM()).run(Agent2MaterialReader(material_run),tmp_path/'flow')
+    with pytest.raises(ValueError,match='incompatible'):runner(NIM()).run(Agent2MaterialReader(summary),tmp_path/'flow')
 
 
 def test_local_readback_has_only_requested_original_and_one_round(material_run,tmp_path):

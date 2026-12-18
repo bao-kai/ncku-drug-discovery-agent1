@@ -1,5 +1,11 @@
 # Project Framework and Coordination Status
 
+## 2026-12-18 Agent2 material reader integrity (offline)
+
+`Agent2MaterialReader` consumes derived context only from the verified execution/preparation pair. Assessed filters come from the verified preparation, Plan material status is recomputed with `local_material.plan_status`; `organization.json` copies (`status`, `assessed_filters`, `plan_material_status`) no longer reach Agent 2 and `organization_status` left `material_status`. `verify_execution_preparation` compares type-strictly (`execution_organization.same_json`), checks execution `schema_version`, and requires clarification / human-confirmed context to match the execution; a missing run id is a mismatch.
+
+Impact on saved runs (read-only over local `outputs/`, 72 runs with summary + organization + preparation): no run newly rejected (1 already rejected before: missing execution file); assessed filters and Python results unchanged in all 71 readable runs; 61 older runs whose organization file predates `plan_material_status` now receive the recomputed Plan status instead of none. Agent 2 output directories made before this change refuse reuse (`incompatible`) because reader/workflow implementation hashes changed. Interface: `docs/AGENT2_COMPLETE_EVIDENCE.md` (reader trust boundary).
+
 ## 2026-12-13 Agent2 phases 1–3 (offline implementation)
 
 Staged Agent2 now separates read-irrelevant, read-without-findings, extracted,

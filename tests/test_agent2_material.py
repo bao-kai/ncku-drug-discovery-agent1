@@ -68,20 +68,88 @@ def test_older_valid_preparation_reuses_inventory_and_partial_stays_unanalyzed(m
     assert view['material_delivery']['execution_file']
 
 
-@pytest.mark.parametrize('damage',['run','delivery_run','raw_value','index','pointer','plan'])
+def _edit(path,change):
+    path=Path(path);data=json.loads(path.read_text(encoding='utf8'));change(data)
+    path.write_text(json.dumps(data),encoding='utf8')
+
+
+def _record(data,field):
+    return next(r['raw_record'] for r in data['source_records'] if field in r['raw_record'])
+
+
+# Fixture natives: association score 0 (int), tractability value False (bool). Python `==` equates
+# 0, False, 0.0 and -0.0, so each swap below must be rejected as a different native value.
+PREPARATION_DAMAGE={
+    'raw_value':lambda d:_record(d,'score').update(score=1),
+    'plan':lambda d:d['query_context']['manifest'].update(original_question='different question'),
+    'score_0_to_false':lambda d:_record(d,'score').update(score=False),
+    'score_0_to_float':lambda d:_record(d,'score').update(score=0.0),
+    'score_0_to_negative_float':lambda d:_record(d,'score').update(score=-0.0),
+    'tractability_false_to_0':lambda d:_record(d,'tractability')['tractability'][0].update(value=0),
+    'forged_clarification':lambda d:d['query_context'].update(research_clarification='FORGED'),
+    'forged_human_context':lambda d:d['query_context'].update(human_confirmed_context={'forged':True}),
+}
+EXECUTION_DAMAGE={
+    'execution_version':lambda d:d.update(schema_version='999'),
+    'execution_version_missing':lambda d:d.pop('schema_version'),
+    # Clarification only in the execution: the preparation omitted a value Agent 2 would need.
+    'execution_only_clarification':lambda d:d.update(research_clarification={'note':'not copied'}),
+}
+ORGANIZATION_DAMAGE={
+    'organization_run':lambda d:d.update(source_run_id='other'),
+    'organization_run_missing':lambda d:d.pop('source_run_id'),
+}
+
+
+@pytest.mark.parametrize('damage',['run','delivery_run','delivery_run_missing','index','pointer',
+                                   *PREPARATION_DAMAGE,*EXECUTION_DAMAGE,*ORGANIZATION_DAMAGE])
 def test_mismatched_run_values_and_delivery_index_cannot_be_analyzed(material_run,damage):
     payload=json.loads(material_run.read_text(encoding='utf8'));delivery=payload['delivery']['material_delivery']
     if damage=='run':payload['run_id']='other'
     elif damage=='delivery_run':delivery['source_run_id']='other'
+    elif damage=='delivery_run_missing':delivery.pop('source_run_id')
     elif damage=='index':delivery['basic_records'][0]['native_target_id']='wrong'
     elif damage=='pointer':delivery['source_records_pointer']='/other_records'
-    else:
-        p=Path(delivery['preparation_file']);data=json.loads(p.read_text(encoding='utf8'))
-        if damage=='plan':data['query_context']['manifest']['original_question']='different question'
-        else:data['source_records'][0]['raw_record']['score']=1
-        p.write_text(json.dumps(data),encoding='utf8')
+    elif damage in PREPARATION_DAMAGE:_edit(delivery['preparation_file'],PREPARATION_DAMAGE[damage])
+    elif damage in EXECUTION_DAMAGE:_edit(delivery['execution_file'],EXECUTION_DAMAGE[damage])
+    else:_edit(payload['delivery']['organization_file'],ORGANIZATION_DAMAGE[damage])
     material_run.write_text(json.dumps(payload),encoding='utf8')
     with pytest.raises(ValueError):Agent2MaterialReader(material_run)
+
+
+@pytest.fixture
+def filter_run(monkeypatch,tmp_path):
+    from test_evaluated_empty_result import source_execution
+    return persist_material_run(source_execution(monkeypatch),tmp_path)
+
+
+def test_derived_context_comes_from_verified_preparation_and_execution(filter_run):
+    view=Agent2MaterialReader(filter_run).select()
+    # Fixture: association 0.6 fails the > 0.7 predicate on the only retrieved target -> evaluated_empty.
+    (result,)=view['context']['python_results']
+    assert result['reference_id']=='python:assessed_filter:0' and result['result']['state']=='evaluated_empty'
+    ref=view['references']['python:assessed_filter:0']
+    assert 'organization_file' not in ref and ref['pointer']=='/query_context/assessed_filters/0'
+    saved=json.loads(Path(ref['preparation_file']).read_text(encoding='utf8'))
+    assert saved['query_context']['assessed_filters'][0]==result['result']
+    # Plan steps discover/tract each made one successful Open Targets call that returned records.
+    assert [(s['step_id'],s['state']) for s in view['context']['plan_material_status']]==[
+        ('discover','retrieved'),('tract','retrieved')]
+    assert 'organization_status' not in view['material_status']
+
+
+@pytest.mark.parametrize('forgery',['evaluated_filter','plan_material_status','status'])
+def test_organization_only_copies_do_not_reach_agent2(filter_run,forgery):
+    baseline=Agent2MaterialReader(filter_run).select()
+    organization=json.loads(filter_run.read_text(encoding='utf8'))['delivery']['organization_file']
+    forged=dict(step_id='forged',state='evaluated_empty',source_calls=[dict(call_id='discover:call_2')])
+    _edit(organization,{'evaluated_filter':lambda d:d['assessed_filters'].append(forged),
+        'plan_material_status':lambda d:d['plan_material_status'].append(dict(step_id='forged',state='source_failed',
+                                                                            call_ids=['discover:call_2'])),
+        'status':lambda d:d.update(status='references_validated')}[forgery])
+    reader=Agent2MaterialReader(filter_run)
+    assert reader.select()==baseline
+    assert not hasattr(reader,'organization')
 
 
 def test_python_expression_comparison_is_copied_with_original_position_and_scope(tmp_path):
@@ -97,3 +165,10 @@ def test_python_expression_comparison_is_copied_with_original_position_and_scope
         index=int(ref['pointer'].split('/')[-1])
         assert ref['producer']=='python'
         assert result['result']==e['steps'][0]['result']['expression_ranking']['groups'][index]
+
+
+@pytest.mark.parametrize('a,b,same',[(0,False,False),(0,0.0,False),(0.0,-0.0,False),(1,True,False),
+    (float('nan'),float('nan'),True),({'a':[1,None],'b':'x'},{'b':'x','a':[1,None]},True),([0],[0,0],False)])
+def test_source_comparison_is_type_strict(a,b,same):
+    from execution_organization import same_json
+    assert same_json(a,b) is same and same_json(b,a) is same

@@ -197,10 +197,34 @@ def prepare_execution(execution: dict) -> EvidencePreparation:
     return preparation
 
 
+def same_json(a, b):
+    """Type-strict JSON equality: False != 0, 0 != 0.0, 0.0 != -0.0; Python `==` coerces all three."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(same_json(v, b[k]) for k, v in a.items())
+    if isinstance(a, (list, tuple)):
+        return len(a) == len(b) and all(same_json(x, y) for x, y in zip(a, b))
+    if isinstance(a, float):
+        return repr(a) == repr(b)  # shortest round-trip text: keeps -0.0 distinct, NaN equal to NaN
+    return a == b
+
+
 def verify_execution_preparation(preparation, execution):
-    """Verify copied values and provenance against the saved execution, not the LLM."""
-    if preparation.source_run_id != execution['run_id']:
+    """Verify copied values and provenance against the saved execution, not the LLM.
+
+    Missing identity/version = mismatch. Context copies are checked when present; a context key is
+    present iff prepare_execution writes it, so the human context keys must be absent iff the execution lacks them.
+    """
+    if not same_json(execution.get('schema_version'), '1.0'):
+        raise ValueError('Expected a saved PlanExecutor report')
+    if not same_json(preparation.source_run_id, execution.get('run_id')) or not execution.get('run_id'):
         raise ValueError('Execution run identity mismatch')
+    for key in ('research_clarification', 'human_confirmed_context'):
+        expected = execution.get(key)
+        copied = preparation.query_context.get(key)
+        if (key in preparation.query_context) != (expected is not None) or not same_json(copied, expected):
+            raise ValueError(f'Saved {key} differs from source execution')
     if 'native_target_scopes' in preparation.query_context:
         calls={c['call_id']:c for c in execution['calls']};expected={}
         for record in preparation.source_records:
@@ -210,27 +234,27 @@ def verify_execution_preparation(preparation, execution):
             target=((record.raw_record.get('target') or {}).get('id') if record.execution_origin['json_pointer'].startswith('/disease/')
                     else (call['raw_response'].get('target') or {}).get('id'))
             if target:expected[record.snapshot_id]=target
-        if preparation.query_context['native_target_scopes']!=expected:
+        if not same_json(preparation.query_context['native_target_scopes'],expected):
             raise ValueError('Native target scope map differs from source execution')
     if 'executed_filters' in preparation.query_context:
         expected=[dict(step_id=s['step_id'],result=s['result']) for s in execution['steps']
                   if s['status']=='success' and s.get('operation')=='filter_targets']
-        if preparation.query_context['executed_filters']!=expected:raise ValueError('Selection ledger differs from execution')
+        if not same_json(preparation.query_context['executed_filters'],expected):raise ValueError('Selection ledger differs from execution')
     if 'assessed_filters' in preparation.query_context:
         from filter_assessment import assessed_filters
-        if preparation.query_context['assessed_filters']!=assessed_filters(execution):raise ValueError('Filter assessment differs from source evaluation')
-    if 'execution_coverage' in preparation.query_context and preparation.query_context['execution_coverage'] != coverage_index(
-            execution, preparation.source_records, preparation.groups):
+        if not same_json(preparation.query_context['assessed_filters'],assessed_filters(execution)):raise ValueError('Filter assessment differs from source evaluation')
+    if 'execution_coverage' in preparation.query_context and not same_json(preparation.query_context['execution_coverage'], coverage_index(
+            execution, preparation.source_records, preparation.groups)):
         raise ValueError('Coverage index differs from original native execution scope')
     calls = {c['call_id']: c for c in execution['calls']}
     for record in preparation.source_records:
         origin = record.execution_origin or {}
         call = calls.get(origin.get('call_id'))
-        if not call or call['status'] != 'success' or origin.get('run_id') != execution['run_id']:
+        if not call or call['status'] != 'success' or not same_json(origin.get('run_id'), execution['run_id']):
             raise ValueError('Record has no successful original source call')
         native = resolve_json_pointer(call['raw_response'], origin['json_pointer'])
-        if (native != record.raw_record or call['source'] != record.source or call['source_url'] != record.source_url
-                or record.source_run_id != execution['run_id'] or record.datasource_id != call['call_id']
+        if (not same_json(native, record.raw_record) or call['source'] != record.source or call['source_url'] != record.source_url
+                or not same_json(record.source_run_id, execution['run_id']) or record.datasource_id != call['call_id']
                 or record.retrieved_at != datetime.fromisoformat(call['finished_at'])):
             raise ValueError('Prepared material differs from original source response or provenance')
     return {'status': 'passed', 'checked_records': len(preparation.source_records)}

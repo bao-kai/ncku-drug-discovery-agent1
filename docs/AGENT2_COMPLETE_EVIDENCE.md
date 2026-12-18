@@ -34,6 +34,8 @@ report = Agent2EvidenceWorkflow().run_saved(
 
 未提供 scope 時讀取該保存 run 的全部可用材料；`source`、`target_id`、`drug_id`、`disease_id`、`study_id`、`snapshot_ids` 沿既有 reader 的原生識別範圍。局部 scope 的完成不代表原題全資料完成。沒有有效 preparation 的來源 partial 保留入口與未完成狀態。
 
+Reader trust boundary (`Agent2MaterialReader`, 2026-12-18): the saved execution named by the delivery is the trust root; the preparation must match it under type-strict comparison (`same_json`: `False`, `0`, `0.0`, `-0.0` are distinct), including `research_clarification` and `human_confirmed_context`, execution `schema_version` `1.0`, and present run ids (a missing `source_run_id` is a mismatch). Derived context comes only from that verified pair: assessed filters from the preparation (`preparation_file` + `/query_context/assessed_filters/<i>` reference), Plan material status recomputed by `local_material.plan_status`. `organization.json` only locates the delivery; its `status`, `assessed_filters` and `plan_material_status` copies never reach Agent 2, and `material_status` no longer carries `organization_status`.
+
 此方法可能呼叫外部模型；本次驗證全部注入 mock。新版預設為既有 NVIDIA NIM `nvidia/nemotron-3-ultra-550b-a55b`，使用現有環境憑證及既有 generation 參數。舊 `TargetEvidenceInterpreterAgent` 與 CLI 仍沿原 model factory，沒有改 Agent1 模型或研究規則。
 
 ## Python 與模型分工

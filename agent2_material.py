@@ -5,8 +5,8 @@ from pathlib import Path
 
 from evidence_preparation import EvidencePreparation
 from evidence_selection import group_selection_scope
-from execution_organization import verify_execution_preparation
-from local_material import basic_record_inventory
+from execution_organization import same_json, verify_execution_preparation
+from local_material import basic_record_inventory, plan_status
 
 
 def _read(path):
@@ -14,63 +14,71 @@ def _read(path):
 
 
 class Agent2MaterialReader:
-    """The full ledger stays local. A selection is not a scientific qualification."""
+    """The full ledger stays local. A selection is not a scientific qualification.
+
+    Trust root = saved execution named by the delivery. The preparation is checked against it;
+    derived context (filter outcomes, Plan material status) comes only from that verified pair.
+    organization.json is unverified Organizer output: used only to locate the delivery, never as content.
+    """
 
     def __init__(self, summary_path):
         self.summary_path = Path(summary_path).resolve()
         self.summary = _read(self.summary_path)
         self.run_id = self.summary['run_id']
         self.delivery = deepcopy(self.summary.get('delivery', {}).get('material_delivery', {}))
-        self.organization = {}
         self.organization_path = None
+        organization = {}  # Local on purpose: no derived value may be read from it later.
         organization_path = self.summary.get('delivery', {}).get('organization_file')
         if not organization_path and self.summary_path.with_name('organization.json').is_file():
             organization_path = self.summary_path.with_name('organization.json')
         if organization_path and Path(organization_path).is_file():
             self.organization_path = str(Path(organization_path).resolve())
-            self.organization = _read(organization_path)
-            self.delivery = self.delivery or deepcopy(self.organization.get('material_delivery', {}))
-        if self.delivery.get('source_run_id', self.run_id) != self.run_id:
+            organization = _read(organization_path)
+            if not same_json(organization.get('source_run_id'), self.run_id):
+                raise ValueError('Agent 2 organization belongs to a different run')
+            self.delivery = self.delivery or deepcopy(organization.get('material_delivery', {}))
+        if self.delivery and not same_json(self.delivery.get('source_run_id'), self.run_id):
             raise ValueError('Agent 2 material delivery belongs to a different run')
         execution_path = self.delivery.get('execution_file') or self.summary.get('delivery', {}).get('execution_file')
         self.execution = _read(execution_path) if execution_path and Path(execution_path).is_file() else {}
-        if self.execution and self.execution['run_id'] != self.run_id:
+        if self.execution and not same_json(self.execution.get('run_id'), self.run_id):
             raise ValueError('Agent 2 execution belongs to a different run')
         self.question = (self.execution.get('manifest') or {}).get('original_question', '')
         self.preparation = None
         self.records = {}
         self.index = []
         self.group_scopes = {}
-        prepared_path = self.delivery.get('preparation_file') or self.organization.get('prepared_input_file')
+        self.plan_material_status = []
+        prepared_path = self.delivery.get('preparation_file') or organization.get('prepared_input_file')
         if not prepared_path or not Path(prepared_path).is_file():
             return  # A source-only partial retains its entry and is not analysis-ready.
         if not self.execution:
             raise ValueError('Native preparation requires its saved source execution')
         self.preparation = EvidencePreparation.model_validate(_read(prepared_path))
         verify_execution_preparation(self.preparation, self.execution)
-        if self.preparation.source_run_id != self.run_id:
+        if not same_json(self.preparation.source_run_id, self.run_id):
             raise ValueError('Agent 2 preparation belongs to a different run')
-        if self.organization.get('source_run_id', self.run_id) != self.run_id:
-            raise ValueError('Agent 2 organization belongs to a different run')
         self.question = self.preparation.research_question
-        if self.preparation.query_context.get('manifest') != self.execution.get('manifest'):
+        if not same_json(self.preparation.query_context.get('manifest'), self.execution.get('manifest')):
             raise ValueError('Agent 2 saved Plan differs from source execution')
-        if self.question != self.execution['manifest']['original_question']:
+        if not same_json(self.question, self.execution['manifest']['original_question']):
             raise ValueError('Agent 2 original question differs from source execution')
-        if self.preparation.query_context.get('uniprot_targets', []) != self.execution.get('uniprot_targets', []):
+        if not same_json(self.preparation.query_context.get('uniprot_targets', []), self.execution.get('uniprot_targets', [])):
             raise ValueError('Agent 2 saved identity context differs from source execution')
         expected = basic_record_inventory(self.preparation)
-        if 'basic_records' in self.delivery and self.delivery['basic_records'] != expected:
+        if 'basic_records' in self.delivery and not same_json(self.delivery['basic_records'], expected):
             raise ValueError('Saved basic-record index differs from native preparation')
-        if self.delivery.get('source_record_count',len(expected)) != len(expected):
+        if not same_json(self.delivery.get('source_record_count',len(expected)), len(expected)):
             raise ValueError('Saved material count differs from native preparation')
         for key, expected_pointer in [('source_records_pointer','/source_records'),
                                       ('source_context_pointer','/query_context'),
                                       ('source_collections_pointer','/source_collections')]:
-            if self.delivery.get(key,expected_pointer) != expected_pointer:
+            if not same_json(self.delivery.get(key,expected_pointer), expected_pointer):
                 raise ValueError('Saved delivery pointer does not identify the declared preparation field')
         self.index = expected  # Older valid preparations use the existing inventory function.
         self.group_scopes = {g.group_id:group_selection_scope(self.preparation,g) for g in self.preparation.groups}
+        # Recomputed, not the Organizer's saved copy: same function the writer uses, on verified inputs.
+        self.plan_material_status = plan_status(self.execution, self.preparation)
         self.records = {r.snapshot_id: r.model_dump(mode='json') for r in self.preparation.source_records}
         self.delivery.update(source_run_id=self.run_id, preparation_file=str(Path(prepared_path).resolve()),
                              execution_file=str(Path(execution_path).resolve()),
@@ -83,7 +91,6 @@ class Agent2MaterialReader:
                  drug_id=drug_id, source=source, study_id=study_id,
                  snapshot_ids=list(snapshot_ids) if snapshot_ids is not None else None).items() if v is not None}
         state = dict(workflow_status=self.summary.get('status'),
-                     organization_status=self.organization.get('status'),
                      scope_state='available' if self.preparation else 'material_unavailable',
                      scientific_acceptance='not_assessed')
         view = dict(source_run_id=self.run_id, original_question=self.question, scope=scope,
@@ -167,7 +174,7 @@ class Agent2MaterialReader:
             research_clarification=context.get('research_clarification'),
             identities=deepcopy(identities),
             collections=[deepcopy(c) for c in p.source_collections if c['datasource_id'] in call_ids],
-            plan_material_status=[deepcopy(s) for s in self.organization.get('plan_material_status', [])
+            plan_material_status=[deepcopy(s) for s in self.plan_material_status
                                   if call_ids.intersection(s.get('call_ids', []))],
             python_results=[])
         # Retain complete relevant comparison groups and their original positions,
@@ -186,15 +193,16 @@ class Agent2MaterialReader:
                 view['references'][rid]=dict(producer='python',source_run_id=self.run_id,
                     execution_file=self.delivery['execution_file'],pointer=pointer,
                     validation_scope='Saved derivation, not recomputed by Agent2')
-        for i,result in enumerate(self.organization.get('assessed_filters',[])):
+        # verify_execution_preparation recomputed this copy from the execution when present.
+        for i,result in enumerate(p.query_context.get('assessed_filters',[])):
             if not call_ids.intersection(c['call_id'] for c in result.get('source_calls',[])):
                 continue
             rid=f'python:assessed_filter:{i}'
             view['context']['python_results'].append(dict(reference_id=rid,result=deepcopy(result),
                 scope='Original retrieved candidate collection; not whole-database absence.'))
             view['references'][rid]=dict(producer='python',source_run_id=self.run_id,
-                organization_file=self.organization_path,
-                pointer=f'/assessed_filters/{i}',validation_scope='Saved filter outcome, not a new scientific judgment')
+                preparation_file=self.delivery['preparation_file'],
+                pointer=f'/query_context/assessed_filters/{i}',validation_scope='Saved filter outcome, not a new scientific judgment')
         return view
 
     def local_request_status(self, request, scope):

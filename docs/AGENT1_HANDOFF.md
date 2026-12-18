@@ -49,7 +49,7 @@ Offline baseline on 2026-09-15: **150 tests passed**.
 ## Contributor workflow
 
 1. Install dependencies and copy `.env.example` to `.env`.
-2. Run `python -m pytest -q -p no:cacheprovider`.
+2. Run `python -m pytest tests -q -p no:cacheprovider`. For Windows temp directory errors, see [Tests](../README.md#tests).
 3. Read `PROJECT_STATUS.md` and all files in `docs/`.
 4. Select one backlog item with explicit acceptance criteria.
 5. Add offline regression tests before costly model runs.

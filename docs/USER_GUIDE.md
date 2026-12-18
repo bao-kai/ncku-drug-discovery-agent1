@@ -27,10 +27,10 @@ Do not commit `.env`.
 ## 3. Run the offline test suite
 
 ```powershell
-python -m pytest -q -p no:cacheprovider
+python -m pytest tests -q -p no:cacheprovider
 ```
 
-The repository baseline is 150 passing tests. Offline tests do not require Ollama or live biomedical APIs.
+Offline tests do not require Ollama or live biomedical APIs. For Windows temp directory errors, see [Tests](../README.md#tests).
 
 ## 4. Install and verify Ollama for Planner commands
 

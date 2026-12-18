@@ -1,0 +1,8 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = [
+    "outputs", "output", "tmp", ".tmp", "deliverables", "manual_render",
+    ".venv", "__pycache__", ".pytest_cache", ".pytest_full", ".pytest_runtime",
+    ".installers", ".ppt_build", "ppt_build", "node_modules", "Agent1_Weekly_Progress_*",
+    ".*", "*.egg", "_darcs", "build", "CVS", "dist", "venv", "{arch}",
+]

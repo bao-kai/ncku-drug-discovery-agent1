@@ -10,7 +10,7 @@ Shared by both agents: Codex reads this file, Claude Code reads it through `CLAU
 
 ## Definition of done
 
-- `.venv/Scripts/python.exe -m pytest tests -q -p no:cacheprovider --basetemp=.tmp/<task>/pt` passes. `tests` is required: bare `pytest` also collects stale test copies under `outputs/` (ImportErrors). `--basetemp` is required on this host: the default `%TEMP%\pytest-of-<user>` raises WinError 5. `tests/conftest.py` blocks every socket: new tests mock research/model HTTP.
+- Run `.venv/Scripts/python.exe -m pytest tests -q -p no:cacheprovider` from the repository root. Pytest defaults to `tests/`. On this host, create `.tmp/<task>/` first and append `--basetemp=.tmp/<task>/pt` because the default temp directory raises WinError 5. See [Tests](README.md#tests). `tests/conftest.py` blocks every socket, so new tests must mock research/model HTTP.
 - No live model (NVIDIA NIM, Ollama, Anthropic) or source API calls (Open Targets, ChEMBL, Europe PMC, ClinicalTrials.gov, UniProt) unless the manager authorizes that run: they cost quota and change saved evidence.
 - No numerical confidence scores and no case-specific rules written to pass one acceptance example (`docs/AGENT1_HANDOFF.md`).
 - A behaviour change updates `PROJECT_STATUS.md` (dated section, newest first) and the doc that owns the interface.

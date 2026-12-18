@@ -78,7 +78,7 @@ python agent.py run-query --question "List targets associated with asthma." --ou
 
 This command calls NVIDIA NIM and the sources selected by the Plan. The local
 output directory receives the Plan, retrieval and organization records. To
-run the offline regression suite, install pytest and run `python -m pytest tests`.
+run the offline regression suite, follow [Tests](#tests).
 Replay fixtures live in `tests/fixtures/`.
 
 Organizer uses NVIDIA-hosted `nvidia/nemotron-3.5-lightning-30b-a3b` with
@@ -506,7 +506,14 @@ ANTHROPIC_MODEL=claude-sonnet-4-6
 
 ```powershell
 pip install pytest
-pytest
+python -m pytest tests -q -p no:cacheprovider
+```
+
+From the repository root, pytest defaults to `tests/`. If Windows reports WinError 5 under `%TEMP%\pytest-of-<user>`, create the parent directory first and use a dedicated temporary directory for this run. Replace `<task>` with your task name in both commands.
+
+```powershell
+New-Item -ItemType Directory -Force .tmp/<task>
+python -m pytest tests -q -p no:cacheprovider --basetemp=.tmp/<task>/pt
 ```
 
 Unit tests do not require Ollama or live biomedical APIs. A live end-to-end run

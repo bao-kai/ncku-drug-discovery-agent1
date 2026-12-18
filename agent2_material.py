@@ -13,6 +13,11 @@ def _read(path):
     return json.loads(Path(path).read_text(encoding='utf-8'))
 
 
+# native_material_delivery metadata; other saved delivery fields are unverified and never forwarded.
+_DELIVERY_METADATA = ('producer', 'source_run_id', 'preparation_file', 'execution_file', 'source_records_pointer',
+                      'source_context_pointer', 'source_collections_pointer', 'source_record_count', 'scope')
+
+
 class Agent2MaterialReader:
     """The full ledger stays local. A selection is not a scientific qualification.
 
@@ -39,6 +44,8 @@ class Agent2MaterialReader:
             self.delivery = self.delivery or deepcopy(organization.get('material_delivery', {}))
         if self.delivery and not same_json(self.delivery.get('source_run_id'), self.run_id):
             raise ValueError('Agent 2 material delivery belongs to a different run')
+        saved_index = self.delivery.get('basic_records')  # Checked against the preparation below, then dropped.
+        self.delivery = {k: deepcopy(v) for k, v in self.delivery.items() if k in _DELIVERY_METADATA}
         execution_path = self.delivery.get('execution_file') or self.summary.get('delivery', {}).get('execution_file')
         self.execution = _read(execution_path) if execution_path and Path(execution_path).is_file() else {}
         if self.execution and not same_json(self.execution.get('run_id'), self.run_id):
@@ -66,7 +73,7 @@ class Agent2MaterialReader:
         if not same_json(self.preparation.query_context.get('uniprot_targets', []), self.execution.get('uniprot_targets', [])):
             raise ValueError('Agent 2 saved identity context differs from source execution')
         expected = basic_record_inventory(self.preparation)
-        if 'basic_records' in self.delivery and not same_json(self.delivery['basic_records'], expected):
+        if saved_index is not None and not same_json(saved_index, expected):
             raise ValueError('Saved basic-record index differs from native preparation')
         if not same_json(self.delivery.get('source_record_count',len(expected)), len(expected)):
             raise ValueError('Saved material count differs from native preparation')
@@ -78,12 +85,13 @@ class Agent2MaterialReader:
         self.index = expected  # Older valid preparations use the existing inventory function.
         self.group_scopes = {g.group_id:group_selection_scope(self.preparation,g) for g in self.preparation.groups}
         # Recomputed, not the Organizer's saved copy: same function the writer uses, on verified inputs.
+        if 'execution_coverage' not in self.preparation.query_context:
+            raise ValueError('Agent 2 preparation lacks the execution coverage index needed for Plan material status')
         self.plan_material_status = plan_status(self.execution, self.preparation)
         self.records = {r.snapshot_id: r.model_dump(mode='json') for r in self.preparation.source_records}
         self.delivery.update(source_run_id=self.run_id, preparation_file=str(Path(prepared_path).resolve()),
                              execution_file=str(Path(execution_path).resolve()),
                              source_record_count=len(self.records))
-        self.delivery = {k:v for k,v in self.delivery.items() if k not in ('basic_records','basic_record_group_scopes')}
 
     def select(self, *, disease_id=None, target_id=None, drug_id=None, source=None,
                study_id=None, snapshot_ids=None):

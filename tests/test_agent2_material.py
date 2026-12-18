@@ -152,6 +152,37 @@ def test_organization_only_copies_do_not_reach_agent2(filter_run,forgery):
     assert not hasattr(reader,'organization')
 
 
+def _prep_path(summary):
+    return json.loads(summary.read_text(encoding='utf8'))['delivery']['material_delivery']['preparation_file']
+
+
+def test_omitted_nonempty_filter_assessment_is_rejected(filter_run):
+    # The execution reproduces one evaluated_empty assessment; dropping the copy would hide it.
+    _edit(_prep_path(filter_run),lambda d:d['query_context'].pop('assessed_filters'))
+    with pytest.raises(ValueError,match='Filter assessment'):Agent2MaterialReader(filter_run)
+
+
+def test_omitted_empty_filter_assessment_stays_readable(material_run):
+    # Fixture has no filter_targets step: the execution-derived assessment is empty (legacy shape).
+    _edit(_prep_path(material_run),lambda d:d['query_context'].pop('assessed_filters'))
+    assert Agent2MaterialReader(material_run).select()['context']['python_results']==[]
+
+
+def test_missing_coverage_index_is_a_clear_rejection(filter_run):
+    _edit(_prep_path(filter_run),lambda d:d['query_context'].pop('execution_coverage'))
+    with pytest.raises(ValueError,match='coverage'):Agent2MaterialReader(filter_run)
+
+
+def test_organization_delivery_fallback_forwards_metadata_only(filter_run):
+    payload=json.loads(filter_run.read_text(encoding='utf8'));delivery=payload['delivery'].pop('material_delivery')
+    filter_run.write_text(json.dumps(payload),encoding='utf8')
+    _edit(payload['delivery']['organization_file'],lambda d:d['material_delivery'].update(
+        assessed_filters=[dict(state='evaluated_empty')],forged={'nested':True}))
+    view=Agent2MaterialReader(filter_run).select()
+    assert set(view['material_delivery'])==set(delivery)-{'basic_records','basic_record_group_scopes'}
+    assert [r['reference_id'] for r in view['context']['python_results']]==['python:assessed_filter:0']
+
+
 def test_python_expression_comparison_is_copied_with_original_position_and_scope(tmp_path):
     from test_plan_local_material import expression_execution
     e=expression_execution();summary=persist_material_run(e,tmp_path)

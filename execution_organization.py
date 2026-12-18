@@ -213,8 +213,8 @@ def same_json(a, b):
 def verify_execution_preparation(preparation, execution):
     """Verify copied values and provenance against the saved execution, not the LLM.
 
-    Missing identity/version = mismatch. Context copies are checked when present; a context key is
-    present iff prepare_execution writes it, so the human context keys must be absent iff the execution lacks them.
+    Missing identity/version = mismatch. Most context copies are checked only when present; assessed filters
+    always (missing = []), human context keys must be absent iff the execution lacks them (prepare_execution rule).
     """
     if not same_json(execution.get('schema_version'), '1.0'):
         raise ValueError('Expected a saved PlanExecutor report')
@@ -240,9 +240,11 @@ def verify_execution_preparation(preparation, execution):
         expected=[dict(step_id=s['step_id'],result=s['result']) for s in execution['steps']
                   if s['status']=='success' and s.get('operation')=='filter_targets']
         if not same_json(preparation.query_context['executed_filters'],expected):raise ValueError('Selection ledger differs from execution')
-    if 'assessed_filters' in preparation.query_context:
-        from filter_assessment import assessed_filters
-        if not same_json(preparation.query_context['assessed_filters'],assessed_filters(execution)):raise ValueError('Filter assessment differs from source evaluation')
+    # Not presence-gated: omitting a nonempty assessment would silently drop a verified filter outcome.
+    # Missing = [] keeps legacy preparations whose execution has no filter step readable.
+    from filter_assessment import assessed_filters
+    if not same_json(preparation.query_context.get('assessed_filters',[]),assessed_filters(execution)):
+        raise ValueError('Filter assessment differs from source evaluation')
     if 'execution_coverage' in preparation.query_context and not same_json(preparation.query_context['execution_coverage'], coverage_index(
             execution, preparation.source_records, preparation.groups)):
         raise ValueError('Coverage index differs from original native execution scope')

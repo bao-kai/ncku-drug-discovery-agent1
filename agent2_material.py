@@ -22,25 +22,23 @@ _CONTEXT_INPUTS = ('manifest', 'execution_calls', 'native_target_scopes', 'execu
 
 
 def _verify_saved_copy(saved, recomputed):
-    """Saved preparation = the cited copy: every field Agent 2 reads or cites must equal the recompute.
+    """Saved preparation (raw JSON, the cited copy) must equal the recompute on every field Agent 2 reads or cites.
 
+    Raw, not the parsed model: Pydantic coercion (int -> datetime, "2" -> 2, true -> 1) and dropped extra keys
+    would hide a saved-file difference that references then cite.
     Omitted context key accepted only where the recompute lacks it or is empty (legacy shape, nothing hidden).
     Group context_snapshot_ids excluded: never an Agent 2 input; legacy organizers stored follow-up context there.
     """
-    for field in ('source_run_id', 'research_question'):
-        if not same_json(getattr(saved, field), getattr(recomputed, field)):
+    fresh = json.loads(recomputed.model_dump_json())
+    def groups(p):
+        return [{k: v for k, v in g.items() if k != 'context_snapshot_ids'} for g in p['groups']]
+    for field, view in [('source_run_id', None), ('research_question', None), ('source_records', None),
+                        ('source_collections', None), ('groups', groups)]:
+        if field not in saved or not same_json(*(view(p) if view else p[field] for p in (saved, fresh))):
             raise ValueError(f'Agent 2 preparation {field} differs from source execution')
-    for field, dump in [('source_records', lambda p: [r.model_dump(mode='json') for r in p.source_records]),
-                        ('source_collections', lambda p: p.source_collections),
-                        ('groups', lambda p: [g.model_dump(mode='json', exclude={'context_snapshot_ids'})
-                                              for g in p.groups])]:
-        if not same_json(dump(saved), dump(recomputed)):
-            raise ValueError(f'Agent 2 preparation {field} differs from source execution')
+    copied, expected = saved.get('query_context', {}), fresh['query_context']
     for key in _CONTEXT_INPUTS:
-        if key in saved.query_context:
-            same = key in recomputed.query_context and same_json(saved.query_context[key], recomputed.query_context[key])
-        else:
-            same = not recomputed.query_context.get(key)
+        same = (key in expected and same_json(copied[key], expected[key])) if key in copied else not expected.get(key)
         if not same:
             raise ValueError(f'Agent 2 preparation query_context {key} differs from source execution')
 
@@ -88,7 +86,8 @@ class Agent2MaterialReader:
             return  # A source-only partial retains its entry and is not analysis-ready.
         if not self.execution:
             raise ValueError('Native preparation requires its saved source execution')
-        saved = EvidencePreparation.model_validate(_read(prepared_path))
+        saved = _read(prepared_path)
+        EvidencePreparation.model_validate(saved)  # Shape only; values are compared raw below.
         # Recomputed, not read: same function the Organizer writes with. A saved-copy edit cannot reach Agent 2.
         self.preparation = prepare_execution(self.execution)
         _verify_saved_copy(saved, self.preparation)

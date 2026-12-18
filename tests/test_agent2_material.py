@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 from pathlib import Path
 import pytest
 from agent2_material import Agent2MaterialReader
@@ -176,6 +177,13 @@ SAVED_INPUT_DAMAGE={
     'group_disease':('groups',lambda d:_scoped_group(d).update(disease_id='OTHER')),
     'executed_filters_omitted':('executed_filters',lambda d:d['query_context'].pop('executed_filters')),
     'native_target_scopes_omitted':('native_target_scopes',lambda d:d['query_context'].pop('native_target_scopes')),
+    # Parsing would coerce or drop these; references cite the saved JSON, so it is compared raw.
+    'record_time_as_same_instant_number':('source_records',lambda d:d['source_records'][0].update(
+        retrieved_at=datetime.fromisoformat(d['source_records'][0]['retrieved_at']).timestamp())),
+    'record_extra_key':('source_records',lambda d:d['source_records'][0].update(forged='x')),
+    'group_count_as_string':('groups',lambda d:_scoped_group(d).update(record_count=str(_scoped_group(d)['record_count']))),
+    'group_inventory_one_as_true':('groups',lambda d:next(v for v in _scoped_group(d)['field_inventory'].values()
+                                                         if v['populated']==1).update(populated=True)),
 }
 
 
@@ -191,6 +199,10 @@ def test_filter_run_inputs_carry_truncation_and_exclusion(filter_run):
 @pytest.mark.parametrize('damage',SAVED_INPUT_DAMAGE)
 def test_saved_inputs_must_equal_execution_recompute(filter_run,damage):
     field,change=SAVED_INPUT_DAMAGE[damage]
+    # No delivery index: its own check would otherwise reject some edits (e.g. the target map) first.
+    payload=json.loads(filter_run.read_text(encoding='utf8'))
+    del payload['delivery']['material_delivery']['basic_records']
+    filter_run.write_text(json.dumps(payload),encoding='utf8')
     _edit(_prep_path(filter_run),change)
     with pytest.raises(ValueError,match=field):Agent2MaterialReader(filter_run)
 

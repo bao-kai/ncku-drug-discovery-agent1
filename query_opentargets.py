@@ -9,6 +9,8 @@ from typing import Any
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
+from urllib3.exceptions import ReadTimeoutError
+from source_http import request, record_failure
 
 
 ENDPOINT = "https://api.platform.opentargets.org/api/v4/graphql"
@@ -144,8 +146,17 @@ class OpenTargetsError(RuntimeError):
     """Raised when Open Targets cannot return a usable response."""
 
 
+class _SourceRetry(Retry):
+    def increment(self, method=None, url=None, response=None, error=None, _pool=None, _stacktrace=None):
+        # Only ReadTimeout moves to the single visible retry. ProtocolError,
+        # connect failures and status retries retain their existing policy.
+        if isinstance(error, ReadTimeoutError):
+            raise error
+        return super().increment(method, url, response, error, _pool, _stacktrace)
+
+
 def _session() -> requests.Session:
-    retry = Retry(
+    retry = _SourceRetry(
         total=2,
         backoff_factor=0.5,
         status_forcelist=(429, 500, 502, 503, 504),
@@ -157,9 +168,9 @@ def _session() -> requests.Session:
 
 
 def _graphql(query: str, variables: dict[str, Any]) -> dict[str, Any]:
+    attempts = []
     try:
-        response = _session().post(
-            ENDPOINT,
+        response = request(_session().post, 'POST', ENDPOINT, audit=attempts,
             json={"query": query, "variables": variables},
             headers={"Content-Type": "application/json"},
             timeout=DEFAULT_TIMEOUT_SECONDS,
@@ -182,14 +193,17 @@ def _graphql(query: str, variables: dict[str, Any]) -> dict[str, Any]:
                 "Open Targets returned a non-JSON response "
                 f"(HTTP {response.status_code}): {response.text[:500]}"
             )
-    except OpenTargetsError:
+    except OpenTargetsError as exc:
+        record_failure(attempts, exc)
         raise
     except requests.HTTPError as exc:
+        record_failure(attempts, exc)
         detail = exc.response.text[:1000] if exc.response is not None else ""
         raise OpenTargetsError(
             f"Open Targets request failed: {exc}; response: {detail}"
         ) from exc
     except (requests.RequestException, ValueError) as exc:
+        record_failure(attempts, exc)
         raise OpenTargetsError(f"Open Targets request failed: {exc}") from exc
     return payload.get("data") or {}
 

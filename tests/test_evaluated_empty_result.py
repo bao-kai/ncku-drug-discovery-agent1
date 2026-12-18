@@ -6,12 +6,13 @@ import pytest
 import plan_execution as execution
 import run_nim_evidence
 from schemas import QueryManifestV2
-from execution_organization import prepare_execution,organize_execution,verify_execution_preparation
+from execution_organization import prepare_execution,organize_execution,verify_execution_preparation,finish_followup
 from evidence_preparation import selection_input
 from evidence_packet import unpack_input
 from evidence_selection import ScopedMaterialHandoff,assemble_question_selection,question_catalog
 from evidence_verification import verify_evidence_result
 from filter_assessment import assessed_filters,group_assessed_result,filter_answer,already_assessed_filter_input
+from execution_coverage import reconcile_gap
 from test_agent1_new_bindings import payload,entity,step
 
 
@@ -108,14 +109,15 @@ def test_present_typed_predicate_input_not_reused_just_to_find_matches(monkeypat
     field=next(f for f in c['field_options'] if f['json_pointer']=='/score')
     def model(*args):return dict(status='response_received',finish_reason='stop',response_text=json.dumps(dict(claims=[],review_flags=[dict(
         question_id='Q1',evidence_ids=['E1'],missing_material='No qualifying target in retrieved scope',
-        coverage_refs=[dict(coverage_id=c['coverage_id'],subject_ref=c['subject_ref'],source=c['source'],material_kind=c['material_kind'],field_id=field['field_id'])])],content_annotations=[])))
+        coverage_refs=[field['field_id']])],content_annotations=[])))
     monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',model)
     report=organize_execution(e,object(),tmp_path/'org.json')
+    report=finish_followup(e,report,object(),tmp_path/'org.json')
     assert report['followup']['status']=='not_needed'
-    assert report['followup']['requests'][0]['status']=='not_required'
+    assert report['followup']['requests']==[]  # Model prose no longer creates a retrieval requirement.
     assert report['groups'][0]['result']['structured_output']['review_flags']  # Original flag retained, never silently erased.
-    decision=report['initial_coverage_decisions'][0]
-    assert decision['disposition']=='filter_input_already_evaluated'
+    decision=reconcile_gap(report['groups'][0]['result']['structured_output']['review_flags'][0],p.query_context['execution_coverage'],g,p.source_records)
+    assert already_assessed_filter_input(group_assessed_result(p,g),decision)
     altered=deepcopy(decision);altered['references'][0]['detail_state']='source_null'
     assert not already_assessed_filter_input(group_assessed_result(p,g),altered)
     requested=deepcopy(decision);requested['original_flag']['followup_request_id']='explicit-material-request'
@@ -127,17 +129,16 @@ def test_present_truncated_collection_scope_flag_kept_without_cache_reorganizati
     c=next(c for c in p.query_context['execution_coverage'] if c['material_kind']=='association_collection')
     field=next(f for f in c['field_options'] if f['json_pointer']=='/datasourceScores')
     response=dict(claims=[],review_flags=[dict(question_id='Q1',evidence_ids=['E1'],
-        missing_material='Full collection beyond retrieved page',coverage_refs=[dict(
-        coverage_id=c['coverage_id'],subject_ref=c['subject_ref'],source=c['source'],
-        material_kind=c['material_kind'],field_id=field['field_id'])])],content_annotations=[])
+        missing_material='Full collection beyond retrieved page',coverage_refs=[field['field_id']])],content_annotations=[])
     monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',lambda *args:dict(
         status='response_received',finish_reason='stop',response_text=json.dumps(response)))
     report=organize_execution(e,object(),tmp_path/'org.json')
+    report=finish_followup(e,report,object(),tmp_path/'org.json')
     assert report['followup']['status']=='not_needed'
     assert report['followup']['network_calls']==0
     assert report['groups'][0]['result']['structured_output']['review_flags']
-    decision=report['initial_coverage_decisions'][0]
-    assert decision['disposition']=='filter_input_already_evaluated'
+    assert report['initial_coverage_decisions']==[]
+    decision=reconcile_gap(report['groups'][0]['result']['structured_output']['review_flags'][0],p.query_context['execution_coverage'],p.groups[0],p.source_records)
     assessed=group_assessed_result(p,p.groups[0])
     for state in ['source_null','absent','source_error','unknown']:
         changed=deepcopy(decision);changed['references'][0]['detail_state']=state

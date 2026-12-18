@@ -146,7 +146,7 @@ def prepare_execution(execution: dict) -> EvidencePreparation:
     # The complete collection ledger is available to every group. In particular,
     # successful empty searches and failed calls are not silently converted to facts.
     ledger = [{k: deepcopy(c[k]) for k in ('call_id', 'step_id', 'source', 'tool', 'arguments',
-               'source_url', 'status', 'error') if k in c} for c in calls]
+               'source_url', 'status', 'error', 'origin_locators', 'followup_round') if k in c} for c in calls]
     preparation = EvidencePreparation(
         model_input_contract='references_v1',
         source_run_id=run_id, research_question=execution['manifest']['original_question'],
@@ -177,6 +177,7 @@ def prepare_execution(execution: dict) -> EvidencePreparation:
     preparation.query_context['executed_filters']=[dict(step_id=s['step_id'],result=s['result'])
         for s in execution['steps'] if s['status']=='success' and s.get('operation')=='filter_targets']
     preparation.query_context['native_target_scopes']=deepcopy(target_scopes)
+    preparation.query_context['uniprot_targets']=deepcopy(execution.get('uniprot_targets',[]))
     from filter_assessment import assessed_filters
     preparation.query_context['assessed_filters']=assessed_filters(execution)
     preparation.query_context['baseline_expression_collections']=[c for s in execution['steps']
@@ -186,7 +187,12 @@ def prepare_execution(execution: dict) -> EvidencePreparation:
     if clarification is not None:
         preparation.query_context['research_clarification']=deepcopy(clarification)
     preparation.query_context['execution_coverage'] = coverage_index(execution, records, groups)
-    preparation.model_inputs = [selection_input(preparation, g, preparation.research_question)[0] for g in groups]
+    from local_material import planned_candidates
+    preparation.query_context['local_material_contract']='plan_scoped_v1'
+    preparation.query_context['followup_candidates']=planned_candidates(execution)
+    from local_material import python_expression_group
+    preparation.model_inputs = [selection_input(preparation, g, preparation.research_question)[0] for g in groups
+                                if not python_expression_group(preparation,g)]
     verify_execution_preparation(preparation, execution)
     return preparation
 
@@ -230,6 +236,24 @@ def verify_execution_preparation(preparation, execution):
     return {'status': 'passed', 'checked_records': len(preparation.source_records)}
 
 
+
+def native_material_delivery(preparation, prepared_path, execution_path=None):
+    """Deliver the complete saved source ledger, independent of model choices."""
+    from local_material import basic_record_inventory
+    from evidence_selection import group_selection_scope
+    return dict(
+        producer='python', source_run_id=preparation.source_run_id,
+        basic_records=basic_record_inventory(preparation),
+        basic_record_group_scopes={g.group_id:group_selection_scope(preparation,g) for g in preparation.groups},
+        preparation_file=str(Path(prepared_path).resolve()),
+        source_records_pointer='/source_records',
+        source_context_pointer='/query_context',
+        source_collections_pointer='/source_collections',
+        source_record_count=len(preparation.source_records),
+        execution_file=str(Path(execution_path).resolve()) if execution_path else None,
+        scope='All saved Plan execution and authorized follow-up material; Organizer selections do not filter this delivery. Native subject, filter, background and collection states retain their recorded scope; no scientific acceptance is implied.')
+
+
 def organize_execution(execution, client, output_path, *, execution_path=None):
     """Prepare, organize all material groups once each, verify and save progress."""
     output_path = Path(output_path)
@@ -252,8 +276,13 @@ def organize_execution(execution, client, output_path, *, execution_path=None):
               'execution_calls': preparation.query_context['execution_calls'],
               'execution_coverage': preparation.query_context['execution_coverage'],
               'limitations': preparation.limitations}
+    report['material_delivery']=native_material_delivery(preparation,prepared_path,execution_path)
     report['target_selection_results']=deepcopy(preparation.query_context.get('executed_filters',[]))
+    report['target_identity_inventory']=deepcopy(execution.get('uniprot_targets',[]))
     report['assessed_filters']=deepcopy(preparation.query_context.get('assessed_filters',[]))
+    from local_material import plan_status,required_fields
+    report['plan_material_status']=plan_status(execution,preparation)
+    report['material_requirements']={g.group_id:required_fields(preparation,g) for g in preparation.groups}
     def save():
         output_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     save()
@@ -266,22 +295,37 @@ def organize_execution(execution, client, output_path, *, execution_path=None):
                     for g in report['groups'])
     report['status'] = ('no_material' if not report['groups'] else
                         'references_validated' if all_valid and execution['status'] == 'completed' else 'incomplete')
-    if report['groups']:
-        report = finish_followup(execution, report, client, output_path)
+    save()  # Persist the first accepted/failed pass before any supplemental work.
+    report = finish_followup(execution, report, client, output_path)
+    from local_material import gap_availability_report
+    final_preparation = EvidencePreparation.model_validate_json(
+        Path(report['material_delivery']['preparation_file']).read_text(encoding='utf-8'))
+    report['gap_availability'] = gap_availability_report(final_preparation, report)
     save()
     return report
 
 
 def finish_followup(execution, report, client, output_path):
-    """One bounded pass; re-organize only groups receiving new or reused material."""
+    """One bounded pass; append verified new-material packets, never replace groups."""
     validate_organization_run(execution, report)
+    if report.get('followup', {}).get('status') == 'one_round_finished':
+        return report
     original_preparation = prepare_execution(execution)
     coverage = original_preparation.query_context['execution_coverage']
     original_groups = {g.group_id: g for g in original_preparation.groups}
+    from local_material import local_enabled,plan_followup_report,required_fields
+    planned=local_enabled(original_preparation)
+    dispatch=plan_followup_report(execution,report,original_preparation) if planned else report
+    if planned:
+        report['planned_material_gaps']={g['group_id']:deepcopy(g.get('_planned_flags',[])) for g in dispatch['groups']}
+        report['material_requirements']={g.group_id:required_fields(original_preparation,g) for g in original_preparation.groups}
     report['initial_coverage_decisions'] = []
     reuse_requests = []
     non_actionable={}
-    for g in report['groups']:
+    for g in dispatch['groups']:
+        if planned:continue  # Plan dispatch already has exact Python-grounded requests.
+        if g['result']['status'] != 'references_validated' or g['verification']['status'] == 'failed':
+            continue
         for i, flag in enumerate((g['result'].get('structured_output') or {}).get('review_flags', [])):
             decision = reconcile_gap(flag, coverage, original_groups[g['group_id']], original_preparation.source_records)
             from filter_assessment import group_assessed_result,already_assessed_filter_input
@@ -296,25 +340,30 @@ def finish_followup(execution, report, client, output_path):
                     source_run_id=execution['run_id'],
                     result_snapshot_ids=ids, coverage_decision=decision,
                     origin_flags=[dict(group_id=g['group_id'], flag_index=i)]))
-    augmented, requests = execute_followups(execution, report,non_actionable_flags=non_actionable)
+    augmented, requests = execute_followups(execution, dispatch,non_actionable_flags=non_actionable)
     # A typed cache reuse replaces the unmapped dispatch for the SAME original flag.
     reused = {(o['group_id'], o['flag_index']) for r in reuse_requests for o in r['origin_flags']}
     requests = [r for r in requests if not (r['status'] == 'unmapped' and
                 any((o['group_id'], o['flag_index']) in reused for o in r['origin_flags']))] + reuse_requests
     report['followup'] = {'round_limit': 1, 'requests': requests,
+                          'mode': 'append_only', 'reorganized_groups': [],
+                          'failed_supplements': [],
                           'network_calls': len(augmented['calls']) - len(execution['calls'])}
+    report['supplements'] = []
     if not requests or all(r['status']=='not_required' for r in requests):
         report['followup']['status'] = 'not_needed' if report['status'] == 'references_validated' else 'not_determined'
         return report
-    report['initial_groups'] = deepcopy(report['groups'])
-    report['initial_prepared_input_file'] = report['prepared_input_file']
-    report['initial_source_execution_file'] = report['source_execution_file']
     augmented_path = Path(output_path).with_suffix('.followup.execution.json')
     augmented_path.write_text(json.dumps(augmented, ensure_ascii=False, indent=2), encoding='utf-8')
     report['followup']['execution_file'] = str(augmented_path.resolve())
+    if report.get('material_delivery'):
+        report['material_delivery']['execution_file']=str(augmented_path.resolve())
+    Path(output_path).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     preparation = prepare_execution(augmented)
-    by_group = {g.group_id: g for g in preparation.groups}
-    changed = set()
+    report['followup']['source_integrity'] = verify_execution_preparation(preparation, augmented)
+    # Each supplement has its own catalog and saved preparation. E1 in a new
+    # packet must never change what E1 meant in a previously accepted packet.
+    packets = {}
     for request in requests:
         if request['status'] not in {'success', 'already_collected'}:
             continue
@@ -322,47 +371,80 @@ def finish_followup(execution, report, client, output_path):
                matching_records(request, preparation.source_records))
         request['result_snapshot_ids'] = ids
         for origin in request['origin_flags']:
-            group = by_group.get(origin['group_id'])
-            if group is None:
-                continue
-            additional = set(ids) - set(group.snapshot_ids + group.context_snapshot_ids)
-            if additional:
-                group.context_snapshot_ids.extend(sorted(additional))
-                changed.add(group.group_id)
-    preparation.model_inputs = [selection_input(preparation, g, preparation.research_question)[0] for g in preparation.groups]
+            group = original_groups.get(origin['group_id'])
+            additional = set(ids) - (set(group.snapshot_ids + group.context_snapshot_ids) if group else set())
+            for native in preparation.groups:
+                selected = sorted(additional.intersection(native.snapshot_ids))
+                if not selected:
+                    continue
+                key = (native.group_id, tuple(selected))
+                packet = packets.setdefault(key, dict(native=native, ids=selected, origin_flags=[]))
+                if origin not in packet['origin_flags']:
+                    packet['origin_flags'].append(deepcopy(origin))
     final_path = Path(output_path).with_suffix('.followup.preparation.json')
     final_path.write_text(preparation.model_dump_json(indent=2), encoding='utf-8')
     report['followup']['prepared_input_file'] = str(final_path.resolve())
-    report['prepared_input_file'] = str(final_path.resolve())
-    report['source_execution_file'] = str(augmented_path.resolve())
-    report['execution_status'] = augmented['status']
-    report['source_collections'] = preparation.source_collections
-    report['source_integrity'] = verify_execution_preparation(preparation, augmented)
-    report['execution_calls'] = preparation.query_context['execution_calls']
-    report['execution_coverage'] = preparation.query_context['execution_coverage']
-    for index, old in enumerate(report['groups']):
-        if old['group_id'] in changed:
-            result = run_prepared_group(preparation, old['group_id'], client)
-            report['groups'][index] = {'group_id': old['group_id'], 'result': result,
-                                      'verification': verify_evidence_result(preparation, result)}
-            Path(output_path).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-    report['followup']['reorganized_groups'] = sorted(changed)
+    report['material_delivery']=native_material_delivery(preparation,final_path,augmented_path)
+    # The complete source ledger is deliverable even if supplemental organization fails.
+    Path(output_path).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+    original_results = {g['group_id']: g for g in report['groups']}
+    for number, packet in enumerate(packets.values(), 1):
+        delta = _supplement_preparation(preparation, augmented, packet, original_results)
+        path = Path(output_path).with_suffix(f'.supplement.{number}.preparation.json')
+        path.write_text(delta.model_dump_json(indent=2), encoding='utf-8')
+        group_id = delta.groups[0].group_id
+        from diagnosis_stream import error_record
+        try:
+            result = run_prepared_group(delta, group_id, client)
+            verification = verify_evidence_result(delta, result)
+        except Exception as exc:
+            result = dict(source_run_id=execution['run_id'], group_id=group_id,
+                          status='supplement_error', error=error_record(exc))
+            verification = dict(status='failed', automated_checks=[])
+        supplement = dict(group_id=group_id, origin_flags=packet['origin_flags'],
+                          prepared_input_file=str(path.resolve()), result=result,
+                          material_requirements=required_fields(delta,delta.groups[0]),
+                          verification=verification, gap_resolution='not_assessed',
+                          comparison_with_original='not_assessed')
+        accepted = result['status'] == 'references_validated' and verification['status'] != 'failed'
+        if accepted:
+            report['supplements'].append(supplement)
+        else:
+            report['followup']['failed_supplements'].append(supplement)
+        Path(output_path).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     report['followup']['status'] = 'one_round_finished'
     report['followup']['remaining_flags'] = [
-        {'group_id': g['group_id'], 'flag': flag} for g in report['groups']
-        for flag in (g['result'].get('structured_output') or {}).get('review_flags', [])]
-    candidate_status = {c['request_id']: c['status'] for c in preparation.query_context['followup_candidates']}
-    for item in report['followup']['remaining_flags']:
-        state = candidate_status.get(item['flag'].get('followup_request_id'))
-        item['disposition'] = {'ready': 'round_limit_reached', 'attempted': 'already_attempted',
-                               'available': 'available_material_requires_review'}.get(state, 'unmapped')
-        item['coverage'] = reconcile_gap(item['flag'], preparation.query_context['execution_coverage'],
-                                        by_group[item['group_id']], preparation.source_records)
-        if item['coverage']['references']:
-            item['disposition'] = 'typed_coverage_requires_review'
+        {'group_id': g['group_id'], 'flag_index': i, 'flag': flag,
+         'disposition': 'not_assessed'} for g in report['groups'] + report['supplements']
+        for i, flag in enumerate((g['result'].get('structured_output') or {}).get('review_flags', []))]
     if any(r['status'] == 'error' for r in requests) or any(
             g['result']['status'] != 'references_validated' or g['verification']['status'] == 'failed'
-            for g in report['groups']):
+            for g in report['groups']) or report['followup']['failed_supplements']:
         report['status'] = 'incomplete'
+    elif report['status']=='no_material' and report['supplements']:
+        report['status']='references_validated'
     # Fetch success is never called scientific gap resolution. Preserve the new flags.
     return report
+
+
+def _supplement_preparation(preparation, execution, packet, originals):
+    """Isolate only material not already visible in each originating group."""
+    delta = preparation.model_copy(deep=True)
+    ids = set(packet['ids'])
+    record_map = {r.snapshot_id: r for r in delta.source_records}
+    rows = [record_map[sid] for sid in packet['ids']]
+    native = packet['native']
+    group = native.model_copy(update=dict(
+        group_id=str(uuid5(NAMESPACE_URL, f'{native.group_id}/supplement/{sorted(ids)}')),
+        snapshot_ids=packet['ids'], context_snapshot_ids=[], record_count=len(rows),
+        field_inventory=_inventory(rows, set()), scalar_value_counts=_scalar_counts(rows)))
+    # Retain the complete local source ledger for collection-count verification.
+    # selection_input sends only this group's selected rows, never the old rows.
+    delta.groups = [group]
+    delta.query_context['execution_coverage'] = coverage_index(execution, delta.source_records, [group])
+    delta.query_context['supplement_origins'] = [{**origin,'missing_material':origin.get('missing_material') or
+        originals[origin['group_id']]['result']['structured_output']['review_flags'][origin['flag_index']]['missing_material']}
+        for origin in packet['origin_flags']]
+    delta.model_inputs = [selection_input(delta, group, delta.research_question)[0]]
+    verify_execution_preparation(delta, execution)
+    return delta

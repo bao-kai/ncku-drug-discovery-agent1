@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import agent1_workflow
 import plan_execution
@@ -22,11 +23,17 @@ def test_natural_language_to_final_delivery_uses_runtime_contract(monkeypatch, t
     monkeypatch.setattr(agent1_workflow, 'stream_nim_completion', planner)
     monkeypatch.setattr(plan_execution.ot, '_graphql', source)
     monkeypatch.setattr(run_nim_evidence, 'stream_nim_completion', fake_stream)
+    monkeypatch.setattr(agent1_workflow, 'diagnose_failure', lambda *a: (_ for _ in ()).throw(
+        AssertionError('Successful workflow must not invoke diagnosis')))
     result = agent1_workflow.run_query(payload['original_question'], object(), tmp_path/'run')
     assert result['status'] == 'references_validated'
+    assert 'diagnosis' not in result
     assert result['stages']['planner']['execution_checked'] is True
     assert result['stages']['organization']['followup']['status'] == 'not_needed'
     assert result['delivery']['analysis_step_ids'] == ['step_5', 'step_6']
+    material=result['delivery']['material_delivery']
+    assert material['source_records_pointer']=='/source_records'
+    assert material['source_record_count']==len(json.loads(Path(material['preparation_file']).read_text(encoding='utf-8'))['source_records'])
     saved = json.loads((tmp_path/'run'/'execution.json').read_text(encoding='utf-8'))
     assert saved['steps'][-1]['result']['targets'][0]['known_drug_count'] == 1
     assert (tmp_path/'run'/'planner_call_1.input.json').exists()
@@ -40,7 +47,13 @@ def test_unexecutable_natural_language_plan_stops_before_any_source_call(monkeyp
     def forbidden(*a, **kw):
         raise AssertionError('Unexecutable Plan must not reach tools')
     monkeypatch.setattr(plan_execution.ot, '_graphql', forbidden)
+    diagnoses = []
+    def diagnosis(summary, output, exception):
+        diagnoses.append(summary['status'])
+        return {'status': 'pending_human_review', 'adopted': False}
+    monkeypatch.setattr(agent1_workflow, 'diagnose_failure', diagnosis)
     result = agent1_workflow.run_query(payload['original_question'], object(), tmp_path/'failed')
     assert result['status'] == 'blocked_at_planner'
     assert 'execution' not in result['stages']
     assert not (tmp_path/'failed'/'execution.json').exists()
+    assert diagnoses == ['blocked_at_planner']

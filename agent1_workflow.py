@@ -10,6 +10,8 @@ from natural_language_planner import DirectJsonPlanAgent, DirectJsonPatchAgent, 
 from plan_execution import PlanExecutor
 from execution_organization import organize_execution
 from nim_inference import stream_nim_completion
+from compact_error_diagnosis import diagnose_failure
+from diagnosis_stream import error_record
 
 
 class HostedPlannerModel:
@@ -27,7 +29,7 @@ class HostedPlannerModel:
         return AIMessage(content=result['response_text'])
 
 
-def run_query(question, client, output_dir, *, acceptance_case=None,
+def _run_query(question, client, output_dir, *, acceptance_case=None,
               human_confirmed_context: HumanConfirmedEntityContext | None = None,
               research_clarification: HumanResearchClarification | None = None):
     run_id = str(uuid4())
@@ -80,8 +82,13 @@ def run_query(question, client, output_dir, *, acceptance_case=None,
     execution = PlanExecutor().run(report.final_plan, execution_path, run_id=run_id,
                                    human_confirmed_context=human_confirmed_context,
                                    research_clarification=research_clarification)
-    summary['stages']['execution'] = {'status': execution['status'], 'calls': len(execution['calls']),
+    summary['stages']['execution'] = {'status': execution['status'], 'calls': len(execution['calls'])+len(execution.get('uniprot_calls',[])),
+                                    'uniprot_calls':len(execution.get('uniprot_calls',[])),
                                     'elapsed_seconds': round(perf_counter() - before, 3)}
+    summary['delivery'] = {'execution_file': str(execution_path.resolve()),
+                           'analysis_step_ids': [s['step_id'] for s in execution['steps']
+                                                 if s['operation'] in {'stratify_target_evidence_layers','rank_targets'}],
+                           'scope': 'Source inventory and references, not clinical efficacy or expert scientific approval'}
     save()
     if execution['status'] != 'completed':
         summary['status'] = 'blocked_at_execution'
@@ -93,15 +100,62 @@ def run_query(question, client, output_dir, *, acceptance_case=None,
                                        'elapsed_seconds': round(perf_counter() - before, 3),
                                        'followup': result.get('followup', {})}
     summary['status'] = result['status']
-    summary['delivery'] = {'execution_file': str(execution_path.resolve()),
-                           'organization_file': str((output_dir/'organization.json').resolve()),
-                           'analysis_step_ids': [s['step_id'] for s in execution['steps']
-                                                 if s['operation'] in {'stratify_target_evidence_layers','rank_targets'}],
-                           'scope': 'Source inventory and references, not clinical efficacy or expert scientific approval'}
+    summary['delivery']['organization_file']=str((output_dir/'organization.json').resolve())
+    if result.get('material_delivery'):
+        summary['delivery']['material_delivery']=result['material_delivery']
     if result.get('assessed_filters'):
         from filter_assessment import filter_answer
         answer_path=output_dir/'answer.md'
         answer_path.write_text(filter_answer(execution,result,str(execution_path.resolve())),encoding='utf-8')
         summary['delivery']['answer_file']=str(answer_path.resolve())
     save()
+    return summary
+
+
+def run_query(question, client, output_dir, *, acceptance_case=None,
+              human_confirmed_context: HumanConfirmedEntityContext | None = None,
+              research_clarification: HumanResearchClarification | None = None):
+    output_dir = Path(output_dir)
+    # Keep the existing run-isolation error outside diagnostic handling.
+    if output_dir.exists() and any(output_dir.iterdir()):
+        raise ValueError('Use an empty output directory to preserve previous run evidence')
+
+    def diagnose(summary, exception=None):
+        try:
+            summary['diagnosis'] = diagnose_failure(summary, output_dir, exception)
+        except Exception as exc:
+            summary['diagnosis'] = {'status': 'diagnosis_failed', 'error': error_record(exc)}
+        # Persist the original workflow status even when diagnosis itself fails.
+        try:
+            (output_dir/'summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
+        except OSError:
+            pass  # Do not replace the original exception with an output-write error.
+
+    try:
+        summary = _run_query(question, client, output_dir, acceptance_case=acceptance_case,
+                             human_confirmed_context=human_confirmed_context,
+                             research_clarification=research_clarification)
+    except Exception as exc:
+        path = output_dir/'summary.json'
+        try:
+            summary = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            summary = None
+        if summary is not None:
+            # Preserve the already-saved native-material entry after an Organizer exception.
+            try:
+                saved_organization = json.loads((output_dir/'organization.json').read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                saved_organization = {}
+            if (saved_organization.get('source_run_id') == summary.get('run_id')
+                    and saved_organization.get('material_delivery')):
+                summary.setdefault('delivery', {}).update(
+                    organization_file=str((output_dir/'organization.json').resolve()),
+                    material_delivery=saved_organization['material_delivery'])
+            summary['status'] = 'workflow_error'
+            summary['original_error'] = error_record(exc)
+            diagnose(summary, exc)
+        raise
+    if summary['status'] not in {'references_validated', 'no_material'}:
+        diagnose(summary)
     return summary

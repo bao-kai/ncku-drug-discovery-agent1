@@ -13,9 +13,9 @@ from evidence_preparation import (
     EvidencePreparation, parse_organized_group_json, selection_input,
 )
 from evidence_selection import (ScopedMaterialHandoff, assemble_question_selection, validate_content_annotation_scopes,
-    group_source_subjects,group_selection_scope,attach_packet_scope)
+    group_source_subjects,group_selection_scope,attach_packet_scope,assemble_organizer_selection)
 from evidence_verification import verify_evidence_result
-from nim_inference import MODEL, BASE_URL, GENERATION_PARAMETERS, stream_nim_completion
+from nim_inference import ORGANIZER_MODEL as MODEL, BASE_URL, ORGANIZER_GENERATION_PARAMETERS as GENERATION_PARAMETERS, stream_nim_completion
 from filter_assessment import group_assessed_result
 
 
@@ -32,12 +32,19 @@ def run_prepared_group(
     if len(groups) != 1:
         raise ValueError("Select exactly one prepared evidence group")
     question = preparation.research_question if research_question is None else research_question
+    from local_material import python_expression_group,expression_inventory
+    if python_expression_group(preparation,groups[0]):
+        return dict(status='references_validated',model=None,model_invoked=False,producer='python',
+                    source_run_id=preparation.source_run_id,group_id=group_id,
+                    output_contract='python_expression_inventory_v1',research_question=question,
+                    structured_output=expression_inventory(preparation,groups[0]),
+                    validation_scope='native_measurements_and_existing_Python_ranking_only')
     prepared, units = selection_input(preparation, groups[0], question)
     result: dict[str, Any] = {
-        **stream_nim_completion(client, prepared.messages),
+        **stream_nim_completion(client, prepared.messages, prepared.response_schema),
         "source_run_id": preparation.source_run_id,
         "group_id": group_id,
-        "output_contract": "source_material_v4" if prepared.input_contract=='references_v1' else "source_material_v2",
+        "output_contract": ("source_material_v7" if preparation.query_context.get('local_material_contract') else "source_material_v6") if prepared.input_contract=='references_v1' else "source_material_v2",
         "input_contract": prepared.input_contract,
         "research_question": question,
         "validation_scope": "source_assembly_and_references_only",
@@ -46,7 +53,13 @@ def run_prepared_group(
     if result["status"] != "response_received":
         return result
     try:
-        selection = ScopedMaterialHandoff.model_validate(parse_organized_group_json(result["response_text"]))
+        raw = (result["selection_output"] if "selection_output" in result
+               else parse_organized_group_json(result["response_text"]))
+        if prepared.input_contract=='references_v1':
+            result['structured_output'] = assemble_organizer_selection(raw,preparation,groups[0],units,research_question=question)
+            result['status'] = 'references_validated'
+            return result
+        selection = ScopedMaterialHandoff.model_validate(raw)
         subjects=group_source_subjects(preparation,groups[0]) if prepared.input_contract=='references_v1' else None
         validate_content_annotation_scopes(selection,preparation.query_context,source_subjects=subjects,units=units)
         from automatic_followup import validate_followup_selection

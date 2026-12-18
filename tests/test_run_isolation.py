@@ -92,7 +92,7 @@ def test_two_fresh_queries_share_client_but_not_messages_or_source_records(monke
             if 'associatedTargets' in raw['disease']:
                 raw['disease']['associatedTargets']['rows'][0]['target']['approvedSymbol']='EVIDENCE_ONLY_'+active['marker']
         return raw
-    def organizer(actual_client,messages):
+    def organizer(actual_client,messages, response_schema=None):
         assert actual_client is client
         from evidence_packet import unpack_input
         organizer_inputs.append(unpack_input(json.loads(messages[1]['content'])))

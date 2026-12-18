@@ -7,7 +7,9 @@ import re
 from typing import Any, Literal
 
 import requests
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, computed_field
+from source_http import request, record_failure
+from diagnosis_stream import redact
 
 
 ENDPOINT = "https://clinicaltrials.gov/api/v2/studies"
@@ -32,9 +34,9 @@ def search_clinical_trials(condition: str = '', intervention: str = '', term: st
               'source_url': requests.Request('GET', ENDPOINT, params=params).prepare().url,
               'retrieved_at': datetime.now(timezone.utc).isoformat(), 'status': 'error',
               'records': [], 'total_count': None, 'next_page_token': None,
-              'truncated': None, 'error': None}
+              'truncated': None, 'error': None, 'http_attempts': []}
     try:
-        response = requests.get(ENDPOINT, params=params, timeout=TIMEOUT_SECONDS)
+        response = request(requests.get, 'GET', ENDPOINT, audit=result['http_attempts'], params=params, timeout=TIMEOUT_SECONDS)
         response.raise_for_status()
         payload = response.json()
         total = int(payload['totalCount'])
@@ -49,7 +51,9 @@ def search_clinical_trials(condition: str = '', intervention: str = '', term: st
                       total_count=total, next_page_token=next_page,
                       truncated=bool(next_page) or (not page_token and total > len(rows)))
     except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
-        result['error'] = f'{type(exc).__name__}: {exc}'
+        record_failure(result['http_attempts'], exc)
+        result['error'] = f'{type(exc).__name__}: {redact(str(exc))}'
+    result['http_get_attempt_count'] = len(result['http_attempts'])
     return result
 
 
@@ -61,6 +65,12 @@ class ClinicalTrialLookup(BaseModel):
     status: Literal["success", "not_found", "error"]
     raw_record: dict[str, Any] | None = None
     error: str | None = None
+    http_attempts: list[dict[str, Any]] = Field(default_factory=list)
+
+    @computed_field
+    @property
+    def http_get_attempt_count(self) -> int:
+        return len(self.http_attempts)
 
 
 def normalize_nct_id(nct_id: str) -> str:
@@ -78,9 +88,10 @@ def get_clinical_trial(nct_id: str) -> ClinicalTrialLookup:
         "record_id": nct_id,
         "source_url": url,
         "retrieved_at": datetime.now(timezone.utc),
+        "http_attempts": [],
     }
     try:
-        response = requests.get(url, timeout=TIMEOUT_SECONDS)
+        response = request(requests.get, 'GET', url, audit=metadata['http_attempts'], timeout=TIMEOUT_SECONDS)
         if response.status_code == 404:
             return ClinicalTrialLookup(**metadata, status="not_found")
         response.raise_for_status()
@@ -90,6 +101,7 @@ def get_clinical_trial(nct_id: str) -> ClinicalTrialLookup:
             raise ValueError(f"Requested {nct_id}, received {actual_id}")
         return ClinicalTrialLookup(**metadata, status="success", raw_record=raw)
     except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+        record_failure(metadata['http_attempts'], exc)
         return ClinicalTrialLookup(
-            **metadata, status="error", error=f"{type(exc).__name__}: {exc}"
+            **metadata, status="error", error=f"{type(exc).__name__}: {redact(str(exc))}"
         )

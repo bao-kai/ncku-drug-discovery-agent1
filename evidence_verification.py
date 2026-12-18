@@ -67,7 +67,8 @@ def verify_evidence_result(
           "Model result must belong to the saved source run.")
     group = next((g for g in preparation.groups if g.group_id == report["group_id"]), None)
     check("group", group is not None, "Model result must identify an existing evidence group.")
-    check("generation_finished", model_result.get("finish_reason") == "stop",
+    native_expression=model_result.get('output_contract')=='python_expression_inventory_v1'
+    check("generation_finished", model_result.get("finish_reason") == "stop" or native_expression and model_result.get('model_invoked') is False,
           "Incomplete generation or API errors do not count as verified evidence.")
     check("transport_completed", model_result.get("status") != "api_error",
           "Transport errors remain failures even if a stop event was received.")
@@ -152,28 +153,62 @@ def verify_evidence_result(
             "message": "Row-count completeness does not establish field completeness or scientific sufficiency.",
         })
 
+    if native_expression:
+        from local_material import python_expression_group,expression_inventory,verify_expression_rows
+        check('python_expression_scope',python_expression_group(preparation,group),
+              'Only Plan-required native expression inventory is handled without a model.')
+        check('native_measurements_and_ranking',model_result.get('structured_output')==expression_inventory(preparation,group),
+              'Every measurement, source locator and existing ranking must match saved native data.')
+        check('independent_native_pointer_values_and_order',verify_expression_rows(preparation,group,model_result.get('structured_output') or {}),
+              'Independently compare native pointers, values, source/method/unit scopes and monotonic order.')
+        report['scope']='native_measurements_and_existing_Python_ranking_only; biological interpretation requires review'
+        report['status']='failed' if any(c['status']=='failed' for name in ['automated_checks','source_checks','collection_checks'] for c in report[name]) else 'needs_review'
+        return report
     try:
         # Re-parse the actual final text; do not trust a cached success label.
-        raw = parse_organized_group_json(model_result.get("response_text", ""))
+        if model_result.get("selection_wire_contract") == "selected_reference_set_v1":
+            from evidence_preparation import selection_input
+            from organizer_wire import prepare_selection_request, decode_selected_references
+            prepared_input, _ = selection_input(preparation, group, model_result.get("research_question", preparation.research_question))
+            _, wire_schema = prepare_selection_request(prepared_input.messages, prepared_input.response_schema)
+            raw = decode_selected_references(model_result.get("response_text", ""), wire_schema)
+        else:
+            raw = parse_organized_group_json(model_result.get("response_text", ""))
         contract = model_result.get("output_contract")
-        if contract in {'source_material_v3','source_material_v4'}:
+        if contract in {'source_material_v3','source_material_v4','source_material_v5','source_material_v6','source_material_v7'}:
             check('input_contract',preparation.model_input_contract=='references_v1' and model_result.get('input_contract')=='references_v1',
                   'New source scopes must use the matching self-contained input contract; historical outputs keep their original contract.')
         question_schemas = {"question_evidence_v1": QuestionSelection, "question_evidence_v2": IndexedQuestionSelection,
                             "source_material_v1": MaterialHandoff, "source_material_v2": ScopedMaterialHandoff,
-                            "source_material_v3": ScopedMaterialHandoff,"source_material_v4":ScopedMaterialHandoff}
+                            "source_material_v3": ScopedMaterialHandoff,"source_material_v4":ScopedMaterialHandoff,
+                            "source_material_v5":ScopedMaterialHandoff,"source_material_v6":ScopedMaterialHandoff,"source_material_v7":ScopedMaterialHandoff}
         question_contract = contract in question_schemas
         selection_contract = question_contract or model_result.get("output_contract") == "source_selection_v1"
         if selection_contract:
             if not allowed.issubset(source_map):
                 raise ValueError("Missing source snapshot for evidence assembly")
             units = build_catalog(group, source_map, preparation.source_collections, preparation.source_run_id)
+            if contract in {'source_material_v6','source_material_v7'}:
+                from evidence_selection import content_catalog
+                units=content_catalog(units)
+                if contract=='source_material_v7':
+                    from local_material import selected_pointers
+                    units=selected_pointers(preparation,group,units)
             if question_contract:
                 question = model_result.get("research_question")
                 if not isinstance(question, str):
                     raise ValueError("Missing research question for assembly")
                 schema = question_schemas[contract]
-                payload = schema.model_validate(raw)
+                if contract in {'source_material_v5','source_material_v6','source_material_v7'}:
+                    from evidence_selection import assemble_organizer_selection, OrganizerSelection
+                    payload = OrganizerSelection.model_validate(raw)
+                    assembly_preparation=preparation
+                    if contract!='source_material_v7' and preparation.query_context.get('local_material_contract'):
+                        assembly_preparation=preparation.model_copy(deep=True)
+                        assembly_preparation.query_context.pop('local_material_contract',None)
+                    assembled = assemble_organizer_selection(raw,assembly_preparation,group,units,research_question=question)
+                else:
+                    payload = schema.model_validate(raw)
                 if isinstance(payload, ScopedMaterialHandoff):
                     if contract in {'source_material_v3','source_material_v4'}:
                         from evidence_selection import validate_content_annotation_scopes,group_source_subjects
@@ -186,8 +221,9 @@ def verify_evidence_result(
                     from execution_coverage import validate_coverage_selection
                     validate_coverage_selection(payload, preparation.query_context.get('execution_coverage', []))
                 from filter_assessment import group_assessed_result
-                assembled = assemble_question_selection(payload, group.group_id, question, units, source_map,
-                    assessed_result=group_assessed_result(preparation,group) if contract=='source_material_v4' else None)
+                if contract not in {'source_material_v5','source_material_v6','source_material_v7'}:
+                    assembled = assemble_question_selection(payload, group.group_id, question, units, source_map,
+                        assessed_result=group_assessed_result(preparation,group) if contract=='source_material_v4' else None)
                 if contract in {'source_material_v3','source_material_v4'}:
                     from evidence_selection import attach_packet_scope,group_selection_scope
                     attach_packet_scope(assembled,group_source_subjects(preparation,group),group_selection_scope(preparation,group))
@@ -210,11 +246,11 @@ def verify_evidence_result(
     known_paths = set()
     if question_contract:
         report["scope"] = "source_fields_and_selection_relevance_within_the_saved_group"
-    if contract in {"source_material_v1", "source_material_v2", "source_material_v3", "source_material_v4"}:
+    if contract in {"source_material_v1", "source_material_v2", "source_material_v3", "source_material_v4", "source_material_v5", "source_material_v6"}:
         report["scope"] = "retrieved_material_identity_conditions_references_and_collection_gaps"
     for collection_name in ("claims", "review_flags"):
         items = getattr(payload, collection_name)
-        if contract in {"source_material_v1", "source_material_v2", "source_material_v3", "source_material_v4"}:
+        if contract in {"source_material_v1", "source_material_v2", "source_material_v3", "source_material_v4", "source_material_v5", "source_material_v6"}:
             # Review the published groups after Python separates source forms.
             items = assembled[collection_name]
         for index, item in enumerate(items):

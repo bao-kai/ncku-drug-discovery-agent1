@@ -142,13 +142,16 @@ def execute_followups(execution, organization, *, non_actionable_flags=None):
     """Return an augmented copy plus request decisions; never infer from gap prose."""
     validate_organization_run(execution, organization)
     augmented = deepcopy(execution)
-    by_id = {c['request_id']: c for c in followup_catalog(execution)}
+    from local_material import planned_candidates
+    planned=any(g.get('gap_source')=='planned_material_gaps' for g in organization['groups'])
+    by_id = {c['request_id']: c for c in (planned_candidates(execution) if planned else followup_catalog(execution))}
     decisions, selected = [], {}
     for group in organization['groups']:
         if group['result']['status'] != 'references_validated' or group['verification']['status'] == 'failed':
             continue
         for index, gap in enumerate(group['result']['structured_output']['review_flags']):
             origin = {'group_id': group['group_id'], 'flag_index': index}
+            if planned:origin.update(flag_source='planned_material_gaps',missing_material=gap['missing_material'])
             if (group['group_id'],index) in (non_actionable_flags or {}):
                 decisions.append(dict(status='not_required',reason=non_actionable_flags[group['group_id'],index],origin_flags=[origin]))
                 continue

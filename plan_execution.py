@@ -7,10 +7,12 @@ import json
 import re
 from pathlib import Path
 from uuid import uuid4
+from source_http import capture_http_attempts, record_failure
 
 import query_opentargets as ot
 import query_chembl as chembl
 import requests
+import query_uniprot
 from query_clinicaltrials import search_clinical_trials
 from query_europepmc import search_publications
 from operation_rules import evaluate_operation_rules, evaluate_question_requirements
@@ -53,8 +55,10 @@ class PlanExecutor:
         elif source == 'chembl':
             call['source_url'] = requests.Request('GET', f'{chembl.CHEMBL_ENDPOINT}/{args["path"]}',
                                                   params=args['params']).prepare().url
+        attempts = []
         try:
-            raw = fn(**args)
+            with capture_http_attempts() as attempts:
+                raw = fn(**args)
             call['raw_response'] = raw
             if isinstance(raw, dict) and raw.get('source_url'):
                 call['source_url'] = raw['source_url']
@@ -63,10 +67,15 @@ class PlanExecutor:
             call['status'] = 'success'
             return raw, call['call_id']
         except Exception as exc:
+            record_failure(attempts, exc)
             call.update(status='error', error=f'{type(exc).__name__}: {exc}')
             raise
         finally:
+            if attempts:
+                call['http_attempts'] = attempts
+                call['http_request_attempt_count'] = len(attempts)
             call['finished_at'] = now()
+            if getattr(self,'_save',None):self._save()
 
     def _graphql(self, step, query, variables):
         raw, ref = self._call(step, 'open_targets', 'graphql',
@@ -77,11 +86,23 @@ class PlanExecutor:
     def _resolve(self, s, entities):
         result = []
         for e in entities:
+            binding=next((b for b in self.report.get('uniprot_targets',[]) if b['entity_ref']==e.entity_ref),None)
+            if binding and query_uniprot.search_lead(e.mention)!=e.mention.strip():
+                if binding['binding']['status']!='verified' or binding['binding']['scope']!='gene_background_for_specified_isoform':
+                    raise ValueError('Specified isoform parent is not source-verified; no parent substitution')
+                e=e.model_copy(update=dict(mention=binding['binding']['parent_gene'],canonical_name=binding['binding']['parent_gene'],
+                    entity_id=binding['binding']['parent_gene_id'],search_candidates=[]))
             kind = e.entity_type
             if kind not in {'disease', 'target'}:
                 raise ValueError(f'No resolver for {kind}')
             if e.search_candidates and not e.entity_id:
-                result.append(self._resolve_search_candidates(s, e))
+                resolved=self._resolve_search_candidates(s, e)
+                if binding:
+                    parent=binding['binding'].get('parent_gene_id')
+                    if parent and parent!=resolved['id']:raise ValueError('UniProt parent gene contradicts resolved target')
+                    resolved['uniprot_identity']=deepcopy(binding)
+                    resolved['evidence_scope']=binding['binding']['scope']
+                result.append(resolved)
                 continue
             entity_id = e.entity_id
             details = {}
@@ -124,6 +145,11 @@ class PlanExecutor:
                     raise ValueError('Native source identity contradicts human-confirmed scope ID/name')
             result.append({'entity_ref': e.entity_ref, 'entity_type': kind, 'id': row['id'],
                            'name': row.get('name') or row.get('approvedSymbol'), 'source_ref': ref})
+            if binding:
+                parent=binding['binding'].get('parent_gene_id')
+                if parent and parent!=row['id']:raise ValueError('UniProt parent gene contradicts resolved target')
+                result[-1]['uniprot_identity']=deepcopy(binding)
+                result[-1]['evidence_scope']=binding['binding']['scope']
             if proof:
                 result[-1]['resolution_evidence'] = dict(**proof, source_ref=ref,
                     candidate_identity_refs=[call_ref for _, call_ref in details.values()])
@@ -348,7 +374,9 @@ class PlanExecutor:
                 if self.human_confirmed_context.binding_for(e) is not None and e.entity_ref not in resolved:
                     raise ValueError('Human-confirmed scope still requires upstream native identity verification')
         subject_scope=[dict(entity_ref=e.entity_ref,entity_type=e.entity_type,literal_mention=e.mention,
-                            search_term=name,canonical_identity_verified=e.entity_ref in resolved)
+                            search_term=name,canonical_identity_verified=e.entity_ref in resolved,
+                            evidence_scope=resolved.get(e.entity_ref,{}).get('evidence_scope','original_scope'),
+                            original_isoform_verified_as_gene_evidence=False)
                        for e,(_,name) in zip(entities,names)]
         packets = []
         phrases = [(kind, '"' + name.replace('"', ' ').replace('\\', ' ') + '"')
@@ -451,10 +479,42 @@ class PlanExecutor:
                 path = Path(output_path)
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(json.dumps(self.report, ensure_ascii=False, indent=2), encoding='utf-8')
+        self._save=save
         if self.report['preflight_issues']:
             self.report.update(status='not_executable', finished_at=now())
             save()
             return self.report
+        # Basic identity/isoform lists only for targets literally supplied by the
+        # user. Discovery candidates never trigger this auxiliary source lookup.
+        cache={};self.report['uniprot_targets']=[]
+        for entity in query_uniprot.explicit_targets(plan):
+            lookup_id=entity.entity_id if entity.entity_id and re.fullmatch(r'ENSG\d+(?:\.\d+)?',entity.entity_id) else None
+            key=query_uniprot.normal(lookup_id or query_uniprot.search_lead(entity.mention))
+            if key not in cache:
+                ref=f"uniprot:{len(self.report.setdefault('uniprot_calls',[]))+1}"
+                args={'mention':entity.mention,**({'gene_id':lookup_id} if lookup_id else {})}
+                call=dict(call_id=ref,source='uniprot',tool='lookup_target',arguments=args,started_at=now())
+                self.report['uniprot_calls'].append(call)
+                try:
+                    raw=query_uniprot.lookup_target(**args)
+                    call.update(status=raw['status'],raw_response=raw,source_url=raw.get('source_url'))
+                except Exception as exc:
+                    from diagnosis_stream import error_record
+                    raw={'status':'error','entries':[],'error':error_record(exc)}
+                    call.update(status='error',raw_response=raw)
+                call['finished_at']=now();save()
+                cache[key]=(raw,ref)
+                if raw.get('status')=='success':
+                    for entry in raw['entries']:
+                        names=[entry['accession'],*entry.get('ensembl_gene_ids',[]),*[n['value'] for g in entry['genes'] for field in ['geneName','synonyms']
+                            for n in ([g[field]] if isinstance(g.get(field),dict) else g.get(field,[])) if n.get('value')]]
+                        for name in names:cache.setdefault(query_uniprot.normal(name),(raw,ref))
+            raw,ref=cache[key]
+            self.report['uniprot_targets'].append(dict(entity_ref=entity.entity_ref,mention=entity.mention,source_ref=ref,
+                source_status=raw['status'],binding=query_uniprot.bind_mention(entity.mention,raw),
+                entries=deepcopy(raw.get('entries',[])),source_url=raw.get('source_url'),retrieved_at=raw.get('retrieved_at'),
+                isoform_list_state=raw.get('isoform_list_state','not_obtained')))
+            save()
         ancestors, results = {}, {}
         for s in plan.plan_steps:
             ancestors[s.step_id] = set(s.depends_on)

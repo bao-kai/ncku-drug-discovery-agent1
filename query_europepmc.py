@@ -4,7 +4,9 @@ import re
 from typing import Any, Literal
 
 import requests
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, computed_field
+from diagnosis_stream import redact
+from source_http import request, record_failure
 
 ENDPOINT = 'https://www.ebi.ac.uk/europepmc/webservices/rest/search'
 
@@ -19,9 +21,9 @@ def search_publications(query: str, cursor_mark: str = '*') -> dict:
               'source_url': requests.Request('GET', ENDPOINT, params=params).prepare().url,
               'retrieved_at': datetime.now(timezone.utc).isoformat(), 'status': 'error',
               'records': [], 'total_count': None, 'next_cursor_mark': None,
-              'truncated': None, 'error': None}
+              'truncated': None, 'error': None, 'http_attempts': []}
     try:
-        response = requests.get(ENDPOINT, params=params, timeout=30)
+        response = request(requests.get, 'GET', ENDPOINT, audit=result['http_attempts'], retry_503=True, params=params, timeout=30)
         response.raise_for_status()
         payload = response.json()
         total = int(payload['hitCount'])
@@ -35,8 +37,11 @@ def search_publications(query: str, cursor_mark: str = '*') -> dict:
         result.update(status='success' if rows else 'not_found', records=rows, total_count=total,
                       next_cursor_mark=next_cursor,
                       truncated=(total > len(rows)) if cursor_mark == '*' else bool(rows and next_cursor and next_cursor != cursor_mark))
+        result['http_attempts'][-1]['status'] = result['status']
     except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
-        result['error'] = f'{type(exc).__name__}: {exc}'
+        result['error'] = f'{type(exc).__name__}: {redact(str(exc))}'
+        record_failure(result['http_attempts'], exc)
+    result['http_get_attempt_count'] = len(result['http_attempts'])
     return result
 
 
@@ -48,11 +53,12 @@ def get_open_access_full_text(pmcid: str) -> dict:
     url = f'https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/fullTextXML'
     result = {'source':'europe_pmc', 'record_id':pmcid, 'source_url':url,
               'retrieved_at':datetime.now(timezone.utc).isoformat(),
-              'status':'error', 'raw_xml':None, 'error':None}
+              'status':'error', 'raw_xml':None, 'error':None, 'http_attempts':[]}
     try:
-        response = requests.get(url, timeout=30)
+        response = request(requests.get, 'GET', url, audit=result['http_attempts'], retry_503=True, timeout=30)
         if response.status_code in (404, 403):
             result.update(status='unavailable', error='Full text is not available through this endpoint')
+            result['http_get_attempt_count'] = len(result['http_attempts'])
             return result
         response.raise_for_status()
         from xml.etree import ElementTree
@@ -68,7 +74,9 @@ def get_open_access_full_text(pmcid: str) -> dict:
             raise ValueError('Full-text PMCID does not match the requested article')
         result.update(status='success', raw_xml=response.text)
     except (requests.RequestException, ValueError) as exc:
-        result['error'] = f'{type(exc).__name__}: {exc}'
+        record_failure(result['http_attempts'], exc)
+        result['error'] = f'{type(exc).__name__}: {redact(str(exc))}'
+    result['http_get_attempt_count'] = len(result['http_attempts'])
     return result
 
 
@@ -80,6 +88,12 @@ class PublicationLookup(BaseModel):
     status: Literal['success', 'not_found', 'error']
     raw_record: dict[str, Any] | None = None
     error: str | None = None
+    http_attempts: list[dict[str, Any]] = Field(default_factory=list)
+
+    @computed_field
+    @property
+    def http_get_attempt_count(self) -> int:
+        return len(self.http_attempts)
 
 
 def get_publication_by_pmid(pmid: str) -> PublicationLookup:
@@ -90,9 +104,9 @@ def get_publication_by_pmid(pmid: str) -> PublicationLookup:
     params = {'query': f'EXT_ID:{pmid} AND SRC:MED', 'resultType': 'core',
               'format': 'json', 'pageSize': 1}
     url = requests.Request('GET', ENDPOINT, params=params).prepare().url
-    metadata = dict(record_id=pmid, source_url=url, retrieved_at=datetime.now(timezone.utc))
+    metadata = dict(record_id=pmid, source_url=url, retrieved_at=datetime.now(timezone.utc), http_attempts=[])
     try:
-        response = requests.get(ENDPOINT, params=params, timeout=30)
+        response = request(requests.get, 'GET', ENDPOINT, audit=metadata['http_attempts'], retry_503=True, params=params, timeout=30)
         response.raise_for_status()
         payload = response.json()
         count = int(payload['hitCount'])
@@ -103,4 +117,5 @@ def get_publication_by_pmid(pmid: str) -> PublicationLookup:
             raise ValueError('Publication response does not match the requested PMID')
         return PublicationLookup(**metadata, status='success', raw_record=rows[0])
     except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
-        return PublicationLookup(**metadata, status='error', error=f'{type(exc).__name__}: {exc}')
+        record_failure(metadata['http_attempts'], exc)
+        return PublicationLookup(**metadata, status='error', error=f'{type(exc).__name__}: {redact(str(exc))}')

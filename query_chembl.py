@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import requests
+from source_http import request, record_failure
 
 
 CHEMBL_ENDPOINT = "https://www.ebi.ac.uk/chembl/api/data"
@@ -10,11 +11,15 @@ TIMEOUT_SECONDS = 30
 
 
 def _get(path: str, params: dict | None = None) -> dict:
-    response = requests.get(
-        f"{CHEMBL_ENDPOINT}/{path}", params=params, timeout=TIMEOUT_SECONDS
-    )
-    response.raise_for_status()
-    return response.json()
+    attempts = []
+    try:
+        response = request(requests.get, 'GET', f"{CHEMBL_ENDPOINT}/{path}",
+            audit=attempts, params=params, timeout=TIMEOUT_SECONDS)
+        response.raise_for_status()
+        return response.json()
+    except (requests.RequestException, ValueError) as exc:
+        record_failure(attempts, exc)
+        raise
 
 
 def _find_chembl_id(drug_name: str) -> tuple[str, str] | tuple[None, None]:

@@ -1,0 +1,113 @@
+{
+  "source": "Actual Q2 v5 truncation-warning references; minimal excerpts, not biological evidence",
+  "cases": [
+    {
+      "group_id": "8ef9111c-560b-5fba-98af-4a8c86a4aea1",
+      "target_id": "ENSG00000133703",
+      "offending_references": [
+        {
+          "annotation_index": 1,
+          "evidence_id": "E14",
+          "interpretation": "KRAS (ENSG00000133703) 的 3 個已知藥物：SOTORASIB (核准)、ADAGRASIB (核准)、SALIRASIB (第 2 期)，含最大臨床階段與適應症",
+          "warning_unit": {
+            "reference_scope": "collection_metadata",
+            "json_pointer": "/collection_warnings",
+            "field_state": "populated",
+            "snapshot_ids": [
+              "14e5cccd-3a3a-5f8c-a6c5-7daa8aad76a2"
+            ],
+            "record_count": 1,
+            "record_role": "group",
+            "value": [
+              "Collection is truncated; unreturned records remain unknown."
+            ]
+          }
+        },
+        {
+          "annotation_index": 11,
+          "evidence_id": "E173",
+          "interpretation": "ChEMBL 機制資料（20 筆），涵蓋多個 PDAC 相關標的的藥物作用機制、作用類型、靶點 ChEMBL ID、分子 ChEMBL ID、最大臨床階段等",
+          "warning_unit": {
+            "reference_scope": "collection_metadata",
+            "json_pointer": "/collection_warnings",
+            "field_state": "populated",
+            "snapshot_ids": [
+              "03e555b9-9be6-5ee3-a16a-2c8087f8a4a8"
+            ],
+            "record_count": 1,
+            "record_role": "context",
+            "value": [
+              "Collection is truncated; unreturned records remain unknown."
+            ]
+          }
+        },
+        {
+          "annotation_index": 11,
+          "evidence_id": "E174",
+          "interpretation": "ChEMBL 機制資料（20 筆），涵蓋多個 PDAC 相關標的的藥物作用機制、作用類型、靶點 ChEMBL ID、分子 ChEMBL ID、最大臨床階段等",
+          "warning_unit": {
+            "reference_scope": "collection_metadata",
+            "json_pointer": "/collection_warnings",
+            "field_state": "populated",
+            "snapshot_ids": [
+              "108d590d-6459-5dd6-ac5f-0b23031ae404"
+            ],
+            "record_count": 1,
+            "record_role": "context",
+            "value": [
+              "Collection is truncated; unreturned records remain unknown."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "group_id": "b6dea9cd-ce2b-5587-833d-0ed1cc7f1425",
+      "target_id": "ENSG00000177084",
+      "offending_references": [
+        {
+          "annotation_index": 2,
+          "evidence_id": "E24",
+          "interpretation": "10 個 PDAC 相關標的的 tractability 證據（小分子、抗體、PROTAC、其他模態）",
+          "warning_unit": {
+            "reference_scope": "collection_metadata",
+            "json_pointer": "/collection_warnings",
+            "field_state": "populated",
+            "snapshot_ids": [
+              "0a1c1cfa-a662-5e4d-b89f-a1cc4097b598"
+            ],
+            "record_count": 1,
+            "record_role": "group",
+            "value": [
+              "Collection is truncated; unreturned records remain unknown."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "group_id": "636d8590-e06d-5ca7-8e0d-0a87ede5b2ed",
+      "target_id": "ENSG00000198900",
+      "offending_references": [
+        {
+          "annotation_index": 5,
+          "evidence_id": "E63",
+          "interpretation": "兩個集合截斷警告：PDAC 標的關聯集合截斷（僅 10/7656），ChEMBL 機制集合截斷（僅 20/126），未返回的記錄保持未知狀態。",
+          "warning_unit": {
+            "reference_scope": "collection_metadata",
+            "json_pointer": "/collection_warnings",
+            "field_state": "populated",
+            "snapshot_ids": [
+              "94c625bf-43b0-5a81-8d6b-b3ceb31e9ea4"
+            ],
+            "record_count": 1,
+            "record_role": "group",
+            "value": [
+              "Collection is truncated; unreturned records remain unknown."
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

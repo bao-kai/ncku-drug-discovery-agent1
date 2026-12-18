@@ -79,7 +79,7 @@ def test_changed_raw_value_or_provenance_is_rejected(damage):
         bridge.verify_execution_preparation(p, e)
 
 
-def fake_stream(client, messages):
+def fake_stream(client, messages, response_schema=None):
     from evidence_packet import unpack_input
     payload = unpack_input(json.loads(messages[1]['content']))
     return dict(status='response_received', finish_reason='stop', reasoning_text='',
@@ -117,7 +117,7 @@ def test_failed_calls_and_empty_searches_are_not_fabricated_facts(monkeypatch, t
 
 def test_invalid_model_reference_fails_without_retry(monkeypatch, tmp_path):
     count = []
-    def invalid(client, messages):
+    def invalid(client, messages, response_schema=None):
         count.append(1)
         return dict(status='response_received', finish_reason='stop', response_text=json.dumps({
             'claims': [{'question_id': 'Q1', 'evidence_ids': ['FAKE']}], 'review_flags': []}))

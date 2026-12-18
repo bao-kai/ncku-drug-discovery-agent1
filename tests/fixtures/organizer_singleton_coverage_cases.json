@@ -1,0 +1,275 @@
+{
+  "source": "Q2 Organizer v5 actual saved failures; excerpts only",
+  "cases": [
+    {
+      "group_id": "8ef9111c-560b-5fba-98af-4a8c86a4aea1",
+      "review_flags": [
+        {
+          "question_id": "Q1",
+          "evidence_ids": [
+            "E1"
+          ],
+          "missing_material": "Open Targets 疾病-標的關聯完整列表（僅擷取前 10 筆，共 7,656 筆）",
+          "coverage_refs": "63db7a55-9341-5511-90ea-8ec79873257f"
+        },
+        {
+          "question_id": "Q1",
+          "evidence_ids": [
+            "E158"
+          ],
+          "missing_material": "ChEMBL 機制資料完整列表（僅擷取前 20 筆，共 126 筆）",
+          "coverage_refs": "aee22367-09d2-5232-b479-c99080408cb6"
+        }
+      ],
+      "response_sha256": "e8b1d5aa5946c0a5fdca0e06082821aaeb975db28db6ba6cdfc8ac57d882537d"
+    },
+    {
+      "group_id": "0617ddaa-d6ce-5d17-aa2e-96fd3fcf814a",
+      "review_flags": [
+        {
+          "question_id": "Q1",
+          "evidence_ids": [
+            "E26"
+          ],
+          "missing_material": "Open Targets 疾病-標的關聯集合僅回傳首頁 10 筆（共 7656 筆），其餘 7646 筆標的及其藥物/可成藥性證據未收集。",
+          "coverage_refs": "63db7a55-9341-5511-90ea-8ec79873257f"
+        }
+      ],
+      "response_sha256": "1d70a1b1ab2b5965da910872b7a8aaf0202b8892f53c75ede5ec1ebe5a52b3d5"
+    },
+    {
+      "group_id": "bf8bec83-c78c-506b-b448-079b36372eee",
+      "review_flags": [
+        {
+          "question_id": "Q1",
+          "evidence_ids": [
+            "E1"
+          ],
+          "missing_material": "CDKN2A (ENSG00000147889) 的標的-藥物關係資料",
+          "coverage_refs": "3004fd76-5c67-57bf-af1b-fb6caf78d916"
+        }
+      ],
+      "response_sha256": "95af3307edb7adb1f28b1809ea47fbe3aa83d7010ac6ae6d7e87e298a9b55bfa"
+    },
+    {
+      "group_id": "01650dd4-5835-529d-95c8-8a13877abc4d",
+      "review_flags": [
+        {
+          "question_id": "Q1",
+          "evidence_ids": [
+            "E23"
+          ],
+          "missing_material": "ChEMBL 機制資料僅擷取前 20 筆（共 126 筆），未完整覆蓋所有 PDAC 相關標的的藥物機制",
+          "coverage_refs": "aee22367-09d2-5232-b479-c99080408cb6"
+        },
+        {
+          "question_id": "Q1",
+          "evidence_ids": [
+            "E1"
+          ],
+          "missing_material": "Open Targets 僅回傳 PDAC 相關標的首頁 10 筆（共 7,656 筆），其餘標的及其藥物關聯未擷取",
+          "coverage_refs": "63db7a55-9341-5511-90ea-8ec79873257f"
+        }
+      ],
+      "response_sha256": "a52dfbccf20a7db9ee822c5a7a100438981d596842a64c6b1a07885ef7ca0aa6"
+    },
+    {
+      "group_id": "636d8590-e06d-5ca7-8e0d-0a87ede5b2ed",
+      "review_flags": [
+        {
+          "question_id": "Q1",
+          "evidence_ids": [],
+          "missing_material": "PDAC 相關標的僅取得首頁 10 筆（總計 7656 筆），剩餘 7646 筆標的關聯未檢索。",
+          "coverage_refs": "63db7a55-9341-5511-90ea-8ec79873257f"
+        },
+        {
+          "question_id": "Q1",
+          "evidence_ids": [],
+          "missing_material": "ChEMBL 機制資料僅取得前 20 筆（總計 126 筆），剩餘 106 筆機制記錄未檢索。",
+          "coverage_refs": "aee22367-09d2-5232-b479-c99080408cb6"
+        }
+      ],
+      "response_sha256": "aa76ffed8b624962c74fbc81e9ed0d362a2cef320116f519f38a81cf19f3e122"
+    },
+    {
+      "group_id": "93c058d0-cb7c-559e-96c8-fb2f04370741",
+      "review_flags": [
+        {
+          "question_id": "Q1",
+          "evidence_ids": [
+            "E1",
+            "E2",
+            "E3"
+          ],
+          "missing_material": "SMAD4 (ENSG00000141646) 的標的-藥物關係查詢結果為空，Open Targets 回傳 0 筆藥物關聯。",
+          "coverage_refs": "38e21620-3a74-5d10-90d4-db62512bb813"
+        },
+        {
+          "question_id": "Q1",
+          "evidence_ids": [
+            "E1",
+            "E2",
+            "E3"
+          ],
+          "missing_material": "ChEMBL 機制集合被截斷，僅回傳 20/126 筆記錄，其餘未知。",
+          "coverage_refs": "aee22367-09d2-5232-b479-c99080408cb6"
+        }
+      ],
+      "response_sha256": "09ed27ee5307326d4119b68cec1556dd9d76a5c8bae1d2020c12d7f840b2215d"
+    },
+    {
+      "group_id": "f8c69591-b39a-51b4-814b-33051f0b1700",
+      "review_flags": [
+        {
+          "question_id": "Q1",
+          "evidence_ids": [
+            "E132"
+          ],
+          "missing_material": "Open Targets 疾病-標的關聯完整集合：僅擷取首 10 筆（共 7,656 筆），剩餘 7,646 筆關聯未收集。",
+          "coverage_refs": "63db7a55-9341-5511-90ea-8ec79873257f"
+        },
+        {
+          "question_id": "Q1",
+          "evidence_ids": [
+            "E132"
+          ],
+          "missing_material": "ChEMBL 機制資料完整集合：僅擷取前 20 筆（共 126 筆），剩餘 106 筆機制記錄未收集。",
+          "coverage_refs": "aee22367-09d2-5232-b479-c99080408cb6"
+        }
+      ],
+      "response_sha256": "2a4e5216bd5902b51eae62d3c5c4682631e44d6460960a1919a0db2d1d6b4ccd"
+    }
+  ],
+  "coverage": [
+    {
+      "coverage_id": "63db7a55-9341-5511-90ea-8ec79873257f",
+      "subject_ref": "disease:MONDO_0005184",
+      "source": "open_targets",
+      "material_kind": "association_collection",
+      "field_options": [
+        {
+          "field_id": "150c48cf-b8ac-51d9-9485-025e30ac0f1d",
+          "json_pointer": "/datasourceScores",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "2fee8c68-67f1-5e8d-a14f-ca5900e82c36",
+          "json_pointer": "/score",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "01547ec6-6d9e-5b54-b439-86d4c8e86eff",
+          "json_pointer": "/target",
+          "contract": "native_record_inventory_for_this_material"
+        }
+      ]
+    },
+    {
+      "coverage_id": "3004fd76-5c67-57bf-af1b-fb6caf78d916",
+      "subject_ref": "target:ENSG00000147889",
+      "source": "open_targets",
+      "material_kind": "target_drugs",
+      "field_options": []
+    },
+    {
+      "coverage_id": "38e21620-3a74-5d10-90d4-db62512bb813",
+      "subject_ref": "target:ENSG00000141646",
+      "source": "open_targets",
+      "material_kind": "target_drugs",
+      "field_options": []
+    },
+    {
+      "coverage_id": "aee22367-09d2-5232-b479-c99080408cb6",
+      "subject_ref": "call:retrieve_target_drugs_for_pdac_targets:call_24",
+      "source": "chembl",
+      "material_kind": "chembl_mechanisms",
+      "field_options": [
+        {
+          "field_id": "ef50be9c-73ed-5ae2-9990-b3d3881ad791",
+          "json_pointer": "/action_type",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "9177b76a-26de-54cf-9fe2-ea1317f6b1bb",
+          "json_pointer": "/binding_site_comment",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "fd9ccde2-e03e-5da5-b393-4564d587c1d0",
+          "json_pointer": "/direct_interaction",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "d67bc694-c958-5d24-a0c3-88bb3d3eb2e2",
+          "json_pointer": "/disease_efficacy",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "30fe83a4-4300-5f5f-a29d-f040d78184f4",
+          "json_pointer": "/max_phase",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "f29c4c91-d9cc-57db-aba5-f047d31cb14a",
+          "json_pointer": "/mec_id",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "5c63077d-d78d-5871-b8ed-311ab5068a22",
+          "json_pointer": "/mechanism_comment",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "1e015c85-968b-50e2-a3b4-d6290fd56ec4",
+          "json_pointer": "/mechanism_of_action",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "4e4badea-a7cd-5d24-a545-42a01f598cc2",
+          "json_pointer": "/mechanism_refs",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "6a8ee39b-2557-5c35-824a-0e0178db6d38",
+          "json_pointer": "/molecular_mechanism",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "8bd343f8-b906-53f8-911d-52cca67f9138",
+          "json_pointer": "/molecule_chembl_id",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "d44406b1-9838-5b92-b4cc-17474803d2ac",
+          "json_pointer": "/parent_molecule_chembl_id",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "ac925305-c46e-5d65-8f94-e01fe9e34aa7",
+          "json_pointer": "/record_id",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "63213533-516b-5fe0-8a2e-71496570f9a6",
+          "json_pointer": "/selectivity_comment",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "4d87bdba-5c71-5eba-89da-31733158ac95",
+          "json_pointer": "/site_id",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "2b4c75cc-73ce-5e7d-a478-ebe13e52c288",
+          "json_pointer": "/target_chembl_id",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "edce4cba-e755-5d14-a726-b005d5ea3454",
+          "json_pointer": "/variant_sequence",
+          "contract": "native_record_inventory_for_this_material"
+        }
+      ]
+    }
+  ]
+}

@@ -600,3 +600,57 @@ class EvidenceInterpretation(BaseModel):
     research_disclaimer: str = (
         "Research-use output only. This is not a clinical recommendation."
     )
+
+
+class Agent2Finding(BaseModel):
+    """Model interpretation linked to records in the supplied material slice."""
+
+    interpretation: str = Field(min_length=1)
+    evidence_refs: list[str] = Field(min_length=1)
+
+
+class Agent2RequestDraft(BaseModel):
+    requested_material: str = Field(min_length=1)
+    reason: str = Field(min_length=1)
+    evidence_refs: list[str] = Field(default_factory=list)
+    source: str | None = None
+    target_id: str | None = None
+    drug_id: str | None = None
+    snapshot_ids: list[str] = Field(default_factory=list)
+
+
+class Agent2AnalysisDraft(BaseModel):
+    summary: str = Field(min_length=1)
+    summary_refs: list[str] = Field(min_length=1)
+    findings: list[Agent2Finding] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+    evidence_requests: list[Agent2RequestDraft] = Field(default_factory=list)
+
+
+class EvidenceRequest(Agent2RequestDraft):
+    """Research proposal; no Agent 1 dispatch is performed by Agent 2."""
+
+    status: Literal["proposed_not_executed"] = "proposed_not_executed"
+    local_material: dict[str, Any] = Field(default_factory=dict)
+
+
+class TargetDrugLinkCard(BaseModel):
+    producer: Literal["agent2"] = "agent2"
+    source_run_id: str
+    original_question: str
+    scope: dict[str, Any]
+    material_status: dict[str, Any]
+    material_delivery: dict[str, Any]
+    status: Literal["analyzed", "not_analyzed"]
+    analysis_runtime: Literal["configured_model", "injected_model", "not_called"]
+    capacity_status: Literal["unverified"] = "unverified"
+    summary: str | None = None
+    summary_refs: list[str] = Field(default_factory=list)
+    findings: list[Agent2Finding] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+    references: dict[str, Any] = Field(default_factory=dict)
+    evidence_requests: list[EvidenceRequest] = Field(default_factory=list)
+    error: dict[str, Any] | None = None
+    confidence_score: None = None
+    confidence_score_status: Literal["pending_research_team_definition"] = "pending_research_team_definition"
+    research_disclaimer: str = "Research-use output only. This is not a clinical recommendation."

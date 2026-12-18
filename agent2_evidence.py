@@ -1,0 +1,255 @@
+"""Python native cards, textual positions and strict stage contracts for one Agent2."""
+from copy import deepcopy
+from typing import Literal
+from pydantic import BaseModel,ConfigDict,Field,StrictInt
+from agent2_nim import digest
+
+
+class StageModel(BaseModel):
+    model_config=ConfigDict(extra='forbid',str_strip_whitespace=True)
+
+
+class TextFinding(StageModel):
+    subject: str | None = None
+    conditions: str | None = None
+    result: str | None = None
+    limitations: str | None = None
+    quotes: dict[str,str] = Field(min_length=1)
+
+
+class Extraction(StageModel):
+    accounts: dict[str,str]
+    findings: list[TextFinding] = Field(default_factory=list)
+    irrelevant: dict[str,str] = Field(default_factory=dict)
+    unprocessed: dict[str,str] = Field(default_factory=dict)
+
+
+class ClaimSubject(StageModel):
+    id: str = Field(min_length=1)
+    kind: Literal['gene','isoform','target','drug','disease','study','unknown']
+    label: str | None = None
+
+
+class CitationUse(StageModel):
+    link_id: str = Field(min_length=1)
+    applies_to: list[StrictInt] = Field(min_length=1)
+    role: Literal['support','contradict','background','indirect','comparison','unconfirmed']
+
+
+class ResearchClaim(StageModel):
+    statement: str = Field(min_length=1)
+    subjects: list[ClaimSubject] = Field(min_length=1)
+    evidence: list[CitationUse] = Field(min_length=1)
+    limitations: list[str]
+
+
+class UnusedBatch(StageModel):
+    references: dict[str,Literal[True]] = Field(min_length=1)
+    reason: str = Field(min_length=1)
+    status: Literal['not_selected','read_irrelevant','unprocessed'] = 'not_selected'
+
+
+class OriginalReadback(StageModel):
+    record_id: str
+    field_path: str
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+
+
+class ResearchNeed(StageModel):
+    requested_material: str = Field(min_length=1)
+    reason: str = Field(min_length=1)
+    references: dict[str,Literal[True]] = Field(default_factory=dict)
+
+
+class Synthesis(StageModel):
+    claims: dict[str,ResearchClaim]
+    summary_claims: dict[str,Literal[True]] = Field(default_factory=dict)
+    not_used: list[UnusedBatch] = Field(default_factory=list)
+    readbacks: dict[str,OriginalReadback] = Field(default_factory=dict)
+    evidence_requests: list[ResearchNeed] = Field(default_factory=list)
+
+
+def leaves(value,path=''):
+    if isinstance(value,dict) and value:
+        for k,v in value.items():yield from leaves(v,path+'/'+k.replace('~','~0').replace('/','~1'))
+    elif isinstance(value,list) and value:
+        for i,v in enumerate(value):yield from leaves(v,path+'/'+str(i))
+    else:yield path,value
+
+
+def state(value):
+    if value is None:return 'null'
+    if value is False:return 'false'
+    if isinstance(value,(int,float)) and not isinstance(value,bool) and value==0:return 'zero'
+    if value in ('',[],{}):return 'empty'
+    return 'value'
+
+
+def meaning(path):
+    name=path.rsplit('/',1)[-1]
+    if name in ('score','datasourceScores'):return 'Source database association support; not confidence, probability or efficacy.'
+    if name in ('maximumClinicalStage','maxClinicalStage','max_phase'):return 'Native maximum stage at its original drug/record scope; not every indication stage.'
+    if name=='median':return 'Native expression median; retain source method/unit and existing Python comparison scope.'
+    if name=='unit':return 'Source native measurement unit, not a converted unit.'
+    if path.startswith('/diseases/'):return 'Native drug disease-list entry; no per-disease phase is supplied by this list.'
+    if name=='value':return 'Native flag/value at its named source field; false is not missing.'
+    return 'Native source field at this exact position; meaning is limited to the source label and scope.'
+
+
+def text_role(kind,path):
+    """Native schema roles only, never a judgment of biomedical relevance."""
+    key=path.rsplit('/',1)[-1]
+    if kind=='publication_record':
+        if path in {'/title','/abstractText','/fullText','/fullTextXML','/body'}:return 'research_text'
+        bibliographic={'id','source','doi','pmid','pmcid','affiliation','authMan','authorIdList','authorList',
+            'authorString','chemicalList','citedByCount','commentCorrectionList','dataLinksTagsList','dateOfCompletion',
+            'dateOfCreation','dateOfRevision','electronicPublicationDate','epmcAuthMan','firstIndexDate',
+            'firstPublicationDate','fullTextIdList','fullTextReceivedDate','fullTextUrlList','grantsList','hasBook',
+            'hasData','hasDbCrossReferences','hasEvaluations','hasLabsLinks','hasPDF','hasReferences','hasSuppl',
+            'hasTMAccessionNumbers','hasTextMinedTerms','inEPMC','inPMC','isOpenAccess','journalInfo','keywordList',
+            'language','license','meshHeadingList','nihAuthMan','pageInfo','pubModel','pubTypeList','pubYear',
+            'publicationStatus','subsetList','tmAccessionTypeList'}
+        return 'native_field' if path.split('/')[1] in bibliographic else 'unclassified'
+    if kind=='study_record':
+        narrative={'briefTitle','officialTitle','title','briefSummary','detailedDescription','description',
+            'eligibilityCriteria','studyPopulation','genderDescription','whyStopped','measure','timeFrame',
+            'interventionModelDescription','maskingDescription','recruitmentDetails','preAssignmentDetails',
+            'populationDescription','limitationsAndCaveats','comments','comment','otherAnalysisDescription',
+            'estimateDescription','nonInferiorityComment','otherDetails','accessCriteria','groupDescription','pValueComment'}
+        if key in narrative:return 'research_text'
+        native={'nctId','id','fullName','class','name','type','overallStatus','lastKnownStatus','studyType',
+            'observationalModel','timePerspective','retention','sex','minimumAge','maximumAge','samplingMethod',
+            'affiliation','role','facility','city','country','state','zip','ipdSharing','versionHolder','term','domain',
+            'allocation','interventionModel','primaryPurpose','masking','label','url','acronym','pmid','citation',
+            'phone','email','status','unpostedResponsibleParty','groupId','numSubjects','units','value','paramType',
+            'unitOfMeasure','reportingStatus','dispersionType','spread','lowerLimit','upperLimit','frequencyThreshold',
+            'organSystem','assessmentType','organization','typeAbbrev','filename','targetDuration',
+            'investigatorFullName','investigatorTitle','investigatorAffiliation','phoneExt','denomUnitsSelected',
+            'sourceVocabulary','restrictionType','link','nonInferiorityType','pValue','statisticalMethod','paramValue',
+            'ciPctValue','ciNumSides','ciLowerLimit','ciUpperLimit'}
+        if key in native or key.endswith('Date') or key=='date':return 'native_field'
+        if key.isdigit() and any('/'+p+'/' in path for p in ('conditions','keywords','stdAges','phases','otherNames',
+                'armGroupLabels','interventionNames','removedCountries','whoMasked','groupIds','enrollmentTypes','infoTypes')):return 'native_field'
+    return 'unclassified'
+
+
+def fact_index(entries):
+    """Index existing values once: shared record fields + complete native rows."""
+    context=[];rows=[]
+    for index,entry in enumerate(entries):
+        # entries_at preserves list rows whole; scalar labels share record context.
+        if entry.get('native_row'):
+            rows.append([index])
+        else:context.append(index)
+    groups=([context] if context else [])+rows
+    return {f'F{i}':dict(entry_indices=indices,context_fact='F0' if context and i else None)
+            for i,indices in enumerate(groups)}
+
+
+def fact_items(card):
+    """Materialize one model view; stored facts contain locators, not value copies."""
+    return [dict(native_fact=dict(id=fid,fields=[deepcopy(card['native_entries'][i]) for i in fact['entry_indices']],
+        context_fact=fact['context_fact'])) for fid,fact in card['facts'].items()]
+
+
+def native_card(record_id,material,reference):
+    raw=material['raw_record']
+    if 'score' in raw and 'target' in raw:kind='disease_target_association'
+    elif 'tractability' in raw:kind='native_tractability'
+    elif 'median' in raw and 'unit' in raw:kind='native_expression'
+    elif 'drug' in raw:kind='native_drug_candidate'
+    elif 'molecule_chembl_id' in raw:kind='native_mechanism'
+    elif 'protocolSection' in raw:kind='study_record'
+    elif material['source']=='europe_pmc':kind='publication_record'
+    else:kind='other_source_record'
+    structured=kind.startswith('native_') or kind=='disease_target_association'
+    drug=raw.get('drug') or {}
+    anchors=dict(native_target_id=material.get('native_target_id'),
+        drug={k:deepcopy(drug[k]) for k in ('id','name','drugType','maximumClinicalStage') if k in drug},
+        record_maximum_stage=raw.get('maxClinicalStage',raw.get('max_phase')),
+        mechanism_drug_id=raw.get('molecule_chembl_id'),native_unit=raw.get('unit'),
+        native_method=raw.get('datatypeId'),group_scopes=deepcopy(material.get('group_scopes',{})),
+        scope_note='Maximum phase is not each listed disease phase; unbound/parent-gene/background stays at its original scope.')
+    texts=[]
+    # Available narrative fields, not a required biomedical checklist. Bibliography,
+    # cities/addresses, identifiers and native categorical labels stay Python facts.
+    unclassified=[]
+    # Structured source records are already facts, not a request for model copying.
+    if not structured:
+        for path,value in leaves(raw):
+            if isinstance(value,str) and value:
+                role=text_role(kind,path)
+                if role=='research_text':texts.append(dict(record_id=record_id,field_path=path,start=0,end=len(value),text=value))
+                elif role=='unclassified':unclassified.append(dict(field_path=path,characters=len(value),status='unclassified_not_text_analyzed'))
+    text_paths={t['field_path'] for t in texts}
+    entries=[]
+    def entries_at(node,path=''):
+        if path in text_paths:
+            entries.append(dict(pointer=path,meaning=meaning(path),text_characters=len(node),value_state=state(node),
+                                value_location='Original text retained locally and processed through position-linked text units'))
+        elif isinstance(node,dict) and node:
+            for key,value in node.items():entries_at(value,path+'/'+key.replace('~','~0').replace('/','~1'))
+        elif isinstance(node,list) and node:
+            # Each list entry is atomic (e.g. an indication or outcome table entry).
+            for index,value in enumerate(node):
+                entries.append(dict(pointer=path+'/'+str(index),meaning=meaning(path+'/'+str(index)),
+                                    value=deepcopy(value),value_state=state(value),native_row=isinstance(value,dict)))
+        else:entries.append(dict(pointer=path,meaning=meaning(path),value=deepcopy(node),value_state=state(node)))
+    entries_at(raw)
+    card=dict(record_id=record_id,kind=kind,source=material['source'],anchors=anchors,
+              native_entries=entries,facts=fact_index(entries),reference=deepcopy(reference),findings=[],unclassified_text_fields=unclassified,
+              text_status='not_required' if not texts else 'pending')
+    return card,texts
+
+
+def validate_extraction(response,units):
+    by_id={u['unit_id']:u for u in units}
+    groups=[response.accounts,response.irrelevant,response.unprocessed]
+    ids=[key for group in groups for key in group]
+    if len(ids)!=len(set(ids)) or set(ids)!=by_id.keys():
+        raise ValueError('Text read/irrelevant/unprocessed dispositions must cover exactly this batch once')
+    if any(not text.strip() for group in groups for text in group.values()):
+        raise ValueError('Empty textual account is not a valid mechanical coverage record')
+    result=[]
+    for finding in response.findings:
+        spans=[]
+        for key,quote in finding.quotes.items():
+            if key not in by_id or not quote:raise ValueError('Unknown text reference or empty quote')
+            if key not in response.accounts:raise ValueError('A finding cannot cite an irrelevant or unprocessed unit')
+            unit=by_id[key];offset=0;matches=[]
+            while True:
+                position=unit['text'].find(quote,offset)
+                if position<0:break
+                matches.append(dict(record_id=unit['record_id'],field_path=unit['field_path'],
+                    start=unit['start']+position,end=unit['start']+position+len(quote),quote=quote))
+                offset=position+1
+            if not matches:raise ValueError('Quote is not an exact substring of its original text unit')
+            spans.extend(matches)  # Preserve ambiguity, never guess which identical phrase was intended.
+        row=finding.model_dump(exclude={'quotes'});row['spans']=spans;result.append(row)
+        if len({s['record_id'] for s in spans})!=1:
+            raise ValueError('One extracted finding cannot mix different source records; comparison is a later stage')
+    return result
+
+
+def exact_findings(rows):
+    result=[];seen=set()
+    for row in rows:
+        key=digest(row)
+        if key not in seen:seen.add(key);result.append(row)
+    return result  # Same original positions only; no semantic or cross-record deduplication.
+
+
+def source_links(materials):
+    groups={}
+    for rid,m in materials.items():
+        raw=m['raw_record'];values=[]
+        if m['source']=='europe_pmc':
+            if raw.get('doi'):values.append(('DOI',raw['doi']))
+            if raw.get('source')=='MED' and raw.get('id'):values.append(('PMID',raw['id']))
+        nct=((raw.get('protocolSection') or {}).get('identificationModule') or {}).get('nctId')
+        if nct:values.append(('NCT',nct))
+        for kind,value in values:groups.setdefault((m['source'],kind,str(value)),[]).append(rid)
+    return [dict(source=s,id_type=t,native_id=i,record_ids=ids,
+                 meaning='Exact same-source identifier link only; reports/versions retained; study independence unconfirmed')
+            for (s,t,i),ids in groups.items() if len(ids)>1]

@@ -1,5 +1,6 @@
 from copy import deepcopy
 import json
+from pathlib import Path
 
 import pytest
 
@@ -12,6 +13,7 @@ from test_execution_organization import execution
 
 def trial_execution():
     e = execution()
+    e['manifest']['original_question'] += ' Retrieve PMID 456.'
     e['calls'] = [e['calls'][3]]
     e['steps'] = [e['steps'][3]]
     e['calls'][0]['raw_response']['records'][0]['protocolSection']['referencesModule'] = {
@@ -23,7 +25,7 @@ def response(payload):
     return dict(status='response_received', finish_reason='stop', response_text=json.dumps(payload))
 
 
-def organizer(client, messages):
+def organizer(client, messages, response_schema=None):
     from evidence_packet import unpack_input
     data = unpack_input(json.loads(messages[1]['content']))
     claims = [{'question_id': 'Q1', 'evidence_ids': [next(iter(data['catalog']))]}]
@@ -41,26 +43,55 @@ def publication(pmid):
                 raw_record={'id': pmid, 'source': 'MED', 'title': 'Title', 'abstractText': 'Native abstract'})
 
 
-def test_real_gap_to_exact_tool_to_reorganization(monkeypatch, tmp_path):
+def test_workflow_appends_new_material_without_reorganizing_original(monkeypatch, tmp_path):
     calls = []
-    monkeypatch.setattr(run_nim_evidence, 'stream_nim_completion', organizer)
+    model_calls = []
+    original_finish=bridge.finish_followup
+    def finish(execution,report,client,path):
+        before=deepcopy(report['groups'])
+        assert json.loads(path.read_text(encoding='utf-8'))['groups']==before
+        input_file=report['prepared_input_file']
+        result=original_finish(execution,report,client,path)
+        assert result['groups']==before  # Includes all old citations and verification.
+        assert result['prepared_input_file']==input_file
+        return result
+    monkeypatch.setattr(bridge,'finish_followup',finish)
+    def initial_only(client, messages, response_schema=None):
+        from evidence_packet import unpack_input
+        data=unpack_input(json.loads(messages[1]['content']))
+        model_calls.append(data)
+        if len(model_calls)>1:
+            assert all(r['source']=='europe_pmc' for r in data['records'])
+            assert data['group']['context_snapshot_ids']==[]
+            assert data['query_context']['supplement_origins'][0]['missing_material']=='Publication metadata and abstract'
+            assert 'append-only supplement' in messages[0]['content']
+        return organizer(client, messages)
+    monkeypatch.setattr(run_nim_evidence, 'stream_nim_completion', initial_only)
     monkeypatch.setitem(followup.TOOLS, 'get_publication_by_pmid', lambda **kw: calls.append(kw) or publication(**kw))
     e = trial_execution()
     before = deepcopy(e)
     report = bridge.organize_execution(e, object(), tmp_path / 'out.json')
     assert e == before
-    assert calls == [{'pmid': '456'}]
-    request = report['followup']['requests'][0]
-    assert request['status'] == 'success'
-    assert request['origins'][0]['json_pointer'].endswith('/pmid')
-    assert request['result_snapshot_ids']
-    assert len(report['initial_groups'][0]['result']['structured_output']['review_flags']) == 1
-    assert report['groups'][0]['result']['structured_output']['review_flags'] == []
-    assert report['followup']['remaining_flags'] == []
-    augmented = json.loads((tmp_path / 'out.followup.execution.json').read_text(encoding='utf-8'))
-    assert augmented['calls'][-1]['origin_flags']
-    assert augmented['calls'][-1]['followup_round'] == 1
-    assert report['source_integrity']['checked_records'] == 2
+    assert calls == [{'pmid':'456'}] and len(model_calls)==2
+    assert report['status'] == 'references_validated'
+    assert report['followup']['mode']=='append_only'
+    assert report['followup']['reorganized_groups']==[]
+    assert len(report['groups'][0]['result']['structured_output']['review_flags']) == 1
+    supplement=report['supplements'][0]
+    assert supplement['origin_flags'][0]['group_id']==report['groups'][0]['group_id']
+    assert supplement['origin_flags'][0]['flag_source']=='planned_material_gaps'
+    assert supplement['gap_resolution']==supplement['comparison_with_original']=='not_assessed'
+    assert supplement['result']['structured_output']['review_flags']==[]
+    initial=json.loads((tmp_path/'out.preparation.json').read_text(encoding='utf-8'))
+    delta=bridge.EvidencePreparation.model_validate_json(Path(supplement['prepared_input_file']).read_text(encoding='utf-8'))
+    assert not set(initial['groups'][0]['snapshot_ids']).intersection(delta.groups[0].snapshot_ids)
+    assert bridge.verify_evidence_result(delta,supplement['result'])['status']!='failed'
+    # Appending changes nothing about the original packet's independently checked IDs.
+    original=bridge.EvidencePreparation.model_validate(initial)
+    assert bridge.verify_evidence_result(original,report['groups'][0]['result'])['status']!='failed'
+    saved=deepcopy(report)
+    assert bridge.finish_followup(e,report,object(),tmp_path/'out.json')==saved
+    assert len(calls)==1 and len(model_calls)==2
 
 
 def test_cached_material_reused_without_network(monkeypatch, tmp_path):
@@ -74,7 +105,9 @@ def test_cached_material_reused_without_network(monkeypatch, tmp_path):
     report = bridge.organize_execution(e, object(), tmp_path / 'out.json')
     assert report['followup']['requests'][0]['status'] == 'already_collected'
     assert len(report['followup']['requests'][0]['result_snapshot_ids']) == 1
-    assert report['followup']['remaining_flags'] == []
+    assert report['groups'][0]['result']['structured_output']['review_flags']
+    assert len(report['supplements'])==1
+    assert report['followup']['remaining_flags']
 
 
 @pytest.mark.parametrize('status', ['error', 'not_found', 'unavailable'])
@@ -82,12 +115,51 @@ def test_unsuccessful_lookup_remains_unresolved(monkeypatch, tmp_path, status):
     monkeypatch.setattr(run_nim_evidence, 'stream_nim_completion', organizer)
     monkeypatch.setitem(followup.TOOLS, 'get_publication_by_pmid', lambda **kw: {
         'source_url': 'https://example.org/456', 'status': status, 'raw_record': None, 'error': status})
-    report = bridge.organize_execution(trial_execution(), object(), tmp_path / 'out.json')
+    e = trial_execution()
+    report = bridge.organize_execution(e, object(), tmp_path / 'out.json')
     assert report['followup']['requests'][0]['status'] == status
     assert report['followup']['remaining_flags']
     assert report['followup']['reorganized_groups'] == []
     if status == 'error':
         assert report['status'] == 'incomplete'
+
+
+@pytest.mark.parametrize('failure',['invalid_reference','exception','verification'])
+def test_rejected_supplement_preserves_original_and_remains_diagnosable(monkeypatch,tmp_path,failure):
+    initial=[]
+    actual_verify=bridge.verify_evidence_result
+    def model(client,messages, response_schema=None):
+        from evidence_packet import unpack_input
+        data=unpack_input(json.loads(messages[1]['content']))
+        if not data['query_context'].get('supplement_origins'):
+            result=organizer(client,messages);initial.append(result);return result
+        if failure=='exception':raise RuntimeError('Supplement interrupted')
+        if failure=='invalid_reference':return response({'claims':[dict(question_id='Q1',evidence_ids=['OLD_PACKET_ID'])],'review_flags':[]})
+        return organizer(client,messages)
+    def verify(p,result):
+        if p.query_context.get('supplement_origins') and failure=='verification':
+            return dict(status='failed',automated_checks=[dict(status='failed',message='Test source mismatch')])
+        return actual_verify(p,result)
+    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',model)
+    monkeypatch.setattr(bridge,'verify_evidence_result',verify)
+    monkeypatch.setitem(followup.TOOLS,'get_publication_by_pmid',publication)
+    e=trial_execution();report=bridge.organize_execution(e,object(),tmp_path/'organization.json')
+    assert report['status']=='incomplete' and report['supplements']==[]
+    assert report['groups'][0]['result']['response_text']==initial[0]['response_text']
+    assert report['groups'][0]['result']['status']=='references_validated'
+    assert report['groups'][0]['result']['structured_output']['review_flags']
+    assert len(report['followup']['failed_supplements'])==1
+    delivery=report['material_delivery']
+    full=json.loads(Path(delivery['preparation_file']).read_text(encoding='utf-8'))
+    initial_preparation=json.loads(Path(report['prepared_input_file']).read_text(encoding='utf-8'))
+    assert len(full['source_records'])>len(initial_preparation['source_records'])
+    assert {r['snapshot_id'] for r in initial_preparation['source_records']}<={r['snapshot_id'] for r in full['source_records']}
+    assert delivery['source_record_count']==len(full['source_records'])
+    # The existing Diagnoser must see supplement failures instead of an empty error list.
+    from compact_error_diagnosis import build_materials
+    (tmp_path/'execution.json').write_text(json.dumps(e),encoding='utf-8')
+    material,_=build_materials(dict(question=e['manifest']['original_question'],run_id=e['run_id'],status='incomplete'),tmp_path)
+    assert any('failed_supplements' in str(error) for error in material['known_errors'])
 
 
 def report_request(e, request_id, groups=1):

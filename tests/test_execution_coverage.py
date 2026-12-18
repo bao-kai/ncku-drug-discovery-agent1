@@ -109,7 +109,7 @@ def test_saved_coverage_index_cannot_change_native_subject_scope():
         verify_execution_preparation(p,e)
 
 
-def test_exact_cross_group_material_reuses_existing_context_without_network(monkeypatch,tmp_path):
+def test_model_cross_group_request_does_not_expand_plan_requirements(monkeypatch,tmp_path):
     e = native()
     p = prepare_execution(e)
     receiving = by_symbol(p,'POLE')
@@ -117,13 +117,13 @@ def test_exact_cross_group_material_reuses_existing_context_without_network(monk
     index = p.query_context['execution_coverage']
     entry = next(c for c in index if c['subject_ref']=='target:'+providing.target_id and c['material_kind']=='target_drugs')
     seen=[]
-    def model(client,messages):
+    def model(client,messages, response_schema=None):
         from evidence_packet import unpack_input
         data=unpack_input(json.loads(messages[1]['content']))
         seen.append(data['group']['group_id'])
         flags=[]
         if data['group']['group_id']==receiving.group_id and not data['group']['context_snapshot_ids']:
-            flags=[gap([reference(entry,'/drug')])]
+            flags=[gap([entry['coverage_id']])]
         return dict(status='response_received',finish_reason='stop',response_text=json.dumps({
             'claims':[dict(question_id='Q1',evidence_ids=[next(iter(data['catalog']))])], 'review_flags':flags}))
     monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',model)
@@ -132,8 +132,12 @@ def test_exact_cross_group_material_reuses_existing_context_without_network(monk
         monkeypatch.setitem(automatic_followup.TOOLS,tool,lambda **kw:pytest.fail('No new source call'))
     report=organize_execution(e,object(),tmp_path/'out.json')
     assert report['followup']['network_calls']==0
-    assert report['followup']['reorganized_groups']==[receiving.group_id]
-    assert seen.count(receiving.group_id)==2
-    assert report['initial_groups'][next(i for i,g in enumerate(report['initial_groups']) if g['group_id']==receiving.group_id)]['result']['structured_output']['review_flags']
-    assert report['initial_coverage_decisions'][0]['references'][0]['state']=='collected_elsewhere'
-    assert report['followup']['remaining_flags']==[]
+    assert report['followup']['status']=='not_needed'
+    assert report['followup']['reorganized_groups']==[]
+    assert seen.count(receiving.group_id)==1
+    current=next(g for g in report['groups'] if g['group_id']==receiving.group_id)
+    assert current['result']['structured_output']['review_flags']
+    assert 'initial_groups' not in report
+    assert report['supplements']==[]
+    assert report['followup']['requests']==[]
+    assert entry['snapshot_ids']  # Source remains in the saved run, not treated as absent.

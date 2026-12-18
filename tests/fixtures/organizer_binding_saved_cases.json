@@ -1,0 +1,402 @@
+{
+  "description": "Minimal saved Q1 error excerpts for offline Organizer binding tests, not a full source retrieval or a biomedical answer.",
+  "provenance": {
+    "preparation_path": "outputs\\six_workflow_live_20261121\\q1\\workflow\\organization.followup.preparation.json",
+    "preparation_sha256": "ae30a9a81a7d22b9d2c2fde0f6a13b804af6466d4e47fba78298b9fb0605abba",
+    "original_group_id": "3c4a05b7-c6c1-513f-aabf-5ee7a5f5b8d1",
+    "source_run_id": "68f0741b-dc55-4c1d-aab0-ef409ec2d9aa"
+  },
+  "research_question": "胰臟癌(pancreatic ductal adenocarcinoma, PDAC)目前有哪些已知的治療標的?",
+  "records": [
+    {
+      "snapshot_id": "31a4733e-2c4e-5854-aaa2-16d330dc3621",
+      "source": "open_targets",
+      "record_id": null,
+      "source_run_id": "68f0741b-dc55-4c1d-aab0-ef409ec2d9aa",
+      "datasource_id": "retrieve_target_drugs_1:call_6",
+      "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+      "retrieved_at": "2026-11-21T08:03:49.085377Z",
+      "raw_record": {
+        "drug": {
+          "id": "CHEMBL4594350",
+          "name": "ADAGRASIB",
+          "drugType": "Small molecule",
+          "maximumClinicalStage": "APPROVAL",
+          "mechanismsOfAction": {
+            "rows": [
+              {
+                "actionType": "INHIBITOR",
+                "mechanismOfAction": "GTPase KRas inhibitor"
+              }
+            ]
+          }
+        },
+        "maxClinicalStage": "APPROVAL",
+        "diseases": [
+          {
+            "disease": {
+              "id": "MONDO_0005233",
+              "name": "non-small cell lung carcinoma"
+            }
+          },
+          {
+            "disease": {
+              "id": "MONDO_0005233",
+              "name": "non-small cell lung carcinoma"
+            }
+          },
+          {
+            "disease": {
+              "id": "MONDO_0005070",
+              "name": "neoplasm"
+            }
+          },
+          {
+            "disease": {
+              "id": "MONDO_0005233",
+              "name": "non-small cell lung carcinoma"
+            }
+          },
+          {
+            "disease": null
+          },
+          {
+            "disease": {
+              "id": "MONDO_0005233",
+              "name": "non-small cell lung carcinoma"
+            }
+          },
+          {
+            "disease": {
+              "id": "MONDO_0005575",
+              "name": "colorectal cancer"
+            }
+          },
+          {
+            "disease": null
+          },
+          {
+            "disease": null
+          },
+          {
+            "disease": {
+              "id": "MONDO_0007254",
+              "name": "breast cancer"
+            }
+          },
+          {
+            "disease": {
+              "id": "MONDO_0008903",
+              "name": "lung cancer"
+            }
+          },
+          {
+            "disease": {
+              "id": "MONDO_0005233",
+              "name": "non-small cell lung carcinoma"
+            }
+          },
+          {
+            "disease": null
+          },
+          {
+            "disease": {
+              "id": "MONDO_0005184",
+              "name": "pancreatic ductal adenocarcinoma"
+            }
+          },
+          {
+            "disease": {
+              "id": "MONDO_0003060",
+              "name": "biliary tract cancer"
+            }
+          },
+          {
+            "disease": null
+          },
+          {
+            "disease": null
+          },
+          {
+            "disease": {
+              "id": "MONDO_0021040",
+              "name": "pancreatic neoplasm"
+            }
+          },
+          {
+            "disease": {
+              "id": "MONDO_0009831",
+              "name": "malignant pancreatic neoplasm"
+            }
+          },
+          {
+            "disease": {
+              "id": "MONDO_0005070",
+              "name": "neoplasm"
+            }
+          },
+          {
+            "disease": {
+              "id": "MONDO_0004992",
+              "name": "cancer"
+            }
+          }
+        ]
+      },
+      "execution_origin": {
+        "run_id": "68f0741b-dc55-4c1d-aab0-ef409ec2d9aa",
+        "call_id": "retrieve_target_drugs_1:call_6",
+        "json_pointer": "/target/drugAndClinicalCandidates/rows/1"
+      }
+    },
+    {
+      "snapshot_id": "12a46450-27db-5408-a706-5b038e239c26",
+      "source": "open_targets",
+      "record_id": null,
+      "source_run_id": "68f0741b-dc55-4c1d-aab0-ef409ec2d9aa",
+      "datasource_id": "discover_targets_1:call_5",
+      "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+      "retrieved_at": "2026-11-21T08:03:48.723188Z",
+      "raw_record": {
+        "target": {
+          "id": "ENSG00000177084",
+          "approvedSymbol": "POLE",
+          "approvedName": "DNA polymerase epsilon, catalytic subunit"
+        },
+        "score": 0.4868680592918723,
+        "datasourceScores": [
+          {
+            "id": "clinical_precedence",
+            "score": 0.6845584062550764
+          },
+          {
+            "id": "cancer_gene_census",
+            "score": 0.4559480982087158
+          },
+          {
+            "id": "europepmc",
+            "score": 0.10420007966937042
+          }
+        ]
+      },
+      "execution_origin": {
+        "run_id": "68f0741b-dc55-4c1d-aab0-ef409ec2d9aa",
+        "call_id": "discover_targets_1:call_5",
+        "json_pointer": "/disease/associatedTargets/rows/3"
+      }
+    }
+  ],
+  "native_target_scopes": {
+    "31a4733e-2c4e-5854-aaa2-16d330dc3621": "ENSG00000133703",
+    "12a46450-27db-5408-a706-5b038e239c26": "ENSG00000177084"
+  },
+  "coverage": [
+    {
+      "coverage_id": "0a9394dd-ffc0-5e9e-880f-113b2f7e71d7",
+      "subject_ref": "disease:MONDO_0005184",
+      "source": "open_targets",
+      "material_kind": "association_collection",
+      "state": "partial",
+      "call_id": "discover_targets_1:call_5",
+      "json_pointer": "/disease/associatedTargets",
+      "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+      "snapshot_ids": [
+        "ab91db9d-92e1-53e6-ad50-9df22cc1f5ac",
+        "6fa477ac-d8a6-5b29-a155-dcd73d5e56b5",
+        "d5d802b4-9806-5b96-a813-3ec84b9bd79d",
+        "12a46450-27db-5408-a706-5b038e239c26",
+        "781c3345-c50a-5c39-87f8-fd27896da777",
+        "d014b886-3090-545d-8a25-7ca6622f66c0",
+        "31a88c4f-057d-525f-803d-69a4759f9feb",
+        "37050527-e188-52bf-aecb-846c7995abc9",
+        "4f7da34d-bcba-59b2-82a8-8a1cd6d59911",
+        "648082ef-1a6b-5fa5-a8a8-8764a0413b23"
+      ],
+      "group_ids": [
+        "05e5996d-7edf-5e94-a077-39b5f2dded69",
+        "3c4a05b7-c6c1-513f-aabf-5ee7a5f5b8d1",
+        "3fcd7258-f11c-56d8-a1d6-c261d991bd09",
+        "40f4d6d9-7a73-5c49-b27c-a8d2b3dd7cfb",
+        "4ebd5f59-5309-5e9b-a943-aafd0267f902",
+        "7812ae1f-eb78-5dc6-a0ad-9ce15fc9a31e",
+        "c3642a79-0387-5845-89ee-4637cb0d165c",
+        "c7a0ec0d-4765-50e2-8d04-232b11e5aee0",
+        "d619bf5e-0b3e-555b-82e9-a2b79471c781",
+        "f5306611-f130-5d59-b6d0-852db50c54ff"
+      ],
+      "returned_count": 10,
+      "total_count": 7656,
+      "record_pointers": [
+        "/disease/associatedTargets/rows/0",
+        "/disease/associatedTargets/rows/1",
+        "/disease/associatedTargets/rows/2",
+        "/disease/associatedTargets/rows/3",
+        "/disease/associatedTargets/rows/4",
+        "/disease/associatedTargets/rows/5",
+        "/disease/associatedTargets/rows/6",
+        "/disease/associatedTargets/rows/7",
+        "/disease/associatedTargets/rows/8",
+        "/disease/associatedTargets/rows/9"
+      ],
+      "scope": "Native returned collection only; field completeness and scientific sufficiency are unverified.",
+      "field_options": [
+        {
+          "field_id": "bfc65727-e642-5c3f-8f3a-1d79b03f0cfa",
+          "json_pointer": "/datasourceScores",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "37f0463f-c10c-5b81-9b3c-bafe5781e1f5",
+          "json_pointer": "/score",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "49dfcf58-cc68-562b-a8bf-7f1585ceeb84",
+          "json_pointer": "/target",
+          "contract": "native_record_inventory_for_this_material"
+        }
+      ]
+    },
+    {
+      "coverage_id": "a1ace540-4af9-5c36-8210-f48c9604ea71",
+      "subject_ref": "pair:MONDO_0005184:ENSG00000141510",
+      "source": "open_targets",
+      "material_kind": "association",
+      "state": "collected",
+      "call_id": "discover_targets_1:call_5",
+      "json_pointer": "/disease/associatedTargets/rows/1",
+      "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+      "snapshot_ids": [
+        "6fa477ac-d8a6-5b29-a155-dcd73d5e56b5"
+      ],
+      "group_ids": [
+        "c7a0ec0d-4765-50e2-8d04-232b11e5aee0"
+      ],
+      "returned_count": 1,
+      "total_count": 1,
+      "record_pointers": [
+        "/disease/associatedTargets/rows/1"
+      ],
+      "scope": "Native returned collection only; field completeness and scientific sufficiency are unverified.",
+      "field_options": [
+        {
+          "field_id": "7d58ad8a-59bd-573b-bc9a-75ab4ab12998",
+          "json_pointer": "/datasourceScores",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "5c41ddbd-4096-5258-ab71-84a72c93cbaa",
+          "json_pointer": "/score",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "62e72244-83eb-5045-8bbe-18f0789f4608",
+          "json_pointer": "/target",
+          "contract": "native_record_inventory_for_this_material"
+        }
+      ]
+    }
+  ],
+  "scope_error": {
+    "annotation_index": 5,
+    "annotation": {
+      "evidence_ids": [
+        "E6"
+      ],
+      "entity_ref": null,
+      "source_subject_ref": "source-target/68f0741b-dc55-4c1d-aab0-ef409ec2d9aa/ENSG00000177084",
+      "content_types": [
+        "other"
+      ],
+      "subject_scope": "gene_level",
+      "interpretation": "POLE 與 PDAC 關聯分數 0.487，資料來源：clinical_precedence (0.685)、cancer_gene_census (0.456)、europepmc (0.104)"
+    },
+    "evidence_id": "E6",
+    "unit": {
+      "reference_scope": "raw_record",
+      "json_pointer": "/drug",
+      "field_state": "populated",
+      "snapshot_ids": [
+        "31a4733e-2c4e-5854-aaa2-16d330dc3621"
+      ],
+      "record_count": 1,
+      "record_role": "group"
+    },
+    "unit_value": {
+      "drugType": "Small molecule",
+      "id": "CHEMBL4594350",
+      "maximumClinicalStage": "APPROVAL",
+      "mechanismsOfAction": {
+        "rows": [
+          {
+            "actionType": "INHIBITOR",
+            "mechanismOfAction": "GTPase KRas inhibitor"
+          }
+        ]
+      },
+      "name": "ADAGRASIB"
+    },
+    "expected_subject": {
+      "source_run_id": "68f0741b-dc55-4c1d-aab0-ef409ec2d9aa",
+      "native_target_id": "ENSG00000177084",
+      "native_scope": "gene_level",
+      "snapshot_ids": [
+        "12a46450-27db-5408-a706-5b038e239c26"
+      ]
+    },
+    "cited_native_targets": [
+      "ENSG00000133703"
+    ],
+    "outside_subject_snapshot_ids": [
+      "31a4733e-2c4e-5854-aaa2-16d330dc3621"
+    ]
+  },
+  "field_error": {
+    "flag_index": 0,
+    "coverage_ref_index": 0,
+    "actual_reference": {
+      "coverage_id": "a1ace540-4af9-5c36-8210-f48c9604ea71",
+      "subject_ref": "pair:MONDO_0005184:ENSG00000141510",
+      "source": "open_targets",
+      "material_kind": "association",
+      "field_id": "bfc65727-e642-5c3f-8f3a-1d79b03f0cfa",
+      "required_pointer": null
+    },
+    "selected_coverage": {
+      "coverage_id": "a1ace540-4af9-5c36-8210-f48c9604ea71",
+      "subject_ref": "pair:MONDO_0005184:ENSG00000141510",
+      "source": "open_targets",
+      "material_kind": "association",
+      "field_options": [
+        {
+          "field_id": "7d58ad8a-59bd-573b-bc9a-75ab4ab12998",
+          "json_pointer": "/datasourceScores",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "5c41ddbd-4096-5258-ab71-84a72c93cbaa",
+          "json_pointer": "/score",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "62e72244-83eb-5045-8bbe-18f0789f4608",
+          "json_pointer": "/target",
+          "contract": "native_record_inventory_for_this_material"
+        }
+      ]
+    },
+    "actual_field_in_global_schema_enum": true,
+    "field_matches_in_other_coverage": [
+      {
+        "coverage_id": "0a9394dd-ffc0-5e9e-880f-113b2f7e71d7",
+        "subject_ref": "disease:MONDO_0005184",
+        "material_kind": "association_collection",
+        "field": {
+          "field_id": "bfc65727-e642-5c3f-8f3a-1d79b03f0cfa",
+          "json_pointer": "/datasourceScores",
+          "contract": "native_record_inventory_for_this_material"
+        }
+      }
+    ]
+  }
+}

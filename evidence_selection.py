@@ -8,7 +8,7 @@ from copy import deepcopy
 from collections import defaultdict
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 if TYPE_CHECKING:
     from evidence_preparation import EvidenceGroup, PreparedSourceRecord
@@ -120,6 +120,91 @@ class ContentAnnotation(BaseModel):
 class ScopedMaterialHandoff(MaterialHandoff):
     review_flags: list[ScopedMaterialGap]
     content_annotations: list[ContentAnnotation] = Field(default_factory=list)
+
+
+class OrganizerAnnotation(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    evidence_ids: list[str] = Field(min_length=1)
+    content_types: list[Literal['mutation','expression','other','unknown']] = Field(min_length=1)
+    subject_scope: Literal['source_explicit_isoform','gene_level','unconfirmed']
+    interpretation: str = Field(min_length=1)
+
+
+class OrganizerGap(ScopedMaterialGap):
+    coverage_refs: list[str] | None = Field(default=None, description=(
+        'Select a coverage_id for collection availability, or a field_id for a native field. '
+        'Python derives the corresponding coverage, subject, source, material kind and pointer.'))
+
+    @field_validator('coverage_refs', mode='before')
+    @classmethod
+    def normalize_single_coverage_id(cls, value):
+        # Preserve the selected ID exactly; membership is checked by the binder.
+        return [value] if isinstance(value, str) else value
+
+
+class OrganizerSelection(MaterialHandoff):
+    review_flags: list[OrganizerGap]
+    content_annotations: list[OrganizerAnnotation] = Field(default_factory=list)
+
+
+def assemble_organizer_selection(raw, preparation, group, units, *, research_question=None):
+    """Model selects/interprets; source identities and field tuples come from records."""
+    from execution_coverage import bind_coverage_selections, validate_coverage_selection
+    from automatic_followup import validate_followup_selection
+    from filter_assessment import group_assessed_result
+
+    chosen = OrganizerSelection.model_validate(raw)
+    data = chosen.model_dump()
+    coverage = preparation.query_context.get('execution_coverage', [])
+    from local_material import local_enabled,coverage_for_group,candidates_for_group
+    local=local_enabled(preparation)
+    if local:coverage=coverage_for_group(preparation,group)
+    for gap in data['review_flags']:
+        gap['coverage_refs'] = bind_coverage_selections(gap['coverage_refs'], coverage)
+    selection = ScopedMaterialHandoff.model_validate(data)
+    validate_followup_selection(selection, candidates_for_group(preparation,group) if local else preparation.query_context.get('followup_candidates', []))
+    validate_coverage_selection(selection, coverage)
+    subjects = group_source_subjects(preparation, group)
+    bindings = []
+    for annotation in chosen.content_annotations:
+        snapshots = set()
+        for key in annotation.evidence_ids:
+            if key not in units:
+                raise ValueError(f'Unknown evidence ID in group: {key}')
+            if units[key]['reference_scope'] != 'raw_record':
+                raise ValueError('Content annotation must cite native source fields')
+            snapshots.update(units[key]['snapshot_ids'])
+        linked = []
+        for ref, subject in subjects.items():
+            members = sorted(snapshots.intersection(subject['snapshot_ids']))
+            if members:
+                linked.append(dict(source_subject_ref=ref,
+                    **{k:subject[k] for k in ['source_run_id','native_target_id','native_scope']},
+                    snapshot_ids=members))
+        if linked and annotation.subject_scope == 'source_explicit_isoform':
+            raise ValueError('Native gene target does not establish isoform identity')
+        bindings.append(linked)
+    assembled = assemble_question_selection(selection, group.group_id, research_question or preparation.research_question,
+        units, {r.snapshot_id:r for r in preparation.source_records},
+        assessed_result=group_assessed_result(preparation,group))
+    attach_packet_scope(assembled, subjects, group_selection_scope(preparation,group))
+    background=[b for b in preparation.query_context.get('uniprot_targets',[])
+                if b['binding']['scope']=='gene_background_for_specified_isoform' and
+                (b['binding'].get('parent_gene_id')==group.target_id or any(
+                    r.get('source_ref')==record.execution_origin['call_id'] and any(
+                        s.get('entity_ref')==b['entity_ref'] for s in r.get('subject_scope',[]))
+                    for record in preparation.source_records if record.snapshot_id in group.snapshot_ids
+                    for r in preparation.query_context.get('retrieval_subject_scopes',[])))]
+    if background:assembled['isoform_background_bindings']=background
+    for annotation, linked in zip(assembled.get('content_annotations', []), bindings):
+        annotation['source_subject_bindings'] = linked
+        if len(linked) == 1:
+            annotation['source_subject_ref'] = linked[0]['source_subject_ref']
+            annotation['source_subject_binding'] = {k:linked[0][k]
+                for k in ['source_run_id','native_target_id','native_scope']}
+        # Native IDs establish source identity, not synonymy with a Planner mention.
+        annotation['entity_ref'] = None
+    return assembled
 
 
 def group_source_subjects(preparation,group):
@@ -339,6 +424,15 @@ def build_catalog(group: EvidenceGroup, records: dict[str, PreparedSourceRecord]
                 add("collection_metadata", "/collection_warnings", "populated",
                     collection["collection_warnings"], [anchor.snapshot_id], role)
     return units
+
+
+def content_catalog(units):
+    """Collection warnings remain collection status, never selectable content.
+
+    Keep original evidence keys: removing metadata must not rebind a saved ID
+    to a different native field.
+    """
+    return {key:unit for key,unit in units.items() if unit['reference_scope']=='raw_record'}
 
 
 def catalog_for_prompt(units: dict[str, dict], ids: list[str]) -> dict[str, dict]:

@@ -26,10 +26,10 @@ def test_packet_roundtrip_preserves_native_data_provenance_all_units_and_counts(
     e,p,g,model,units=prepared()
     wire=json.loads(model.messages[1]['content']);data=unpack_input(wire)
     assert wire['input_contract']=='references_v1'
-    assert wire['data']['query_context']['execution_coverage']=={'$packet_ref':'/execution_coverage'}
+    assert 'execution_coverage' not in wire['data']['query_context']
     assert canonical(unpack_input(pack_input(data)))==canonical(data)
-    assert data['execution_coverage']==p.query_context['execution_coverage']
-    assert data['query_context']['execution_coverage']==data['execution_coverage']
+    assert {c['coverage_id'] for c in data['execution_coverage']}=={c['coverage_id'] for c in p.query_context['execution_coverage']}
+    assert all(c['availability_scope'].startswith('full_run_ledger') for c in data['execution_coverage'])
     source={r.snapshot_id:r.model_dump(mode='json') for r in p.source_records}
     assert data['records']==[source[s] for s in g.snapshot_ids+g.context_snapshot_ids]
     assert set(data['catalog'])==set(units)
@@ -66,9 +66,9 @@ def test_evidence_enum_is_shared_and_old_preparation_retains_old_contract():
     _,p,g,model,units=prepared()
     schema=model.response_schema
     assert schema['$defs']['EvidenceId']['enum']==list(units)
-    for name in ['DirectLink','ScopedMaterialGap']:
+    for name in ['DirectLink','OrganizerGap']:
         assert schema['$defs'][name]['properties']['evidence_ids']['items']=={'$ref':'#/$defs/EvidenceId'}
-    assert schema['$defs']['ContentAnnotation']['properties']['evidence_ids']['items']=={'$ref':'#/$defs/NativeEvidenceId'}
+    assert schema['$defs']['OrganizerAnnotation']['properties']['evidence_ids']['items']=={'$ref':'#/$defs/NativeEvidenceId'}
     raw=p.model_dump(mode='json');raw.pop('model_input_contract')
     old=EvidencePreparation.model_validate(raw)
     legacy,_=selection_input(old,g,p.research_question)
@@ -79,7 +79,7 @@ def test_evidence_enum_is_shared_and_old_preparation_retains_old_contract():
     assert legacy_defs['ContentAnnotation']['properties']['evidence_ids']['items']['enum'] == [
         key for key, unit in units.items() if unit['reference_scope'] == 'raw_record'
     ]
-    assert legacy_defs['ScopedMaterialGap']['properties']['evidence_ids']['items']['enum'] == list(units)
+    assert set(units).issubset(legacy_defs['ScopedMaterialGap']['properties']['evidence_ids']['items']['enum'])
 
 
 def annotation_payload(key,**changes):
@@ -88,18 +88,18 @@ def annotation_payload(key,**changes):
     return ScopedMaterialHandoff(claims=[dict(question_id='Q1',evidence_ids=[key])],review_flags=[],content_annotations=[annotation])
 
 
-def test_native_annotation_schema_excludes_metadata_but_claims_keep_it():
+def test_warning_ids_not_selectable_but_source_collections_preserved():
     _,p,g,model,units=prepared()
     schema=model.response_schema
-    excluded=schema['$defs']['NativeEvidenceId']['allOf'][1]['not']['enum']
-    assert set(excluded)=={k for k,u in units.items() if u['reference_scope']!='raw_record'}
-    assert set(schema['$defs']['EvidenceId']['enum'])-set(excluded)=={
-        k for k,u in units.items() if u['reference_scope']=='raw_record'}
-    metadata=excluded[0]
-    assert metadata in schema['$defs']['EvidenceId']['enum']
+    assert all(u['reference_scope']=='raw_record' for u in units.values())
+    full=__import__('evidence_selection').build_catalog(g,{r.snapshot_id:r for r in p.source_records},p.source_collections,p.source_run_id)
+    metadata=next(k for k,u in full.items() if u['reference_scope']!='raw_record')
+    assert metadata not in schema['$defs']['EvidenceId']['enum']
+    data=unpack_input(json.loads(model.messages[1]['content']))
+    assert data['source_collections']==p.source_collections
     selection=annotation_payload(metadata)
     with pytest.raises(ValueError,match='native source fields'):
-        assemble_question_selection(selection,g.group_id,p.research_question,units,
+        assemble_question_selection(selection,g.group_id,p.research_question,full,
             {r.snapshot_id:r for r in p.source_records})
 
 
@@ -109,9 +109,8 @@ def test_source_native_scope_legal_without_inventing_planner_target():
     ref=next(iter(subjects));key=next(k for k,u in units.items() if u['reference_scope']=='raw_record')
     annotation=annotation_payload(key,source_subject_ref=ref)
     validate_content_annotation_scopes(annotation,p.query_context,source_subjects=subjects,units=units)
-    props=model.response_schema['$defs']['ContentAnnotation']['properties']
-    assert props['entity_ref']['enum']==[None]
-    assert props['source_subject_ref']['enum']==[None,ref]
+    props=model.response_schema['$defs']['OrganizerAnnotation']['properties']
+    assert 'entity_ref' not in props and 'source_subject_ref' not in props
 
 
 @pytest.mark.parametrize('change',['foreign_run','wrong_target','both_namespaces','isoform_claim','wrong_evidence'])
@@ -137,14 +136,17 @@ def test_cross_run_record_and_native_target_map_damage_rejected():
     with pytest.raises(ValueError):group_source_subjects(p,g)
 
 
-def test_v3_selection_reassembly_and_verification_use_same_source_scope(monkeypatch):
+def test_v6_selection_reassembly_and_verification_use_same_derived_source_scope(monkeypatch):
     _,p,g,_,units=prepared();key=next(k for k,u in units.items() if u['reference_scope']=='raw_record')
     ref=next(iter(group_source_subjects(p,g)))
     selection=annotation_payload(key,source_subject_ref=ref)
+    raw=selection.model_dump()
+    for a in raw['content_annotations']:
+        a.pop('entity_ref');a.pop('source_subject_ref')
     import run_nim_evidence
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',lambda *args:dict(status='response_received',finish_reason='stop',response_text=selection.model_dump_json()))
+    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',lambda *args:dict(status='response_received',finish_reason='stop',response_text=json.dumps(raw)))
     result=run_prepared_group(p,g.group_id,object())
-    assert result['status']=='references_validated' and result['output_contract']=='source_material_v4'
+    assert result['status']=='references_validated' and result['output_contract']=='source_material_v7'
     binding=result['structured_output']['content_annotations'][0]['source_subject_binding']
     assert binding['source_run_id']==p.source_run_id and binding['native_target_id']==g.target_id
     assert verify_evidence_result(p,result)['status']!='failed'

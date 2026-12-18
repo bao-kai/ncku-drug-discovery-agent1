@@ -18,7 +18,7 @@ from uuid import NAMESPACE_URL, uuid5
 from pydantic import BaseModel, ConfigDict, Field
 
 from evidence_followup import EvidenceFollowupCase
-from evidence_selection import MaterialHandoff, ScopedMaterialHandoff, study_subjects, PROMPT, build_catalog, catalog_for_prompt, question_catalog
+from evidence_selection import MaterialHandoff, ScopedMaterialHandoff, OrganizerSelection, study_subjects, PROMPT, build_catalog, content_catalog, catalog_for_prompt, question_catalog
 from schemas import Agent1RunOutput
 
 DEFAULT_QUESTION = "針對查詢的疾病與標的，這組來源提供哪些相關引用與原始觀察？本次還缺哪些原始資料？"
@@ -113,13 +113,13 @@ class EvidencePreparation(BaseModel):
 
 
 
-def parse_organized_group_json(text: str) -> dict[str, Any]:
+def parse_organized_group_json(text: str, *, object_pairs_hook=None) -> dict[str, Any]:
     text = text.strip()
     if text.startswith(("```json\n", "```\n")) and text.endswith("```"):
         text = text.split("\n", 1)[1].rsplit("```", 1)[0].strip()
     elif text.endswith("\n```"):
         text = text[:-4].rstrip()
-    payload = json.loads(text)
+    payload = json.loads(text, object_pairs_hook=object_pairs_hook)
     if not isinstance(payload, dict):
         raise ValueError("Expected one JSON object")
     return payload
@@ -366,28 +366,41 @@ def selection_input(preparation: EvidencePreparation, group: EvidenceGroup,
                 raise ValueError('Cross-run or unscoped execution record cannot enter model input')
     record_map = {r.snapshot_id: r for r in preparation.source_records}
     units = build_catalog(group, record_map, preparation.source_collections, preparation.source_run_id)
-    response_schema = ScopedMaterialHandoff.model_json_schema()
     compact=preparation.model_input_contract=='references_v1'
+    if compact:
+        units=content_catalog(units)
+    from local_material import local_enabled,selected_pointers,coverage_for_group,candidates_for_group
+    local=local_enabled(preparation)
+    if local:units=selected_pointers(preparation,group,units)
+    response_schema = (OrganizerSelection if compact else ScopedMaterialHandoff).model_json_schema()
+    gap_definition = 'OrganizerGap' if compact else 'ScopedMaterialGap'
+    annotation_definition = 'OrganizerAnnotation' if compact else 'ContentAnnotation'
     from evidence_selection import group_source_subjects,group_selection_scope
     source_subjects=group_source_subjects(preparation,group) if compact else {}
     selection_scope=group_selection_scope(preparation,group) if compact else None
     subjects = study_subjects(research_question, units, record_map)
-    subject_schema = response_schema['$defs']['ScopedMaterialGap']['properties']['subject_ref']
+    subject_schema = response_schema['$defs'][gap_definition]['properties']['subject_ref']
     subject_schema.clear()
     subject_schema.update({'enum': [None, *subjects], 'default': None})
-    candidates = preparation.query_context.get('followup_candidates', [])
-    request_schema = response_schema['$defs']['ScopedMaterialGap']['properties']['followup_request_id']
+    candidates = candidates_for_group(preparation,group) if local else preparation.query_context.get('followup_candidates', [])
+    request_schema = response_schema['$defs'][gap_definition]['properties']['followup_request_id']
     request_schema.clear()
     request_schema.update({'enum': [None, *[c['request_id'] for c in candidates]], 'default': None})
-    coverage = preparation.query_context.get('execution_coverage', [])
-    response_schema['$defs']['CoverageReference']['properties']['coverage_id']['enum'] = [c['coverage_id'] for c in coverage]
+    coverage = coverage_for_group(preparation,group) if local else preparation.query_context.get('execution_coverage', [])
+    if compact:
+        selectors = [identifier for c in coverage for identifier in [c['coverage_id'], *[f['field_id'] for f in c.get('field_options',[])]]]
+        response_schema['$defs'][gap_definition]['properties']['coverage_refs'] = {
+            'anyOf':[{'type':'array','items':{'type':'string','enum':selectors}},{'type':'null'}], 'default':None,
+            'description':'Choose coverage_id for collection availability or field_id for a field; Python supplies all linked identities.'}
+    else:
+        response_schema['$defs']['CoverageReference']['properties']['coverage_id']['enum'] = [c['coverage_id'] for c in coverage]
     if 'ContentAnnotation' in response_schema['$defs']:
         response_schema['$defs']['ContentAnnotation']['properties']['entity_ref']={'enum':[None,*[
             e['entity_ref'] for e in preparation.query_context.get('manifest',{}).get('entities',[]) if not compact or e['entity_type']=='target']],'default':None}
         annotation_properties=response_schema['$defs']['ContentAnnotation']['properties']
         if compact:annotation_properties['source_subject_ref']={'enum':[None,*source_subjects],'default':None}
         else:annotation_properties.pop('source_subject_ref',None)
-    if coverage:
+    if coverage and not compact:
         properties = response_schema['$defs']['CoverageReference']['properties']
         properties['field_id'] = {'enum':[None, *[f['field_id'] for c in coverage for f in c.get('field_options', [])]], 'default':None}
         properties['required_pointer'] = {'enum':[None], 'default':None, 'description':'Select field_id; Python supplies its native-record-relative pointer.'}
@@ -397,7 +410,7 @@ def selection_input(preparation: EvidencePreparation, group: EvidenceGroup,
             if compact:evidence_ids['items']={'$ref':'#/$defs/EvidenceId'}
             else:evidence_ids["items"]["enum"] = list(units)
     native_ids = [key for key, unit in units.items() if unit['reference_scope'] == 'raw_record']
-    annotation_ids = response_schema['$defs']['ContentAnnotation']['properties']['evidence_ids']
+    annotation_ids = response_schema['$defs'][annotation_definition]['properties']['evidence_ids']
     if compact:
         response_schema['$defs']['EvidenceId'] = {'type': 'string', 'enum': list(units)}
         native_set = set(native_ids)
@@ -409,6 +422,18 @@ def selection_input(preparation: EvidencePreparation, group: EvidenceGroup,
             **native_id, 'description': 'Content annotations cite native record fields only.'
         }
         annotation_ids['items'] = {'$ref': '#/$defs/NativeEvidenceId'}
+        # Study locators are uniquely supplied by the selected subject. Keep
+        # all other context references and all claims; avoid redundant model
+        # choices that can contradict that subject. The native validator stays.
+        locator_ids = {eid for info in study_subjects('', units, record_map).values()
+                       for eid in info['source_evidence_ids']}
+        if locator_ids:
+            gap_ids = [key for key in units if key not in locator_ids]
+            gap_items = False
+            if gap_ids:
+                response_schema['$defs']['GapEvidenceId'] = {'type': 'string', 'enum': gap_ids}
+                gap_items = {'$ref': '#/$defs/GapEvidenceId'}
+            response_schema['$defs'][gap_definition]['properties']['evidence_ids']['items'] = gap_items
     elif native_ids:
         annotation_ids['items']['enum'] = native_ids
     else:
@@ -422,6 +447,8 @@ def selection_input(preparation: EvidencePreparation, group: EvidenceGroup,
             ref["json_pointer"] = "/" + "/".join(
                 part.replace("~", "~0").replace("/", "~1") for part in path.split("."))
     scoped_context={k:v for k,v in preparation.query_context.items() if (k != 'execution_calls' or not coverage) and (not compact or k!='native_target_scopes')}
+    if local:
+        scoped_context={k:v for k,v in scoped_context.items() if k not in {'followup_candidates','execution_coverage'}}
     if 'relative_expression_rankings' in scoped_context:
         origins={(r.execution_origin.get('call_id'),r.execution_origin.get('json_pointer'))
                  for r in preparation.source_records if r.snapshot_id in group.snapshot_ids+group.context_snapshot_ids and r.execution_origin}
@@ -452,6 +479,16 @@ def selection_input(preparation: EvidencePreparation, group: EvidenceGroup,
         "research_question": research_question,
         "followup_candidates": candidates,
     }
+    if local:
+        from local_material import model_records,wire_coverage,required_fields
+        data['records']=model_records(data['records'],units)
+        view_records=[PreparedSourceRecord.model_validate(r) for r in data['records'] if r['snapshot_id'] in group.snapshot_ids]
+        data['group']['field_inventory']=_inventory(view_records,set())
+        data['group']['scalar_value_counts']=_scalar_counts(view_records)
+        data['execution_coverage']=wire_coverage(preparation,group)
+        data['query_context']['material_requirements']=required_fields(preparation,group)
+        data['model_view']={'scope':'Plan-required native fields; full source records and coverage remain in the saved local ledger',
+                            'omitted_fields':'not_in_model_view; never evidence of absence or failed retrieval'}
     if compact:
         ids=group.snapshot_ids+group.context_snapshot_ids;indices={sid:i for i,sid in enumerate(ids)}
         data['source_subjects']={ref:{**{k:v for k,v in subject.items() if k!='snapshot_ids'},
@@ -477,16 +514,62 @@ def selection_input(preparation: EvidencePreparation, group: EvidenceGroup,
             "Follow-up retrieves source material and cannot determine efficacy or causality. "
         )
     compact_prompt=''
+    organizer_prompt= PROMPT
     if compact:
         from evidence_packet import pack_input,INSTRUCTIONS
         data=pack_input(data);compact_prompt=INSTRUCTIONS
-        compact_prompt+=('Use source_subject_ref for source-native targets and entity_ref only for named Planner targets. '
+        compact_prompt+=('For content annotations select evidence_ids and interpret the selected fields. '
+                         'In review_flags choose subject_ref for the study; Python supplies its native study locator links. '
+                         'Study locator IDs remain available in claims but are not selectable again in a gap. '
+                         'Other gap context IDs retain their original meaning. '
+                         'Collection truncation warnings are read-only completeness information in source_collections, '
+                         'execution_coverage and limitations, not selectable evidence or biological content. '
+                         'Python preserves those warnings in the collection ledger and verification report. '
+                         'Do not write entity_ref or source_subject_ref: Python binds source-native subjects from those records, '
+                         'retaining multiple or unknown subjects without guessing identity. '
+                         'For coverage_refs select only an existing coverage_id or field_id; do not repeat the linked subject, source, material kind or pointer. '
                          'Python assessed_result comes from executed source inputs. If allow_empty_response=true, '
                          'claims=[] and review_flags=[] are valid for a bounded zero or excluded background group. '
                          'Zero matches alone do not require follow-up; retain specific missing fields and source failures. ')
+        packet_scope=packet_scope.replace(
+            'For a gap, use matching coverage_refs (native subject, source, material_kind) when available. ',
+            'For a gap, select matching coverage or field IDs when available. ')
+        packet_scope=packet_scope.replace(
+            "For an existing native field choose field_id from that coverage entry's field_options; Python supplies its pointer. ",
+            'For an existing native field put its field_id in coverage_refs; Python supplies its coverage entry and pointer. ')
+        packet_scope=packet_scope.replace(
+            'Leave required_pointer null; never write or transform whole-call paths into record-relative paths. ',
+            'Do not write coverage tuples or pointers. ')
+        organizer_prompt=organizer_prompt.replace(
+            'In multi-target comparisons bind each content\nannotation to the corresponding entity_ref, or retain unconfirmed. ',
+            'In multi-target comparisons select the corresponding native evidence; Python supplies its record subjects. ')
+        organizer_prompt=organizer_prompt.replace(
+            'Collection metadata can support scope or availability flags.',
+            'Python reports collection metadata separately; it is not content evidence.')
+    if preparation.query_context.get('supplement_origins'):
+        organizer_prompt += (
+            '\nThis is an append-only supplement. Organize only the newly supplied records '
+            'in this packet for the missing_material in query_context.supplement_origins. '
+            'The original organized content and citations are retained outside this packet; '
+            'do not regenerate, replace or invent them. Evidence IDs are local to this packet. '
+            'Describe what the new material supports and its limitations. Receiving material '
+            'does not establish that the original gap is resolved. Do not claim a conflict is '
+            'settled or that new material supersedes old findings; comparison remains pending.\n')
+    if preparation.query_context.get('uniprot_targets'):
+        organizer_prompt += ('\nUniProt target identity metadata records original mentions and source-verified parent relationships. '
+            'A gene_background_for_specified_isoform binding means parent-gene results are background only; '
+            'do not present them as isoform-specific observations. Missing isoform metadata does not mean no isoforms exist.\n')
+    if local:
+        organizer_prompt += ('\nThis packet is a Plan-scoped native-field view, not the complete source ledger. '
+            'Other collected materials are identified by coverage_id and call_id with in_this_packet=false; '
+            'they are not missing. Do not turn omitted fields, paging limits, scientific judgments or '
+            'new research directions into follow-up requests. Python determines Plan-required missing '
+            'material from the full ledger. false and zero are values. Only select supplied local '
+            'field IDs; other collection IDs identify availability, not an executable new requirement.\n')
     json_options={'ensure_ascii':False,**({'separators':(',',':')} if compact else {})}
     messages = [
-        {"role": "system", "content": PROMPT + packet_scope + compact_prompt + "\nResponse schema:\n"
+        {"role": "system", "content": organizer_prompt + packet_scope + compact_prompt
+         + "\n請依提供的證據，輸出符合 Schema 的資料實例；不要回傳 Schema 定義或 Markdown。\nResponse schema:\n"
          + json.dumps(response_schema, **json_options)},
         {"role": "user", "content": json.dumps(data, **json_options)},
     ]

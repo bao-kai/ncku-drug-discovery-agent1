@@ -54,9 +54,9 @@ def test_inventory_field_id_supplies_pointer_and_unknown_free_path_is_not_proof(
     wrong=reconcile_gap(gap([reference(entry,'/invented_measurement')]),p.query_context['execution_coverage'],group,p.source_records)['references'][0]
     assert wrong['state']=='unverified_field_reference' and not wrong['absent_field_snapshot_ids']
     model_input,_=selection_input(p,group,p.research_question)
-    schema=model_input.response_schema['$defs']['CoverageReference']['properties']
-    assert schema['required_pointer']['enum']==[None]
-    assert field['field_id'] in schema['field_id']['enum']
+    schema=model_input.response_schema['$defs']['OrganizerGap']['properties']
+    assert 'CoverageReference' not in model_input.response_schema['$defs']
+    assert field['field_id'] in schema['coverage_refs']['anyOf'][0]['items']['enum']
 
 
 @pytest.mark.parametrize('change',['other_field','conflicting_pointer'])

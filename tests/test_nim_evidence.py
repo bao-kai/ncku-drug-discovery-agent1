@@ -9,7 +9,7 @@ from openai.types import CompletionUsage
 
 import run_nim_evidence as nim
 from evidence_preparation import prepare_evidence
-from nim_inference import stream_nim_completion
+from nim_inference import stream_nim_completion,MODEL as PLANNER_MODEL,GENERATION_PARAMETERS as PLANNER_PARAMETERS
 from test_evidence_followup import saved_run
 
 
@@ -62,7 +62,7 @@ def test_stream_retains_reported_usage_without_requesting_new_parameters(placeme
     assert result["response_text"] == "{}"
     assert result["usage"] == (None if placement == "none" else usage.model_dump(mode="json"))
     client.chat.completions.create.assert_called_once_with(
-        model=nim.MODEL, messages=messages, **nim.GENERATION_PARAMETERS
+        model=PLANNER_MODEL, messages=messages, **PLANNER_PARAMETERS
     )
 
 
@@ -77,6 +77,8 @@ def test_one_request_uses_official_parameters_and_separates_reasoning_from_json(
     client.chat.completions.create.assert_called_once_with(
         model=nim.MODEL, messages=prepared.model_inputs[0].messages,
         **nim.GENERATION_PARAMETERS,
+        response_format={'type':'json_schema','json_schema':{
+            'name':'organizer_selection','schema':prepared.model_inputs[0].response_schema}},
     )
     assert result["reasoning_text"] == "推理內容"
     assert result["response_text"] == text
@@ -92,6 +94,8 @@ def test_one_request_uses_official_parameters_and_separates_reasoning_from_json(
     assert result["structured_output"]["questions"] == {"Q1": prepared.research_question}
     assert result["status"] == "references_validated"
     assert result["validation_scope"] == "source_assembly_and_references_only"
+    assert result['model']=='nvidia/nemotron-3.5-lightning-30b-a3b'
+    assert result['response_format']['json_schema']['schema']==prepared.model_inputs[0].response_schema
     stream.close.assert_called_once()
 
 
@@ -125,14 +129,16 @@ def test_invalid_answer_is_saved_for_diagnosis_without_repair_requests(kind):
 
 def test_stream_error_preserves_partial_response_and_does_not_log_exception_secrets():
     prepared, _ = fixture_response()
-    error = RuntimeError("fake-secret-key-in-network-exception")
+    error = RuntimeError("network failed Bearer fake-secret-key-in-network-exception")
     error.status_code = 403
     client = Mock()
     stream = FakeStream([chunk("partial"), error])
     client.chat.completions.create.return_value = stream
     result = nim.run_prepared_group(prepared, prepared.groups[0].group_id, client)
     assert result["status"] == "api_error"
-    assert result["error"] == {"type": "RuntimeError", "http_status": 403}
+    assert result['error']['type'] == 'RuntimeError' and result['error']['http_status'] == 403
+    assert result['error']['stage'] == 'iterate'
+    assert result['error']['causes'][0]['message'] == 'network failed [redacted]'
     assert result["response_text"] == "partial"
     assert "fake-secret-key" not in json.dumps(result)
     stream.close.assert_called_once()
@@ -156,6 +162,39 @@ def test_empty_api_key_stops_before_creating_client(monkeypatch):
     monkeypatch.setattr(nim, "load_dotenv", Mock())
     with pytest.raises(SystemExit, match="Fill NVIDIA_API_KEY"):
         nim.main()
+
+
+def test_hosted_schema_uses_packet_local_enums_and_schema_error_never_falls_back():
+    from test_lossless_evidence_packet import prepared as local_packet
+    _,p,g,packet,units=local_packet()
+    class UnsupportedSchema(Exception):status_code=400
+    client=Mock();client.chat.completions.create.side_effect=UnsupportedSchema('unsupported schema')
+    result=nim.run_prepared_group(p,g.group_id,client)
+    assert result['status']=='api_error' and result['error']['http_status']==400
+    assert result['structured_output'] is None
+    assert client.chat.completions.create.call_count==1
+    request=client.chat.completions.create.call_args.kwargs
+    schema=request['response_format']['json_schema']['schema']
+    from organizer_wire import prepare_selection_request
+    _, expected_wire = prepare_selection_request(packet.messages, packet.response_schema)
+    assert schema==expected_wire
+    assert schema['properties']['claims']['type']=='object'
+    assert schema['$defs']['ClaimReferenceSet']['additionalProperties']=={'const':True}
+    assert schema['$defs']['EvidenceId']['enum']==list(units)
+    assert schema['$defs']['CoverageReferenceSet']['propertyNames']['enum']==packet.response_schema['$defs']['OrganizerGap']['properties']['coverage_refs']['anyOf'][0]['items']['enum']
+    assert request['model']=='nvidia/nemotron-3.5-lightning-30b-a3b'
+    assert request['extra_body']=={'chat_template_kwargs':{'enable_thinking':False}}
+
+
+def test_nonconforming_service_json_is_still_rejected_without_repair():
+    p,_=fixture_response();client=Mock()
+    broken='{"claims":[] "review_flags":[]}'
+    client.chat.completions.create.return_value=FakeStream([chunk(broken,finish='stop')])
+    result=nim.run_prepared_group(p,p.groups[0].group_id,client)
+    assert result['status']=='invalid_response' and result['structured_output'] is None
+    assert result['error']['type']=='JSONDecodeError'
+    assert result['response_text']==broken
+    assert client.chat.completions.create.call_count==1
 
 
 def test_main_uses_only_one_model_call_and_keeps_semantics_pending(monkeypatch, tmp_path):

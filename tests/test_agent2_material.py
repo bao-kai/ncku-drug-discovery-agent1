@@ -1,0 +1,99 @@
+import json
+from pathlib import Path
+import pytest
+from agent2_material import Agent2MaterialReader
+from execution_organization import prepare_execution, native_material_delivery
+from test_execution_organization import execution
+
+
+@pytest.fixture
+def material_run(tmp_path):
+    e=execution()
+    e['calls'][0]['raw_response']['disease']['associatedTargets']['rows'][0]['score']=0
+    e['calls'][1]['raw_response']['target']['tractability'][0]['value']=False
+    return persist_material_run(e,tmp_path)
+
+
+def persist_material_run(e,tmp_path):
+    p=prepare_execution(e)
+    raw=tmp_path/'execution.json';prep=tmp_path/'organization.preparation.json'
+    raw.write_text(json.dumps(e),encoding='utf8');prep.write_text(p.model_dump_json(),encoding='utf8')
+    delivery=native_material_delivery(p,prep,raw)
+    organization=dict(source_run_id=e['run_id'],status='incomplete',material_delivery=delivery,
+                      prepared_input_file=str(prep),plan_material_status=[],assessed_filters=[])
+    org=tmp_path/'organization.json';org.write_text(json.dumps(organization),encoding='utf8')
+    summary=tmp_path/'summary.json';summary.write_text(json.dumps(dict(run_id=e['run_id'],status='incomplete',
+        delivery=dict(execution_file=str(raw),organization_file=str(org),material_delivery=delivery))),encoding='utf8')
+    return summary
+
+
+def test_local_slice_is_source_checked_keeps_zero_false_and_other_material_local(material_run):
+    reader=Agent2MaterialReader(material_run)
+    view=reader.select(disease_id='D',target_id='T',source='open_targets')
+    assert len(view['materials'])==2
+    native=[m['raw_record'] for m in view['materials'].values()]
+    assert any(m.get('score')==0 for m in native)
+    assert any(m.get('tractability',[{}])[0].get('value') is False for m in native)
+    assert view['material_status']['workflow_status']=='incomplete'
+    assert view['material_status']['full_ledger_record_count']==5
+    assert view['material_status']['slice_is_full_ledger'] is False
+    assert view['context']['collections'][0]['truncated'] is True
+    assert 'basic_records' not in view['material_delivery']
+    e=json.loads(Path(view['material_delivery']['execution_file']).read_text(encoding='utf8'))
+    calls={c['call_id']:c for c in e['calls']}
+    # Independently follow raw source shape rather than the reader's lookup helper.
+    association=next(m for m in view['materials'].values() if 'score' in m['raw_record'])
+    assert association['raw_record']==calls['association']['raw_response']['disease']['associatedTargets']['rows'][0]
+
+
+def test_unknown_unbound_and_exact_study_drug_scopes(material_run):
+    reader=Agent2MaterialReader(material_run)
+    assert len(reader.select(study_id='NCT00000001')['materials'])==1
+    assert len(reader.select(drug_id='CHEMBL1')['materials'])==1
+    assert reader.select(source='chembl',target_id='T')['material_status']['scope_state']=='unknown_subject_scope'
+    assert reader.select(target_id='KRAS')['material_status']['scope_state']=='unknown_target_scope'
+    assert reader.select(source='new_source')['material_status']['scope_state']=='unknown_source_scope'
+    assert not reader.select(snapshot_ids=[])['materials']
+
+
+def test_older_valid_preparation_reuses_inventory_and_partial_stays_unanalyzed(material_run):
+    payload=json.loads(material_run.read_text(encoding='utf8'))
+    del payload['delivery']['material_delivery']['basic_records']
+    material_run.write_text(json.dumps(payload),encoding='utf8')
+    assert len(Agent2MaterialReader(material_run).index)==5
+    prep=Path(payload['delivery']['material_delivery']['preparation_file']);prep.unlink()
+    reader=Agent2MaterialReader(material_run)
+    view=reader.select()
+    assert view['material_status']['scope_state']=='material_unavailable'
+    assert view['material_delivery']['execution_file']
+
+
+@pytest.mark.parametrize('damage',['run','delivery_run','raw_value','index','pointer','plan'])
+def test_mismatched_run_values_and_delivery_index_cannot_be_analyzed(material_run,damage):
+    payload=json.loads(material_run.read_text(encoding='utf8'));delivery=payload['delivery']['material_delivery']
+    if damage=='run':payload['run_id']='other'
+    elif damage=='delivery_run':delivery['source_run_id']='other'
+    elif damage=='index':delivery['basic_records'][0]['native_target_id']='wrong'
+    elif damage=='pointer':delivery['source_records_pointer']='/other_records'
+    else:
+        p=Path(delivery['preparation_file']);data=json.loads(p.read_text(encoding='utf8'))
+        if damage=='plan':data['query_context']['manifest']['original_question']='different question'
+        else:data['source_records'][0]['raw_record']['score']=1
+        p.write_text(json.dumps(data),encoding='utf8')
+    material_run.write_text(json.dumps(payload),encoding='utf8')
+    with pytest.raises(ValueError):Agent2MaterialReader(material_run)
+
+
+def test_python_expression_comparison_is_copied_with_original_position_and_scope(tmp_path):
+    from test_plan_local_material import expression_execution
+    e=expression_execution();summary=persist_material_run(e,tmp_path)
+    reader=Agent2MaterialReader(summary)
+    zero=next(s for s,r in reader.records.items() if r['raw_record']['median']==0)
+    view=reader.select(target_id='T',snapshot_ids=[zero])
+    assert len(view['materials'])==1
+    results=view['context']['python_results'];assert results
+    for result in results:
+        ref=view['references'][result['reference_id']]
+        index=int(ref['pointer'].split('/')[-1])
+        assert ref['producer']=='python'
+        assert result['result']==e['steps'][0]['result']['expression_ranking']['groups'][index]

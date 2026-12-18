@@ -124,6 +124,27 @@ def validate_coverage_selection(selection, index):
                     raise ValueError('field_id conflicts with required_pointer; no pointer rewriting is allowed')
 
 
+def bind_coverage_selections(selected_ids, index):
+    """One selected identifier carries its authoritative source/subject/field tuple."""
+    if selected_ids is None:
+        return None
+    by_id = {}
+    for entry in index:
+        for identifier, field in [(entry['coverage_id'], None), *[
+                (f['field_id'], f['field_id']) for f in entry.get('field_options', [])]]:
+            ref = {k:entry[k] for k in ['coverage_id','subject_ref','source','material_kind']}
+            ref.update(field_id=field, required_pointer=None)
+            if identifier in by_id and by_id[identifier] != ref:
+                raise ValueError('Ambiguous coverage selection ID')
+            by_id[identifier] = ref
+    result = []
+    for identifier in selected_ids:
+        if identifier not in by_id:
+            raise ValueError(f'Unknown coverage selection ID: {identifier}')
+        result.append(dict(by_id[identifier]))
+    return result
+
+
 def reconcile_gap(gap, index, group, records):
     """Preserve prose; classify only explicitly selected native scope and fields."""
     from evidence_preparation import resolve_json_pointer

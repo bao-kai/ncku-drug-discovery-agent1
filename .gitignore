@@ -1,6 +1,8 @@
 .env
 /outputs/
 /tmp/
+# Downloaded model files (python agent.py setup-tokenizer); never committed
+/model_assets/
 /.docx_model_test_guide_20260922/
 /.ppt_handoff_redesign_20260922/
 .venv/

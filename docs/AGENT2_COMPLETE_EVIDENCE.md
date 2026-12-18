@@ -54,14 +54,14 @@ Python 驗證原 run、來源紀錄、pointer、scope 與原生值，建立完�
 
 使用普通 messages 內的 JSON 實例要求與 schema 文字，不假定 550B 支援託管 `json_schema`。嚴格解析單一 plain/fenced JSON 物件；重複鍵、雜文、未知引用、錯引文或中斷保留為失敗，沒有自動修復或重試。
 
-自 2026-12-13 起，抽取與各層綜合在分批及送出前都使用專案既有的 Nemotron tokenizer 做兩項檢查。
+自 2026-12-13 起，抽取與各層綜合在分批及送出前都使用專案既有的 Nemotron tokenizer 做兩項檢查。自 2026-12-19 起，tokenizer 是宣告的依賴：`tokenizers==0.23.3` 列在 `requirements.txt`，`tokenizer.json` 由 `python agent.py setup-tokenizer` 從固定 commit 的 Hugging Face 網址下載到 git 忽略的 `model_assets/`，SHA256 不符即拒收（`nemotron_tokenizer.py`）。Ultra 與 Lightning 共用同一個檔案。未注入計數器時，缺少套件、缺少檔案或雜湊不符都在建立 `NimAgent2Adapter` 時失敗，錯誤訊息指出安裝指令，不再逐批記為 `capacity_blocked`。
 
 1. 完整請求估值（含指令及 schema）加上 16,384 個輸出 tokens，須在專案工作界線 262,144 內。
 2. 依本批內容估算的回覆須在 16,384 tokens 內。抽取按每段一則說明、一筆發現及該段完整引文估算；前三階段更新後，綜合示例按每節點一則有對象／引用用途／限制的主張估算，衍生節點另列子主張引用。實際允許共同主張及批次未採用理由。此範例只用來估算長度，不送給模型，也不要求每段必須有研究發現。超出時沿用分批或原文切段流程，單項仍放不下則明示未完成。
 
 抽取 ID 的格式為 `T欄位序號_起始位置`，僅在同一次執行中使用。依 `text_plan.json` 回查紀錄、原始欄位與起訖位置。Python 按實際回覆逐項核對，缺項不會自動算成已處理。
 
-每批 `capacity.json` 保存 `input_estimate`、`output_estimate` 與 `output_reserve`。輸出估值不含模型思考、額外發現及額外回查需求，與實際回覆長度可能不同。未驗證託管容量或訊息封裝成本。缺少計數工具時仍回報 unknown 並停止，模型回覆截斷仍視為失敗。
+每批 `capacity.json` 保存 `input_estimate`、`output_estimate` 與 `output_reserve`。輸出估值不含模型思考、額外發現及額外回查需求，與實際回覆長度可能不同。未驗證託管容量或訊息封裝成本。計數器存在但回傳不出估值（例如注入的計數器）時仍回報 unknown 並停止，模型回覆截斷仍視為失敗。
 
 ## 回查與限制
 

@@ -10,6 +10,8 @@ bound 262144; framing and actual hosted capacity remain unverified. No new model
 or research-source calls were made during implementation. See
 [Agent2 complete-evidence workflow](AGENT2_COMPLETE_EVIDENCE.md).
 
+Since 2026-12-19 the tokenizer is a declared dependency: `tokenizers==0.23.3` in `requirements.txt`, and `python agent.py setup-tokenizer` downloads `tokenizer.json` from `https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-NVFP4/resolve/02462641f13d3af838b904f48195b9bb8a1e4ebc/tokenizer.json` into the git-ignored `model_assets/nemotron_tokenizer/`, keeping it only if its SHA256 is `623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7` (`nemotron_tokenizer.py`). The Lightning repos ship the byte-identical file, so one tokenizer serves both models. Nothing from the model repo is committed. `NimAgent2Adapter` without an injected counter fails at construction, naming the setup command, when the package or the verified file is missing.
+
 The local/LangChain model paths below use `model_factory.py` and `get_chat_model()`.
 The hosted `run-query` workflow uses `nim_inference.py` for Planner/Organizer and
 `compact_error_diagnosis.py` for Diagnoser. As of 2026-11-25, Diagnoser uses

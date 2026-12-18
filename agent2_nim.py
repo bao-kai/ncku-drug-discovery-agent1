@@ -4,14 +4,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import sys
 
 import nim_inference as nim
+import nemotron_tokenizer
 from compact_error_diagnosis import _parse_proposal
 
-ROOT=Path(__file__).resolve().parent
 PROJECT_BOUND=262144  # Existing conservative project working bound, not verified hosted capacity.
-TOKENIZER_HASH='623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7'
 
 
 def digest(value):
@@ -64,21 +62,12 @@ class NimAgent2Adapter:
         self.client=client
         self.bound=bound
         self.counter=counter
-        self.counter_basis='injected_estimator' if counter is not None else 'unavailable'
+        self.counter_basis='injected_estimator'
         if counter is None:
-            path=ROOT/'tmp/clarified_tokenizer_wheel/tokenizer.json'
-            if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest()==TOKENIZER_HASH:
-                previous=list(sys.path)
-                try:
-                    sys.path.insert(0,str(path.parent/'unpacked'))
-                    from tokenizers import Tokenizer
-                    tokenizer=Tokenizer.from_file(str(path))
-                    self.counter=lambda text:len(tokenizer.encode(text,add_special_tokens=False).ids)
-                    self.counter_basis='existing_frozen_nemotron_tokenizer_request_envelope_estimate'
-                except (ImportError,OSError,ValueError):
-                    pass
-                finally:
-                    sys.path[:]=previous
+            # No counter -> fail here with the setup command, never as per-call capacity_blocked.
+            # Basis string unchanged: same pinned file as before, so saved run contracts stay comparable.
+            self.counter=nemotron_tokenizer.load_token_counter()
+            self.counter_basis='existing_frozen_nemotron_tokenizer_request_envelope_estimate'
 
     @property
     def contract(self):

@@ -458,6 +458,7 @@ def parse_args() -> argparse.Namespace:
     run_query = subparsers.add_parser("run-query", help="Hosted NIM natural language -> executable Plan -> tools -> organization and one-round follow-up")
     run_query.add_argument("--question", required=True)
     run_query.add_argument("--output-dir", required=True)
+    subparsers.add_parser("setup-tokenizer", help="Download the commit-pinned Nemotron tokenizer.json and verify its SHA256 (needed by Agent 2)")
     return parser.parse_args()
 
 
@@ -478,6 +479,11 @@ def _organize_execution_with_nim(execution, output_path, execution_path):
 
 def main() -> None:
     args = parse_args()
+    if args.command == 'setup-tokenizer':
+        from nemotron_tokenizer import TOKENIZER_SHA256, TOKENIZER_URL, install_tokenizer
+        path = install_tokenizer()
+        console.print(f"Tokenizer verified (SHA256 {TOKENIZER_SHA256}): {path}\nSource: {TOKENIZER_URL}")
+        return
     if args.command == 'run-query':
         import os
         from openai import OpenAI

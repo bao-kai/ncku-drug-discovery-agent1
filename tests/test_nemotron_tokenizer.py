@@ -52,6 +52,30 @@ def test_install_refuses_hash_mismatch_and_leaves_nothing(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_concurrent_install_never_installs_the_other_runs_unverified_bytes(tmp_path):
+    # A streams valid bytes; mid-stream B runs fully with tampered bytes and is refused. A must install its own bytes.
+    target = tmp_path / 'tokenizer.json'
+    good = b'{"pinned":true}'
+    expected = hashlib.sha256(good).hexdigest()
+    refused = []
+
+    def run_b():
+        with pytest.raises(TokenizerSetupError, match='refused'):
+            tok.install_tokenizer(target, sha256=expected, get=fake_get([b'tampered'], []))
+        refused.append(True)
+
+    class Interleaved(FakeResponse):
+        def iter_content(self, size):
+            yield good[:5]
+            run_b()
+            yield good[5:]
+
+    tok.install_tokenizer(target, sha256=expected, get=lambda url, **kw: Interleaved([]))
+    assert refused == [True]
+    assert target.read_bytes() == good
+    assert list(tmp_path.iterdir()) == [target]
+
+
 def test_install_replaces_existing_mismatched_file(tmp_path):
     target = tmp_path / 'tokenizer.json'
     target.write_bytes(b'stale')

@@ -132,7 +132,7 @@ Disease + target ──> Agent 1: deterministic evidence JSON
    python agent.py setup-tokenizer
    ```
 
-   `setup-tokenizer` downloads the Nemotron `tokenizer.json` from a commit-pinned Hugging Face URL into the git-ignored `model_assets/` and refuses it unless its SHA256 matches. Agent 2 needs it for token estimates and stops at startup, naming this command, when it is missing.
+   `setup-tokenizer` downloads the Nemotron `tokenizer.json` from a commit-pinned Hugging Face URL into the git-ignored `model_assets/` and refuses it unless its SHA256 matches. Agent 2 needs it for token estimates; when it is missing, the Agent 2 NIM workflow stops when its model adapter is built and the single-slice Agent 2 entry returns `not_analyzed`, both naming this command. The legacy LangChain CLI does not use it.
 
 5. Verify Ollama:
 

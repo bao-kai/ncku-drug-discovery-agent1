@@ -108,10 +108,10 @@ class NimAgent2Adapter:
             **AGENT2.parameters())
 
     def capacity(self,request):
-        count=self.counter(json.dumps(request,ensure_ascii=False,separators=(',',':'))) if self.counter else None
+        count=self.counter(json.dumps(request,ensure_ascii=False,separators=(',',':'))) if self.counter is not None else None
         reserve=request['max_tokens']
         example=_output_example(json.loads(request['messages'][-1]['content']))
-        estimate=self.counter(json.dumps(example,ensure_ascii=False,separators=(',',':'))) if self.counter and example is not None else None
+        estimate=self.counter(json.dumps(example,ensure_ascii=False,separators=(',',':'))) if self.counter is not None and example is not None else None
         status='estimated_within_project_bound'
         if count is None or (example is not None and estimate is None):
             status='unknown'

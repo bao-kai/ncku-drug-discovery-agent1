@@ -33,7 +33,7 @@ class NimRole:
 
     def record(self) -> dict[str, Any]:
         return dict(name=self.name, output_mode=self.output_mode, max_attempts=self.max_attempts,
-                    sdk_retries=self.sdk_retries)
+                    sdk_retries=self.sdk_retries, timeout=deepcopy(self.timeout))
 
 
 ROLES = {r.name: r for r in (

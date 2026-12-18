@@ -7,6 +7,8 @@ Downloaded under the OpenMDW-1.1 grant into a git-ignored directory; nothing fro
 from __future__ import annotations
 
 import hashlib
+import os
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -39,12 +41,14 @@ def install_tokenizer(path: Path | None = None, *, url: str = TOKENIZER_URL, sha
         import requests
         get = requests.get
     path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_name(path.name + '.partial')
+    # Own temp file per call, same dir (atomic replace): a shared name let a concurrent run rename unverified bytes.
+    fd, name = tempfile.mkstemp(prefix=path.name + '.', suffix='.partial', dir=path.parent)
+    partial = Path(name)
     digest = hashlib.sha256()
     try:
-        with get(url, stream=True, timeout=(30, 300)) as response:
-            response.raise_for_status()
-            with partial.open('wb') as f:
+        with os.fdopen(fd, 'wb') as f:
+            with get(url, stream=True, timeout=(30, 300)) as response:
+                response.raise_for_status()
                 for block in response.iter_content(1 << 20):
                     digest.update(block)
                     f.write(block)

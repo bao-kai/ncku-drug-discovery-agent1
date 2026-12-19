@@ -8,6 +8,7 @@ from agent2_evidence import (Extraction,Synthesis,native_card,source_links,valid
 from evidence_models import resolve_json_pointer
 from run_records import error_record
 from schemas import Agent2RequestDraft,EvidenceRequest
+from stage_artifacts import Agent2Report,save_agent2_report
 from agent2_scope import scope_catalog,validate_claims,citation_links
 
 
@@ -248,7 +249,7 @@ class Agent2EvidenceWorkflow:
                      for k,p in source_files.items() if p and Path(p).is_file()},model_contract=self.adapter.contract,
             extraction_contract=digest(self.adapter.request('extract',{},Extraction)),synthesis_contract=Synthesis.model_json_schema(),
             implementation_hashes={name:__import__('hashlib').sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
-                for name in ('agent2_workflow.py','agent2_evidence.py','agent2_nim.py','agent2_scope.py','agent2_material.py','schemas.py','strict_json.py')})
+                for name in ('agent2_workflow.py','agent2_evidence.py','agent2_nim.py','agent2_scope.py','agent2_material.py','schemas.py','strict_json.py','stage_artifacts.py')})
         fingerprint=digest(manifest)
         if (out/'manifest.json').exists() and json.loads((out/'manifest.json').read_text(encoding='utf8'))['input_hash']!=fingerprint:
             raise ValueError('Output directory belongs to incompatible source/version/question/scope/model contract')
@@ -397,7 +398,7 @@ class Agent2EvidenceWorkflow:
         if delivered_root is not None:
             for locator in delivered_root['retained']:
                 locator['claim']=deepcopy(self.graph[locator['node_id']]['validated_claims'][locator['claim_id']])
-        report=dict(status='completed_selected_scope' if complete else 'incomplete',source_run_id=reader.run_id,
+        report=dict(schema_version=Agent2Report.CURRENT,status='completed_selected_scope' if complete else 'incomplete',source_run_id=reader.run_id,
             original_question=self.view['original_question'],input_hash=fingerprint,scope=self.view['scope'],
             material_status=self.view['material_status'],material_delivery=self.view['material_delivery'],
             material_context_file=str(self.run_dir/'material_context.json'),
@@ -410,6 +411,6 @@ class Agent2EvidenceWorkflow:
             coverage_note='Reading, relevance, extraction, disposition and actual citation are distinct; coverage is not biomedical validation.',
             scientific_acceptance='not_validated',hosted_capacity_verified=False,
             artifacts=str(self.run_dir))
-        save(self.run_dir/'report.json',report)
+        save_agent2_report(report,self.run_dir/'report.json')
         save(self.run_dir/'model_calls.json',self.calls)
         return report

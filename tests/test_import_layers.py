@@ -24,6 +24,8 @@ LAYERS = [
 ]
 LEAF_UTILITIES = ['evidence_models', 'run_records', 'strict_json']  # import no repository module
 SCRIPTS = {'agent', 'run_nim_evidence'}  # entry points: never imported by a library module
+# Stage-artifact contract (load/save/version gate): below every stage that writes or reads artifacts.
+ARTIFACT_CONTRACT = 'stage_artifacts'
 
 
 def collect(root):
@@ -158,6 +160,13 @@ def test_leaf_utilities_and_scripts_keep_their_place():
     edges = graph(MODULES)
     assert {name: sorted(edges[name]) for name in LEAF_UTILITIES} == {name: [] for name in LEAF_UTILITIES}
     assert sorted((name, m) for name, ms in edges.items() for m in ms if m in SCRIPTS) == []
+
+
+def test_stage_artifacts_imports_only_leaf_utilities():
+    edges = graph(MODULES)
+    assert set(edges[ARTIFACT_CONTRACT]) <= set(LEAF_UTILITIES)
+    assert {name for name, ms in edges.items() if ARTIFACT_CONTRACT in ms} >= {
+        'plan_execution', 'execution_organization', 'agent1_workflow', 'agent2_material', 'agent2_workflow'}
 
 
 # Synthetic trees: each case is a detection the collector once missed.

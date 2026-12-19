@@ -186,7 +186,7 @@ class MaterialDelivery(_Model):
     """execution_organization.native_material_delivery; summary and organization carry the same entry."""
     producer: Literal['python']
     source_run_id: str
-    basic_records: list[dict[str, Any]]
+    basic_records: list[dict[str, Any]] | None = None  # absent in deliveries before 2026-11-29 (reader recomputes)
     basic_record_group_scopes: dict[str, Any]
     preparation_file: str
     source_records_pointer: str

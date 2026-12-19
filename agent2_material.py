@@ -7,6 +7,7 @@ from evidence_models import EvidencePreparation
 from evidence_selection import group_selection_scope
 from execution_organization import prepare_execution
 from run_records import same_json
+from stage_artifacts import load_linked_run
 from local_material import basic_record_inventory, plan_status
 
 
@@ -53,36 +54,24 @@ class Agent2MaterialReader:
     """
 
     def __init__(self, summary_path):
-        self.summary_path = Path(summary_path).resolve()
-        self.summary = _read(self.summary_path)
-        self.run_id = self.summary['run_id']
-        self.delivery = deepcopy(self.summary.get('delivery', {}).get('material_delivery', {}))
-        self.organization_path = None
-        organization = {}  # Local on purpose: no derived value may be read from it later.
-        organization_path = self.summary.get('delivery', {}).get('organization_file')
-        if not organization_path and self.summary_path.with_name('organization.json').is_file():
-            organization_path = self.summary_path.with_name('organization.json')
-        if organization_path and Path(organization_path).is_file():
-            self.organization_path = str(Path(organization_path).resolve())
-            organization = _read(organization_path)
-            if not same_json(organization.get('source_run_id'), self.run_id):
-                raise ValueError('Agent 2 organization belongs to a different run')
-            self.delivery = self.delivery or deepcopy(organization.get('material_delivery', {}))
-        if self.delivery and not same_json(self.delivery.get('source_run_id'), self.run_id):
-            raise ValueError('Agent 2 material delivery belongs to a different run')
+        # Entry point: versions, run ids, question, context and effective (execution, preparation) pair checked there.
+        run = load_linked_run(summary_path)
+        self.summary_path = run.summary_path
+        self.summary = run.summary.document()
+        self.run_id = run.summary.run_id
+        self.organization_path = run.organization_path  # Located only; no organization value is read as content.
+        self.delivery = deepcopy(run.material_delivery)
         saved_index = self.delivery.get('basic_records')  # Checked against the preparation below, then dropped.
         self.delivery = {k: deepcopy(v) for k, v in self.delivery.items() if k in _DELIVERY_METADATA}
-        execution_path = self.delivery.get('execution_file') or self.summary.get('delivery', {}).get('execution_file')
-        self.execution = _read(execution_path) if execution_path and Path(execution_path).is_file() else {}
-        if self.execution and not same_json(self.execution.get('run_id'), self.run_id):
-            raise ValueError('Agent 2 execution belongs to a different run')
+        execution_path = run.execution_path
+        self.execution = run.execution
         self.question = (self.execution.get('manifest') or {}).get('original_question', '')
         self.preparation = None
         self.records = {}
         self.index = []
         self.group_scopes = {}
         self.plan_material_status = []
-        prepared_path = self.delivery.get('preparation_file') or organization.get('prepared_input_file')
+        prepared_path = run.preparation_path
         if not prepared_path or not Path(prepared_path).is_file():
             return  # A source-only partial retains its entry and is not analysis-ready.
         if not self.execution:

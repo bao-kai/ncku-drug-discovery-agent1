@@ -19,12 +19,19 @@ def persist_material_run(e,tmp_path):
     p=prepare_execution(e)
     raw=tmp_path/'execution.json';prep=tmp_path/'organization.preparation.json'
     raw.write_text(json.dumps(e),encoding='utf8');prep.write_text(p.model_dump_json(),encoding='utf8')
-    delivery=native_material_delivery(p,prep,raw)
-    organization=dict(source_run_id=e['run_id'],status='incomplete',material_delivery=delivery,
-                      prepared_input_file=str(prep),plan_material_status=[],assessed_filters=[])
+    delivery=native_material_delivery(p,prep,raw);pj=json.loads(p.model_dump_json())
+    organization=dict(schema_version='1.0',source_run_id=e['run_id'],status='incomplete',
+                      research_question=p.research_question,prepared_input_file=str(prep),source_execution_file=str(raw),
+                      source_integrity=dict(status='passed'),execution_status=e['status'],groups=[],
+                      source_collections=pj['source_collections'],execution_calls=pj['query_context']['execution_calls'],
+                      execution_coverage=pj['query_context']['execution_coverage'],limitations=pj['limitations'],
+                      material_delivery=delivery,target_selection_results=[],target_identity_inventory=[],
+                      assessed_filters=[],plan_material_status=[],material_requirements={})
     org=tmp_path/'organization.json';org.write_text(json.dumps(organization),encoding='utf8')
-    summary=tmp_path/'summary.json';summary.write_text(json.dumps(dict(run_id=e['run_id'],status='incomplete',
-        delivery=dict(execution_file=str(raw),organization_file=str(org),material_delivery=delivery))),encoding='utf8')
+    summary=tmp_path/'summary.json';summary.write_text(json.dumps(dict(schema_version='1.0',run_id=e['run_id'],
+        question=e['manifest']['original_question'],status='incomplete',output_dir=str(tmp_path),elapsed_seconds=0.0,
+        stages={},delivery=dict(execution_file=str(raw),analysis_step_ids=[],scope='Source inventory and references',
+                                organization_file=str(org),material_delivery=delivery))),encoding='utf8')
     return summary
 
 
@@ -269,11 +276,13 @@ def test_missing_coverage_index_is_a_clear_rejection(filter_run):
 def test_organization_delivery_fallback_forwards_metadata_only(filter_run):
     payload=json.loads(filter_run.read_text(encoding='utf8'));delivery=payload['delivery'].pop('material_delivery')
     filter_run.write_text(json.dumps(payload),encoding='utf8')
-    _edit(payload['delivery']['organization_file'],lambda d:d['material_delivery'].update(
-        assessed_filters=[dict(state='evaluated_empty')],forged={'nested':True}))
     view=Agent2MaterialReader(filter_run).select()
     assert set(view['material_delivery'])==set(delivery)-{'basic_records','basic_record_group_scopes'}
     assert [r['reference_id'] for r in view['context']['python_results']]==['python:assessed_filter:0']
+    # Forged delivery keys are rejected by the organization schema, never forwarded or silently dropped.
+    _edit(payload['delivery']['organization_file'],lambda d:d['material_delivery'].update(
+        assessed_filters=[dict(state='evaluated_empty')],forged={'nested':True}))
+    with pytest.raises(ValueError,match='material_delivery'):Agent2MaterialReader(filter_run)
 
 
 def test_python_expression_comparison_is_copied_with_original_position_and_scope(tmp_path):

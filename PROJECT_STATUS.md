@@ -1,5 +1,47 @@
 # Project Framework and Coordination Status
 
+## Current state (summary; checked 2026-12-20 against `main` b21cf37)
+
+This section is rewritten in place, not appended; the dated sections below are the change log, newest first. All docs, current vs dated: [docs/README.md](docs/README.md).
+
+**What runs** (repository root; `python agent.py --help` lists every subcommand):
+
+- Setup: `pip install -r requirements.txt`, copy `.env.example` to `.env`, then `python agent.py setup-tokenizer` (SHA256-pinned Nemotron tokenizer, needed by Agent 2).
+- Hosted Agent 1 end to end: `python agent.py run-query --question "..." --output-dir outputs/<name>`: NIM planner -> executable Plan -> source tools -> evidence organization -> one-round follow-up. Needs `NVIDIA_API_KEY`; every run spends model and source quota.
+- Saved-run steps: `execute-plan --plan P --output O [--organize]`; `organize-evidence --execution E --output O` (re-organizes without re-fetching sources; still calls the hosted organizer).
+- Agent 2 complete evidence: Python API only, `agent2_workflow.Agent2EvidenceWorkflow.run_saved(summary_path, output_dir)`; no CLI subcommand.
+- Local Ollama planning, no retrieval: `plan`, `plan-query`, `plan-query-staged` (experimental).
+- Legacy disease-target path: `discover-targets`, `agent1`, `agent2`, `evidence`, `chat`. `agent1-planned` stops with `collection_policy_not_configured`.
+- Tests: [AGENTS.md](AGENTS.md) "Definition of done", [README Tests](README.md#tests); offline, sockets blocked.
+
+**Contracts and the doc that owns each:**
+
+| Contract | Code | Owning doc |
+| --- | --- | --- |
+| Plan operation vocabulary, source bindings, executor handlers | `operation_registry.py` | [ARCHITECTURE](docs/ARCHITECTURE.md), [PLAN_TOOL_EXECUTION](docs/PLAN_TOOL_EXECUTION.md) |
+| Executable Plan subset, source limits | `plan_execution.py`, `query_*.py` | [PLAN_TOOL_EXECUTION](docs/PLAN_TOOL_EXECUTION.md), [SOURCE_TOOL_CAPABILITIES](docs/SOURCE_TOOL_CAPABILITIES.md) |
+| Hosted model roles (model, parameters, retries) | `model_roles.py` | [MODEL_CONFIGURATION](docs/MODEL_CONFIGURATION.md) |
+| Evidence-stage models and import layers | `evidence_models.py` ... `execution_organization.py`, `tests/test_import_layers.py` | [ARCHITECTURE](docs/ARCHITECTURE.md) |
+| Organization and follow-up | `execution_organization.py`, `automatic_followup.py` | [EXECUTION_ORGANIZATION](docs/EXECUTION_ORGANIZATION.md), [AUTOMATIC_FOLLOWUP](docs/AUTOMATIC_FOLLOWUP.md) |
+| Agent 2 reader trust boundary and workflow | `agent2_material.py`, `agent2_workflow.py` | [AGENT2_COMPLETE_EVIDENCE](docs/AGENT2_COMPLETE_EVIDENCE.md) |
+| Agent 1 boundaries, no numerical confidence | all | [AGENT1_HANDOFF](docs/AGENT1_HANDOFF.md), [DECISIONS_REQUIRED](docs/DECISIONS_REQUIRED.md), [ACCEPTANCE_CRITERIA](docs/ACCEPTANCE_CRITERIA.md) |
+
+**Known blockers and limits:**
+
+- Agent 2 complete-evidence workflow: offline mock validation only; no live-model or biomedical acceptance.
+- Saved run `outputs/gtc_human_confirmed_q2_20261109/q2_initial` is rejected by the Agent 2 reader (its preparation omits `native_target_scopes`); readable again only after re-running organization on it, a live organizer call.
+- `agent1-planned`: no per-source collection policy yet ([DECISIONS_REQUIRED](docs/DECISIONS_REQUIRED.md)).
+- Confidence scores stay `null` until the research team defines a method.
+- Evidence paths under `outputs/` cited in docs are local run artifacts, absent from a clone.
+
+**Open maintainer decisions:**
+
+- Legacy-module retirement inventory (G1): groups A1-A3, A5, A7-A12 parked; A4 kept; A6 done (2026-12-19, batch few-shot comparison removed).
+- Typed stage artifacts between pipeline stages (G4): not started.
+- Move shared handler logic of `plan_execution.PlanExecutor` into the operation registry (follow-up to G2).
+- Re-run organization for `q2_initial` (live call, above).
+- Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
+
 ## 2026-12-19 Evidence-stage import cycle removed (G5)
 
 The Agent 1 evidence stage had one import cycle of 6 modules (`evidence_preparation`, `evidence_selection`, `execution_coverage`, `local_material`, `automatic_followup`, `filter_assessment`) held by function-local imports (64 repo-wide). Now: no repository import cycle, function-local repo imports 15 (none in the evidence stage; the rest are lazy CLI/Agent 2/inference loads). Layers and the enforcing test: `docs/ARCHITECTURE.md` module map, `tests/test_import_layers.py`.

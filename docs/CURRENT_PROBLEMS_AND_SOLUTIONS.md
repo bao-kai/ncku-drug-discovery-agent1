@@ -1,6 +1,6 @@
 # Current Problems and Recommended Solutions
 
-For the current evidence and compatibility audit, see [GTC phase 1–2](GTC_PHASE1_PHASE2_CONTRACT_AUDIT_20261113.md). The proposals below are historical where explicitly marked and do not define the active scope.
+Dated record, not maintained; current state: "Current state" in [PROJECT_STATUS](../PROJECT_STATUS.md). The evidence and compatibility audit of 2026-11-13: [GTC phase 1–2](GTC_PHASE1_PHASE2_CONTRACT_AUDIT_20261113.md). The proposals below are historical where explicitly marked and do not define the active scope.
 
 ## 1. Bounded plan execution is implemented
 

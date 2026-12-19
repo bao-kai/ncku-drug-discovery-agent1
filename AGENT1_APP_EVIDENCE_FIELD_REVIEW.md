@@ -1,5 +1,7 @@
 # Agent 1 APP Full Evidence Review
 
+> Dated record of one local run (the reviewed `outputs/` file is git-ignored, absent from a clone). Current docs: [docs index](docs/README.md).
+
 Source reviewed: `D:\NCKU_Drug_Discovery\outputs\agent1_APP_full_evidence.json`
 
 ## Run summary

@@ -1,5 +1,100 @@
 # Agent 1 Architecture
 
+Current hosted executable entry: `agent.py run-query`: runtime-checked V2 planning (`natural_language_planner.py`), source execution (`plan_execution.PlanExecutor`), Python evidence inventory/ranking, hosted organization (`execution_organization.py`, `evidence_organizer.py`) and one append-only follow-up round (`automatic_followup.py`). Agent 2 (`agent2_workflow.Agent2EvidenceWorkflow.run_saved`) reads a saved run through `agent2_material.Agent2MaterialReader`; it is a Python API, not a CLI subcommand. The target workflow below is broader than this executable subset; the table gives each layer's status. Project-wide state: "Current state" in [PROJECT_STATUS](../PROJECT_STATUS.md). The dated updates at the end record design steps; a newer entry supersedes an older one.
+
+## Target workflow
+
+```text
+Research question
+  -> deterministic or complex planning route
+  -> Query Manifest
+  -> structural and semantic validation
+  -> deterministic entity resolution
+  -> execution compiler
+  -> bounded source tools
+  -> evidence validation
+  -> persistent evidence store
+  -> deterministic review
+  -> structured synthesis
+  -> Stage1EvidencePackage
+  -> Agent 2
+```
+
+The Natural-language Planner has no retrieval tools. It creates a plan and Python validates it. `plan_execution.py` maps supported V2 operations to source calls through `agent.py execute-plan`; unsupported operations are reported before retrieval. See `PLAN_TOOL_EXECUTION.md` for the supported subset and limits.
+
+| Layer | Main files | Status |
+| --- | --- | --- |
+| CLI | `agent.py` | Implemented |
+| Natural-language planning | `natural_language_planner.py` | Implemented; real-model experimental |
+| Staged planning | `staged_planner.py` | Experimental |
+| Operation vocabulary | `operation_registry.py`: canonical names, aliases, contracts, executable source bindings + executor handler ids, planner groups, ranking/filter/review metric fields, repair areas; pure metadata. Consumers derive vocabulary sets, dispatch, catalogs and field lists from it; operation-specific behaviour (executor branches, runtime checks, runtime-contract prose) still names operations in code | Implemented |
+| Operation contracts | `operation_rules.py` | Implemented |
+| Acceptance | `planner_acceptance.py` (hidden rubric only; reads vocabulary from the registry) | Implemented |
+| Open Targets retrieval | `query_opentargets.py` | Partial |
+| ChEMBL retrieval | `query_chembl.py` | Partial/legacy |
+| Europe PMC adapter | `query_europepmc.py` | Bounded search connected to V2 execution; PMID/full text remain separate follow-up adapters |
+| ClinicalTrials.gov adapter | `query_clinicaltrials.py` | Bounded search connected to V2 execution; exact NCT remains a separate follow-up adapter |
+| Validation/review | `expert_review.py`, `evidence_pipeline.py` | Partial; legacy disease-target path (`agent1`/`evidence`), not used by `run-query` |
+| Evidence data models | `evidence_models.py`: `EvidencePreparation`, `EvidenceGroup`, `PreparedSourceRecord`, organized-output models, JSON-pointer resolution, record inventories, field value states | Bottom of the evidence stage; imports no repository module |
+| Evidence catalog/scope | `evidence_selection.py` (catalog units, subjects, filter scope, selection models and assembly), `evidence_packet.py`, `organizer_wire.py` | Depends only on `evidence_models` |
+| Evidence group/input preparation | `evidence_preparation.py` | Offline source-linked groups and model messages implemented; no model invocation |
+| Organizer call + assembly | `evidence_organizer.py`: `run_prepared_group` (one organizer request per group), `assemble_organizer_selection` (also replayed by verification) | Library; used by `execution_organization` and the script |
+| NIM evidence organization entry | `run_nim_evidence.py` (script: `main` only) | Live-tested on saved LECANEMAB and NCT04241068 evidence; content defects remain |
+| Generic run records | `run_records.py` (atomic JSON save/read, digest, redaction, `error_record`), `strict_json.py` (strict one-object JSON parser) | Leaf utilities for sources, inference, workflows and diagnosis; `diagnosis_stream.py` keeps only the diagnosis subprocess |
+| Source verification report | `evidence_verification.py` | Automated structural/source checks plus explicit per-item wording review; semantic review not automated |
+| Model initial semantic check experiment | `evidence_semantic_checker.py` | Removed from default runner at user's request; code and failed experiments retained |
+| V2 execution compiler | `plan_execution.py`, `agent.py execute-plan` | Source-operation subset live-tested across four sources; arbitrary analysis/filter/aggregation not implemented |
+| Execution -> organization bridge | `execution_organization.py` | Four-source preparation and provenance checks; native target grouping; hosted organizer integration live-tested on PDAC–KRAS |
+| Conditional source follow-up | `automatic_followup.py` (candidates incl. `planned_candidates`, execution), `execution_organization.py` | Grounded candidate selection, exact-ID cache reuse, one supplemental round and affected-group re-organization; PMID path live-tested |
+| Hosted model roles | `model_roles.py` (`ROLES`: planner, organizer, agent2, semantic_checker, diagnoser; `nim_client`), `nim_inference.py` | Implemented; see [MODEL_CONFIGURATION](MODEL_CONFIGURATION.md) |
+| Agent 2 complete evidence | `agent2_material.py` (reader trust boundary), `agent2_workflow.py`, `agent2_nim.py` | Offline-validated only; see [AGENT2_COMPLETE_EVIDENCE](AGENT2_COMPLETE_EVIDENCE.md) |
+| Stage 1 handoff | schemas in progress | Not finalized |
+
+Evidence-stage import layers, bottom -> top (enforced by `tests/test_import_layers.py` over root modules and root packages such as `tools/`: no runtime import cycle incl. function-local, relative, self and literal `importlib.import_module`/`__import__` imports, `TYPE_CHECKING` imports excluded as non-runtime; no upward or function-local import between these modules; no library imports a script. Not seen: non-literal dynamic imports and `sys.modules` manipulation): `evidence_models` -> `evidence_selection`, `evidence_packet`, `organizer_wire` -> `execution_coverage`, `automatic_followup`, `filter_assessment` -> `local_material` -> `evidence_preparation` -> `evidence_organizer` -> `evidence_verification` -> `execution_organization`.
+
+## Execution policy
+
+The source organizer uses `source_material_v2`. Agent 1 supplies source references,
+native observations with their conditions, and retrieval gaps linked to locators.
+Python copies and checks those fields and separates references, registry outcome
+tables and other native fields. Agent 2 handles scientific sufficiency, strength,
+efficacy and causality, and may request additional evidence through EvidenceRequest.
+The organizer produces retrieval-gap records; selected source-grounded requests
+now execute through the one-round flow in `AUTOMATIC_FOLLOWUP.md`. Arbitrary
+scientific gap re-planning remains unimplemented. Earlier component tests are in
+`EVIDENCE_PREPARATION.md` and `EVIDENCE_SELECTION_PILOT.md`.
+
+For NCT studies, Python builds subject-to-locator bindings from saved native
+identifiers and explicit study IDs in the question. A single subject is inherited
+by its gaps; mixed-study gaps require an explicit subject selection. Gap prose
+does not need to repeat the identifier. Unknown source locations stay unlinked.
+
+The Planner follows the same boundary. `stratify_target_evidence_layers`
+organizes overlapping source-grounded evidence dimensions, not scientific
+strength tiers. Its existing `aggregation.target_translation_layer` key is
+retained as an inventory-format name, not a support score. Source-reported
+categories, scores, indications and observation conditions remain attributable
+to their sources. Positive/negative/inconclusive labels are preserved only if
+the source explicitly supplies them; otherwise native observations remain
+unjudged. Combining drug evidence with tractability does not authorize Agent 1
+to create a highest-support group. Source-based sorting remains allowed under
+the existing operation and data-dependency contracts. Agent 2 owns scientific
+sufficiency, strength, efficacy and causality assessments.
+
+- Use deterministic templates for common disease-only and exact-pair questions.
+- Use QueryManifestV2 for genuinely multi-step questions.
+- Resolve identifiers before dependent retrieval.
+- Run independent source calls concurrently only after prerequisites pass.
+- Enforce record, page, byte, retry, and wall-time limits per source.
+- Record success, partial, empty, error, and not-executed states.
+- Keep `no_records` separate from a supported negative conclusion.
+
+## Proposed persistence
+
+Use Parquet plus DuckDB. Preserve source-native records under a stable metadata envelope. Keep source records, scores, run metadata, structured claims, and review flags separate. Exclude numerical model confidence until the team approves a calculation.
+
+## Dated updates (newest first)
+
 2026-12-03 complete-evidence Agent2: `Agent2EvidenceWorkflow` adds native Python
 cards, whole-record/positioned-text batches, traceable hierarchical synthesis and
 one bounded local-original readback round over all selected saved records. Python
@@ -43,7 +138,7 @@ execution and Organizer failure retain available source-file delivery and remain
 failed/incomplete. A failed supplement does not discard its acquired raw source.
 
 The existing `agent2.py` consumes `DiseaseTargetEvidence` on a separate older
-path. It does not yet read this run-query handoff. No Agent 2 implementation,
+path. It does not yet read this run-query handoff (superseded 2026-12-03: `agent2_material.Agent2MaterialReader` and `Agent2EvidenceWorkflow` read it; the legacy `agent2` CLI still does not). No Agent 2 implementation,
 whole-ledger model input, efficacy judgment or automatic qualification of excluded/
 background material is introduced. Technical source availability and scientific
 acceptance remain distinct.
@@ -69,92 +164,3 @@ Reference validation, delivery and failure diagnosis remain active.
 See `GTC_EXECUTABLE_WORKFLOW.md` for historical live results
 and unresolved source gaps; the target architecture below is broader than the
 currently executable subset.
-
-## Target workflow
-
-```text
-Research question
-  -> deterministic or complex planning route
-  -> Query Manifest
-  -> structural and semantic validation
-  -> deterministic entity resolution
-  -> execution compiler
-  -> bounded source tools
-  -> evidence validation
-  -> persistent evidence store
-  -> deterministic review
-  -> structured synthesis
-  -> Stage1EvidencePackage
-  -> Agent 2
-```
-
-The Natural-language Planner has no retrieval tools. It creates a plan and Python validates it. `plan_execution.py` maps supported V2 operations to source calls through `agent.py execute-plan`; unsupported operations are reported before retrieval. See `PLAN_TOOL_EXECUTION.md` for the supported subset and limits.
-
-| Layer | Main files | Status |
-| --- | --- | --- |
-| CLI | `agent.py` | Implemented |
-| Natural-language planning | `natural_language_planner.py` | Implemented; real-model experimental |
-| Staged planning | `staged_planner.py` | Experimental |
-| Operation vocabulary | `operation_registry.py`: canonical names, aliases, contracts, executable source bindings + executor handler ids, planner groups, ranking/filter/review metric fields, repair areas; pure metadata. Consumers derive vocabulary sets, dispatch, catalogs and field lists from it; operation-specific behaviour (executor branches, runtime checks, runtime-contract prose) still names operations in code | Implemented |
-| Operation contracts | `operation_rules.py` | Implemented |
-| Acceptance | `planner_acceptance.py` (hidden rubric only; reads vocabulary from the registry) | Implemented |
-| Open Targets retrieval | `query_opentargets.py` | Partial |
-| ChEMBL retrieval | `query_chembl.py` | Partial/legacy |
-| Europe PMC adapter | `query_europepmc.py` | Bounded search connected to V2 execution; PMID/full text remain separate follow-up adapters |
-| ClinicalTrials.gov adapter | `query_clinicaltrials.py` | Bounded search connected to V2 execution; exact NCT remains a separate follow-up adapter |
-| Validation/review | `expert_review.py`, `evidence_pipeline.py` | Partial |
-| Evidence data models | `evidence_models.py`: `EvidencePreparation`, `EvidenceGroup`, `PreparedSourceRecord`, organized-output models, JSON-pointer resolution, record inventories, field value states | Bottom of the evidence stage; imports no repository module |
-| Evidence catalog/scope | `evidence_selection.py` (catalog units, subjects, filter scope, selection models and assembly), `evidence_packet.py`, `organizer_wire.py` | Depends only on `evidence_models` |
-| Evidence group/input preparation | `evidence_preparation.py` | Offline source-linked groups and model messages implemented; no model invocation |
-| Organizer call + assembly | `evidence_organizer.py`: `run_prepared_group` (one organizer request per group), `assemble_organizer_selection` (also replayed by verification) | Library; used by `execution_organization` and the script |
-| NIM evidence organization entry | `run_nim_evidence.py` (script: `main` only) | Live-tested on saved LECANEMAB and NCT04241068 evidence; content defects remain |
-| Generic run records | `run_records.py` (atomic JSON save/read, digest, redaction, `error_record`), `strict_json.py` (strict one-object JSON parser) | Leaf utilities for sources, inference, workflows and diagnosis; `diagnosis_stream.py` keeps only the diagnosis subprocess |
-| Source verification report | `evidence_verification.py` | Automated structural/source checks plus explicit per-item wording review; semantic review not automated |
-| Model initial semantic check experiment | `evidence_semantic_checker.py` | Removed from default runner at user's request; code and failed experiments retained |
-| V2 execution compiler | `plan_execution.py`, `agent.py execute-plan` | Source-operation subset live-tested across four sources; arbitrary analysis/filter/aggregation not implemented |
-| Execution -> organization bridge | `execution_organization.py` | Four-source preparation and provenance checks; native target grouping; hosted organizer integration live-tested on PDAC–KRAS |
-| Conditional source follow-up | `automatic_followup.py` (candidates incl. `planned_candidates`, execution), `execution_organization.py` | Grounded candidate selection, exact-ID cache reuse, one supplemental round and affected-group re-organization; PMID path live-tested |
-
-Evidence-stage import layers, bottom -> top (enforced by `tests/test_import_layers.py` over root modules and root packages such as `tools/`: no runtime import cycle incl. function-local, relative, self and literal `importlib.import_module`/`__import__` imports, `TYPE_CHECKING` imports excluded as non-runtime; no upward or function-local import between these modules; no library imports a script. Not seen: non-literal dynamic imports and `sys.modules` manipulation): `evidence_models` -> `evidence_selection`, `evidence_packet`, `organizer_wire` -> `execution_coverage`, `automatic_followup`, `filter_assessment` -> `local_material` -> `evidence_preparation` -> `evidence_organizer` -> `evidence_verification` -> `execution_organization`.
-| Stage 1 handoff | schemas in progress | Not finalized |
-
-## Execution policy
-
-The source organizer uses `source_material_v2`. Agent 1 supplies source references,
-native observations with their conditions, and retrieval gaps linked to locators.
-Python copies and checks those fields and separates references, registry outcome
-tables and other native fields. Agent 2 handles scientific sufficiency, strength,
-efficacy and causality, and may request additional evidence through EvidenceRequest.
-The organizer produces retrieval-gap records; selected source-grounded requests
-now execute through the one-round flow in `AUTOMATIC_FOLLOWUP.md`. Arbitrary
-scientific gap re-planning remains unimplemented. Earlier component tests are in
-`EVIDENCE_PREPARATION.md` and `EVIDENCE_SELECTION_PILOT.md`.
-
-For NCT studies, Python builds subject-to-locator bindings from saved native
-identifiers and explicit study IDs in the question. A single subject is inherited
-by its gaps; mixed-study gaps require an explicit subject selection. Gap prose
-does not need to repeat the identifier. Unknown source locations stay unlinked.
-
-The Planner follows the same boundary. `stratify_target_evidence_layers`
-organizes overlapping source-grounded evidence dimensions, not scientific
-strength tiers. Its existing `aggregation.target_translation_layer` key is
-retained as an inventory-format name, not a support score. Source-reported
-categories, scores, indications and observation conditions remain attributable
-to their sources. Positive/negative/inconclusive labels are preserved only if
-the source explicitly supplies them; otherwise native observations remain
-unjudged. Combining drug evidence with tractability does not authorize Agent 1
-to create a highest-support group. Source-based sorting remains allowed under
-the existing operation and data-dependency contracts. Agent 2 owns scientific
-sufficiency, strength, efficacy and causality assessments.
-
-- Use deterministic templates for common disease-only and exact-pair questions.
-- Use QueryManifestV2 for genuinely multi-step questions.
-- Resolve identifiers before dependent retrieval.
-- Run independent source calls concurrently only after prerequisites pass.
-- Enforce record, page, byte, retry, and wall-time limits per source.
-- Record success, partial, empty, error, and not-executed states.
-- Keep `no_records` separate from a supported negative conclusion.
-
-## Proposed persistence
-
-Use Parquet plus DuckDB. Preserve source-native records under a stable metadata envelope. Keep source records, scores, run metadata, structured claims, and review flags separate. Exclude numerical model confidence until the team approves a calculation.

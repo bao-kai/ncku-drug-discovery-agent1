@@ -1,6 +1,6 @@
 # Agent 1 Improvement Backlog
 
-This is a historical proposal list, not an authorized implementation queue. See [the 2026-11-13 audit](GTC_PHASE1_PHASE2_CONTRACT_AUDIT_20261113.md) for current status.
+This is a historical proposal list, not an authorized implementation queue. Current status: "Current state" in [PROJECT_STATUS](../PROJECT_STATUS.md); [the 2026-11-13 audit](GTC_PHASE1_PHASE2_CONTRACT_AUDIT_20261113.md) is itself a dated record.
 
 ## P0 — Collaboration baseline
 

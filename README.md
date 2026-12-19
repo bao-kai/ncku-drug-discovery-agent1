@@ -6,6 +6,8 @@ is replaced by local Ollama by default.
 
 ## Current scope
 
+What runs today, current contracts, blockers and open decisions: the "Current state" section of [PROJECT_STATUS.md](PROJECT_STATUS.md). Every doc, current reference vs dated record: [docs index](docs/README.md). The notes below describe the evidence workflow as of their dates.
+
 As of 2026-11-25, Python compares saved source material with Plan requirements
 and dispatches only grounded missing-material lookups. Organizer prose does not
 expand the research scope. Normal-tissue expression measurements and existing
@@ -56,18 +58,19 @@ for capacity estimates, offline-only validation and research-quality limits.
 
 Before changing Agent 1, read:
 
-- [Project status](PROJECT_STATUS.md)
+- [Project status: Current state](PROJECT_STATUS.md)
 - [Agent 1 handoff](docs/AGENT1_HANDOFF.md)
 - [Architecture](docs/ARCHITECTURE.md)
-- [Improvement backlog](docs/IMPROVEMENT_BACKLOG.md)
 - [Research-team decisions](docs/DECISIONS_REQUIRED.md)
 - [Acceptance criteria](docs/ACCEPTANCE_CRITERIA.md)
-- [Current problems and solutions](docs/CURRENT_PROBLEMS_AND_SOLUTIONS.md)
 - [User guide](docs/USER_GUIDE.md)
 - [Model configuration and replacement](docs/MODEL_CONFIGURATION.md)
+- [Docs index](docs/README.md): the other current reference docs, and which docs are dated records
 
 The GitHub repository is the shared canonical source. Generated files under
-`outputs/` are run artifacts and Planner diagnostics, not source code.
+`outputs/` are run artifacts and Planner diagnostics, not source code. They are
+git-ignored: an `outputs/...` path cited in a doc is local evidence on the
+machine that produced it and is absent from a clone.
 
 To rerun the hosted Agent 1 workflow, install `requirements.txt`, copy
 `.env.example` to `.env`, and set your own `NVIDIA_API_KEY`. Run from the repository root:
@@ -104,6 +107,16 @@ separately and do not establish a research-rule defect.
 
 ## Architecture
 
+Current hosted path (`run-query`; layers and status in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)):
+
+```text
+Question ──> NIM Planner ──> QueryManifestV2 ──> validation ──> PlanExecutor source tools
+         ──> evidence preparation ──> NIM Organizer ──> verification ──> one follow-up round
+         ──> saved run ──> Agent2EvidenceWorkflow.run_saved (Python API)
+```
+
+Preserved legacy paths:
+
 ```text
 Natural language chat ──> Supervisor ──> Open Targets worker
                                   └────> ChEMBL drug-properties worker
@@ -138,7 +151,7 @@ Disease + target ──> Agent 1: deterministic evidence JSON
 
    ```powershell
    ollama list
-   ollama run qwen3:8b "Reply with OK"
+   ollama run qwen3:14b "Reply with OK"
    ```
 
 ### Portable Windows fallback
@@ -250,6 +263,8 @@ For phase-1 free-text Plan-only testing, use `plan-query`. When an acceptance
 case is selected, its rubric remains hidden on the first attempt. Optional
 `PLANNER_FEW_SHOT_MODE=synthetic_v1` adds two synthetic planning demonstrations;
 `off` (default) restores the baseline. Examples live in `planner_examples.py`
+and are experimental drafts, not expert-approved research standards. They
+assert no biomedical results and do not alter model weights or the 18 cases.
 
 Schema-valid failed Plans are repaired with bounded `QueryManifestPatch`
 responses by default. Python applies only explicit entity, step, ordering, or
@@ -272,8 +287,6 @@ avoided entirely for patch calls: Python invokes the chat model exactly once,
 extracts one JSON object from the final text (after any thinking text), and
 validates it locally. One invalid response therefore returns to the bounded
 outer repair loop instead of repeatedly calling the model inside one attempt.
-and are experimental drafts, not expert-approved research standards. They
-assert no biomedical results and do not alter model weights or the 18 cases.
 
 Planner diagnostic reports use schema 1.1. Each outer attempt contains a
 `model_calls` list recording every underlying chat-model request observed by
@@ -461,7 +474,8 @@ The current development override uses `OLLAMA_NUM_CTX=8192` and
 `OLLAMA_NUM_PREDICT=4096`. The first leaves room for the full operation catalog,
 structured-output schema, reasoning and final JSON; the second bounds reasoning
 plus answer generation so Ollama cannot context-shift indefinitely. Thinking is
-not disabled. The 35-minute outer attempt timeout remains a final safety guard.
+not disabled. The per-attempt timeout (`PLANNER_ATTEMPT_TIMEOUT_SECONDS`,
+default 1200 s = 20 minutes) remains a final safety guard.
 
 ### Model storage
 
@@ -506,8 +520,10 @@ New-Item -ItemType Directory -Force .tmp/<task>
 python -m pytest tests -q -p no:cacheprovider --basetemp=.tmp/<task>/pt
 ```
 
-Unit tests do not require Ollama or live biomedical APIs. A live end-to-end run
-requires Ollama plus internet access to Open Targets.
+Unit tests do not require Ollama or live biomedical APIs; `tests/conftest.py`
+blocks every socket. A live `run-query` needs `NVIDIA_API_KEY` plus internet
+access to the sources its Plan selects; the local planning commands (`plan`,
+`plan-query`) need Ollama.
 
 ## Evidence and scoring policy
 

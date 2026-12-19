@@ -20,9 +20,10 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 pip install pytest
 Copy-Item .env.example .env
+python agent.py setup-tokenizer
 ```
 
-Do not commit `.env`.
+Do not commit `.env`. `setup-tokenizer` downloads the SHA256-pinned Nemotron tokenizer into the git-ignored `model_assets/`; Agent 2 refuses to start without it. Hosted commands (`run-query`, `organize-evidence`) also need your own `NVIDIA_API_KEY` in `.env`.
 
 ## 3. Run the offline test suite
 
@@ -51,6 +52,21 @@ Show all commands:
 ```powershell
 python agent.py --help
 ```
+
+Run the hosted Agent 1 workflow end to end (NVIDIA NIM planning, source retrieval, evidence organization, one follow-up round; spends API quota):
+
+```powershell
+python agent.py run-query --question "List targets associated with asthma." --output-dir outputs/asthma
+```
+
+Re-run steps on a saved run without re-fetching sources where noted:
+
+```powershell
+python agent.py execute-plan --plan outputs/plans/question.json --output outputs/execution.json --organize
+python agent.py organize-evidence --execution outputs/execution.json --output outputs/execution.reorganized.json
+```
+
+`execute-plan` calls the sources; `organize-evidence` re-reads a saved execution and calls only the hosted organizer.
 
 Discover disease-associated targets:
 
@@ -95,4 +111,4 @@ python agent.py plan-query-staged --question "胰臟癌目前有哪些已知的�
 
 ## 7. Before changing code
 
-Read `PROJECT_STATUS.md`, `docs/AGENT1_HANDOFF.md`, `docs/ARCHITECTURE.md`, and `docs/ACCEPTANCE_CRITERIA.md`. Run the offline suite before and after each change.
+Read the "Current state" section of `PROJECT_STATUS.md`, then `docs/AGENT1_HANDOFF.md`, `docs/ARCHITECTURE.md`, and `docs/ACCEPTANCE_CRITERIA.md`; the [docs index](README.md) separates current reference docs from dated records. Run the offline suite before and after each change.

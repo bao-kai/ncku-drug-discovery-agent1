@@ -17,22 +17,25 @@ Agent 1 is the project's evidence-acquisition boundary. It plans research, resol
 - Tool-free Natural-language Planner with hidden semantic acceptance.
 - Operation contracts, dependency and metric validation, bounded repairs, timeouts, checkpoints, and diagnostic reports.
 - Historical Planner regression catalog.
+- One operation registry (`operation_registry.py`) for Plan vocabulary, source bindings and executor handlers.
+- QueryManifestV2 source execution for the supported operation subset (`agent.py execute-plan`, `plan_execution.py`; see [PLAN_TOOL_EXECUTION](PLAN_TOOL_EXECUTION.md)).
+- Offline organization replay of a saved execution (`agent.py organize-evidence`) and evidence-stage verification.
 
-Offline baseline on 2026-09-15: **150 tests passed**.
+The offline suite is the baseline; run it rather than relying on a recorded count (see Contributor workflow).
 
-### Experimental
+### Experimental (live-tested on few cases, not accepted)
 
+- Hosted end-to-end `agent.py run-query`: NIM planning, bounded Open Targets / ChEMBL / Europe PMC / ClinicalTrials.gov / UniProt calls, organization, one-round grounded follow-up ([AUTOMATIC_FOLLOWUP](AUTOMATIC_FOLLOWUP.md)).
 - Real-model Qwen/Ollama planning and local repair.
 - `plan-query-staged`.
 - Resume-from-report repair.
 
 ### Designed but incomplete
 
-- QueryManifestV2-to-tool execution compiler.
-- Production-ready Europe PMC, ClinicalTrials.gov, and ChEMBL adapters.
-- Per-source bounded collection policies.
+- Arbitrary analysis/filter/aggregation steps in Plan execution.
+- Per-source bounded collection policies (`agent1-planned` stops with `collection_policy_not_configured`).
 - Final `Stage1EvidencePackage`.
-- Agent 2 `EvidenceRequest` supplemental retrieval.
+- Execution of Agent 2 `EvidenceRequest` proposals (saved, never executed).
 - Parquet/DuckDB persistence and structured claims/review flags.
 
 ## Non-negotiable boundaries
@@ -48,9 +51,9 @@ Offline baseline on 2026-09-15: **150 tests passed**.
 
 ## Contributor workflow
 
-1. Install dependencies and copy `.env.example` to `.env`.
+1. Install dependencies, copy `.env.example` to `.env`, and run `python agent.py setup-tokenizer` (Agent 2 tokenizer).
 2. Run `python -m pytest tests -q -p no:cacheprovider`. For Windows temp directory errors, see [Tests](../README.md#tests).
-3. Read `PROJECT_STATUS.md` and all files in `docs/`.
+3. Read the "Current state" section of [PROJECT_STATUS](../PROJECT_STATUS.md) and the current reference docs listed in the [docs index](README.md); dated records there are history, not instructions.
 4. Select one backlog item with explicit acceptance criteria.
 5. Add offline regression tests before costly model runs.
 6. Record runtime, attempts, tool calls, timeouts, record counts, and artifacts without committing credentials.

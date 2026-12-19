@@ -1,5 +1,7 @@
 # Hosted executable workflow — 2026-11-08
 
+> Dated record (2026-11-08 run results), not maintained. Current commands and state: [USER_GUIDE](USER_GUIDE.md), "Current state" in [PROJECT_STATUS](../PROJECT_STATUS.md).
+
 ```powershell
 .venv\Scripts\python.exe agent.py run-query --question "胰臟癌(pancreatic ductal adenocarcinoma, PDAC)目前有哪些已知的治療標的?" --output-dir outputs/new_hosted_run
 ```

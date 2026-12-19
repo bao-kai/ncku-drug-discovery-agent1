@@ -16,7 +16,7 @@ Research question
   -> persistent evidence store
   -> deterministic review
   -> structured synthesis
-  -> Stage1EvidencePackage
+  -> run summary (summary.json, stage_artifacts.RunSummary)
   -> Agent 2
 ```
 
@@ -48,9 +48,22 @@ The Natural-language Planner has no retrieval tools. It creates a plan and Pytho
 | Conditional source follow-up | `automatic_followup.py` (candidates incl. `planned_candidates`, execution), `execution_organization.py` | Grounded candidate selection, exact-ID cache reuse, one supplemental round and affected-group re-organization; PMID path live-tested |
 | Hosted model roles | `model_roles.py` (`ROLES`: planner, organizer, agent2, semantic_checker, diagnoser; `nim_client`), `nim_inference.py` | Implemented; see [MODEL_CONFIGURATION](MODEL_CONFIGURATION.md) |
 | Agent 2 complete evidence | `agent2_material.py` (reader trust boundary), `agent2_workflow.py`, `agent2_nim.py` | Offline-validated only; see [AGENT2_COMPLETE_EVIDENCE](AGENT2_COMPLETE_EVIDENCE.md) |
-| Stage 1 handoff | schemas in progress | Not finalized |
+| Stage artifacts + Agent 1 -> Agent 2 handoff | `stage_artifacts.py`: `ExecutionReport`, `OrganizationReport`, `RunSummary`, `Agent2Report`, `load_linked_run` | Implemented 2026-12-20; contract below |
 
 Evidence-stage import layers, bottom -> top (enforced by `tests/test_import_layers.py` over root modules and root packages such as `tools/`: no runtime import cycle incl. function-local, relative, self and literal `importlib.import_module`/`__import__` imports, `TYPE_CHECKING` imports excluded as non-runtime; no upward or function-local import between these modules; no library imports a script. Not seen: non-literal dynamic imports and `sys.modules` manipulation): `evidence_models` -> `evidence_selection`, `evidence_packet`, `organizer_wire` -> `execution_coverage`, `automatic_followup`, `filter_assessment` -> `local_material` -> `evidence_preparation` -> `evidence_organizer` -> `evidence_verification` -> `execution_organization`.
+
+## Stage artifacts and the Agent 1 -> Agent 2 handoff
+
+`stage_artifacts.py` owns, per artifact, the Pydantic model, `load_*`, `save_*` and the version gate; it imports only `run_records`, and every stage imports it (`tests/test_import_layers.py`). Writers build the JSON document and `save_*` validates it against the current model before writing it unchanged; `load_*` returns the typed model, whose `document()` equals the saved JSON values (strict types, no coercion, absent keys stay absent). Diagnosis (`compact_error_diagnosis.py`) still reads partial artifacts raw on purpose.
+
+| Artifact | File | Writer | Current version | Prior versions |
+| --- | --- | --- | --- | --- |
+| `ExecutionReport` | `execution.json`, `*.followup.execution.json` | `PlanExecutor.run`, `automatic_followup.execute_followups` | `1.0` (unchanged) | none; fields missing in earlier 1.0 writers are optional; fixture/replay top-level keys kept |
+| `OrganizationReport` | `organization.json` | `organize_execution`, `finish_followup` | `1.0` | unversioned: identity adapter; `initial_*` keys accepted only there |
+| `RunSummary` | `summary.json` | `agent1_workflow._run_query`, `run_query` error path | `1.0` | unversioned with `run_id`: identity adapter; without `run_id`: rejected |
+| `Agent2Report` | Agent 2 `run_*/report.json` | `Agent2EvidenceWorkflow.run` | `1.0` | unversioned: identity adapter |
+
+Any other `schema_version` raises `ArtifactVersionError` naming file, found and supported versions. `summary.json` is the entry point of a linked run: `load_linked_run(summary)` loads summary, organization (`delivery.organization_file`, else the sibling `organization.json`) and execution through their gates and checks: organization, material delivery and execution carry the summary `run_id`; organization `research_question` and execution `manifest.original_question` equal the summary `question`; summary `research_clarification` equals the execution's, and `scope_basis` is present iff the execution has a `human_confirmed_context` with that `approval_basis`; the delivered (execution, preparation) pair is the effective one: (follow-up execution, follow-up preparation) when the organization ran a follow-up, else (original execution, `prepared_input_file`); a follow-up execution keeps every original call, step and top-level value and only appends. Native values of the preparation are then checked by `Agent2MaterialReader` against a recompute ([AGENT2_COMPLETE_EVIDENCE](AGENT2_COMPLETE_EVIDENCE.md)).
 
 ## Execution policy
 

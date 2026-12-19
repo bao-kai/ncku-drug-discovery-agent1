@@ -22,6 +22,7 @@ This section is rewritten in place, not appended; the dated sections below are t
 | Executable Plan subset, source limits | `plan_execution.py`, `query_*.py` | [PLAN_TOOL_EXECUTION](docs/PLAN_TOOL_EXECUTION.md), [SOURCE_TOOL_CAPABILITIES](docs/SOURCE_TOOL_CAPABILITIES.md) |
 | Hosted model roles (model, parameters, retries) | `model_roles.py` | [MODEL_CONFIGURATION](docs/MODEL_CONFIGURATION.md) |
 | Evidence-stage models and import layers | `evidence_models.py` ... `execution_organization.py`, `tests/test_import_layers.py` | [ARCHITECTURE](docs/ARCHITECTURE.md) |
+| Stage artifacts (execution, organization, run summary, Agent 2 report), versions, Agent 1 -> Agent 2 handoff | `stage_artifacts.py` | [ARCHITECTURE](docs/ARCHITECTURE.md#stage-artifacts-and-the-agent-1---agent-2-handoff) |
 | Organization and follow-up | `execution_organization.py`, `automatic_followup.py` | [EXECUTION_ORGANIZATION](docs/EXECUTION_ORGANIZATION.md), [AUTOMATIC_FOLLOWUP](docs/AUTOMATIC_FOLLOWUP.md) |
 | Agent 2 reader trust boundary and workflow | `agent2_material.py`, `agent2_workflow.py` | [AGENT2_COMPLETE_EVIDENCE](docs/AGENT2_COMPLETE_EVIDENCE.md) |
 | Agent 1 boundaries, no numerical confidence | all | [AGENT1_HANDOFF](docs/AGENT1_HANDOFF.md), [DECISIONS_REQUIRED](docs/DECISIONS_REQUIRED.md), [ACCEPTANCE_CRITERIA](docs/ACCEPTANCE_CRITERIA.md) |
@@ -31,16 +32,25 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Agent 2 complete-evidence workflow: offline mock validation only; no live-model or biomedical acceptance.
 - Saved run `outputs/gtc_human_confirmed_q2_20261109/q2_initial` is rejected by the Agent 2 reader (its preparation omits `native_target_scopes`); readable again only after re-running organization on it, a live organizer call.
 - `agent1-planned`: no per-source collection policy yet ([DECISIONS_REQUIRED](docs/DECISIONS_REQUIRED.md)).
+- 19 saved `summary.json` files without `run_id` (pre-handoff generation) are not linked runs: rejected with `ArtifactVersionError` (before: `KeyError`).
 - Confidence scores stay `null` until the research team defines a method.
 - Evidence paths under `outputs/` cited in docs are local run artifacts, absent from a clone.
 
 **Open maintainer decisions** (`G<n>`: item of the maintainer's improvement plan, also tagged in the dated section titles below; `A<n>`: module group of the G1 inventory, which is not tracked in this repository):
 
 - Legacy-module retirement inventory (G1): groups A1-A3, A5, A7-A12 parked; A4 kept; A6 done (2026-12-19, batch few-shot comparison removed).
-- Typed stage artifacts between pipeline stages (G4): not started.
+- Typed stage artifacts between pipeline stages (G4): implemented 2026-12-20 on branch `typed-stage-artifacts` (`stage_artifacts.py`), awaiting review and landing.
 - Move shared handler logic of `plan_execution.PlanExecutor` into the operation registry (follow-up to G2).
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
+
+## 2026-12-20 Typed stage artifacts and the linked-run handoff (G4)
+
+`stage_artifacts.py` (imports only `run_records`) owns per artifact the Pydantic model, `load_*`/`save_*` and the version gate: `ExecutionReport` (`1.0`, unchanged), `OrganizationReport`, `RunSummary`, `Agent2Report` (new `1.0`; unversioned files = prior version `0`, read through explicit identity adapters; a summary without `run_id` is rejected). Writers keep building JSON documents and save through the gate (validated, written unchanged); `prepare_execution` delegates its version check to `check_execution`; `same_json` moved to `run_records`. `load_linked_run(summary)` is the documented Agent 1 -> Agent 2 entry: run ids, question, question context, effective (execution, preparation) pair and append-only follow-up execution are checked; `Agent2MaterialReader` builds on it and keeps its recompute-based native-value check. Contract: [ARCHITECTURE](docs/ARCHITECTURE.md#stage-artifacts-and-the-agent-1---agent-2-handoff).
+
+Behaviour changes: new `summary.json`, `organization.json` and Agent 2 `report.json` carry `schema_version` `1.0`; a save that does not match its model fails instead of writing; a material delivery with keys outside `native_material_delivery` is rejected (was: filtered); `organize-evidence` loads the execution through the gate. `stage_artifacts.py` joins the Agent 2 implementation hash list (it defines the linked-run checks and the report schema); with the edited `agent2_material.py`/`agent2_workflow.py`, earlier Agent 2 output directories refuse resume (`incompatible ...`), the expected guard.
+
+Evidence (offline, every saved summary/execution/organization/Agent 2 report under `outputs/`, classified by content): load results before (summary: `Agent2MaterialReader`; execution: `prepare_execution`; organization, Agent 2 report: JSON object) vs after (gate + `same_json(document(), raw)` + `load_linked_run` + `Agent2MaterialReader`; execution + `prepare_execution`): summary 95 loaded / 21 failed, execution 244 / 1, organization 258 / 0, Agent 2 report 48 / 0, identical, 0 regressions. The never-loading files now fail clearly: 19 summaries without `run_id` -> `ArtifactVersionError` (was `KeyError`); 1 execution (2026-11-08 writer) with successful calls lacking `source_url` -> load error naming the call (was `KeyError` in `prepare_execution`); 2 summaries keep their existing integrity errors. Tests: `tests/test_stage_artifacts.py` round-trips real writer output for running, complete, source-only, failed (original error kept, interrupted organization `running`) and follow-up runs, prior/unsupported versions and linked-run mismatches; `tests/test_import_layers.py` checks `stage_artifacts` imports only leaf utilities.
 
 ## 2026-12-19 Evidence-stage import cycle removed (G5)
 

@@ -7,9 +7,11 @@ import pytest
 import httpx2
 from openai import APIError
 import compact_error_diagnosis as diagnosis
+from strict_json import parse_json_object
 from nim_inference import stream_nim_completion
 from evidence_preparation import selection_input
-from evidence_selection import assemble_organizer_selection, study_subjects
+from evidence_organizer import assemble_organizer_selection
+from evidence_selection import study_subjects
 from execution_organization import prepare_execution
 from organizer_wire import prepare_selection_request, decode_selected_references
 from test_execution_organization import execution
@@ -20,11 +22,11 @@ def test_diagnostic_accepts_only_one_complete_plain_or_fenced_object(tmp_path):
     value=dict(decision='neither',reasons=[],optional_draft=None,scope_and_counterexample={},uncertainties=[])
     plain=json.dumps(value)
     for text in [plain,'```json\n'+plain+'\n```','```\r\n'+plain+'\r\n```']:
-        assert diagnosis._parse_proposal(text)==value
+        assert parse_json_object(text)==value
     for text in ['answer: '+plain,plain+' explanation',plain+plain,'```json\n'+plain,
                  '```json\n'+plain+'\n```\n```json\n{}\n```',plain+'\n```',
                  '{"x":1,"x":2}','{"x":{"a":1,"a":2}}','{"x":','[]','{"x":NaN}']:
-        with pytest.raises(ValueError):diagnosis._parse_proposal(text)
+        with pytest.raises(ValueError):parse_json_object(text)
     events=[dict(event=dict(choices=[dict(delta=dict(content='```json\n'+plain+'\n```'))]))]
     (tmp_path/'events.jsonl').write_text('\n'.join(map(json.dumps,events)),encoding='utf-8')
     (tmp_path/'status.json').write_text(json.dumps({'status':'response_complete'}),encoding='utf-8')

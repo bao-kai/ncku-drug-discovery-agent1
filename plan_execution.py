@@ -20,6 +20,7 @@ from schemas import QueryManifestV2
 from human_entity_context import HumanConfirmedEntityContext, HumanResearchClarification
 from execution_capabilities import runtime_findings
 from operation_registry import EXACT_PAIR_OPERATIONS, OPERATION_TABLE
+from run_records import error_record
 from target_evidence_inventory import target_inventory, rank_inventory, filter_inventory, rank_expression_material
 
 
@@ -533,7 +534,6 @@ class PlanExecutor:
                     raw=query_uniprot.lookup_target(**args)
                     call.update(status=raw['status'],raw_response=raw,source_url=raw.get('source_url'))
                 except Exception as exc:
-                    from diagnosis_stream import error_record
                     raw={'status':'error','entries':[],'error':error_record(exc)}
                     call.update(status='error',raw_response=raw)
                 call['finished_at']=now();save()

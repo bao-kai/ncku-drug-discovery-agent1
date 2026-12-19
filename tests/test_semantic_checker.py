@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from evidence_preparation import ModelEvidenceReference, resolve_evidence_reference, validate_organized_group
+from evidence_models import ModelEvidenceReference, resolve_evidence_reference, validate_organized_group
 from evidence_semantic_checker import (
     build_checker_messages, run_semantic_check, validate_semantic_review,
     verification_with_model_review,

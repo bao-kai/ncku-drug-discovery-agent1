@@ -2,7 +2,7 @@
 import json
 import pytest
 from evidence_preparation import prepare_evidence, selection_input
-from evidence_selection import assemble_organizer_selection
+from evidence_organizer import assemble_organizer_selection
 from organizer_wire import prepare_selection_request, decode_selected_references
 from test_lossless_evidence_packet import prepared as compact_prepared
 
@@ -56,7 +56,7 @@ def test_no_claim_remains_subject_to_original_unanswered_material_validation():
 def test_actual_production_path_uses_wire_but_source_verifier_rechecks_raw():
     from unittest.mock import Mock
     from test_nim_evidence import FakeStream, chunk
-    from run_nim_evidence import run_prepared_group
+    from evidence_organizer import run_prepared_group
     from evidence_verification import verify_evidence_result
     p,g,prepared,units,messages,schema=fixture()
     key=next(iter(units))

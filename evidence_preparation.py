@@ -10,186 +10,26 @@ import argparse
 import json
 from collections import defaultdict
 from copy import deepcopy
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
-from pydantic import BaseModel, ConfigDict, Field
-
 from evidence_followup import EvidenceFollowupCase
-from evidence_selection import MaterialHandoff, ScopedMaterialHandoff, OrganizerSelection, study_subjects, PROMPT, build_catalog, content_catalog, catalog_for_prompt, question_catalog
+from evidence_models import (
+    DEFAULT_QUESTION, EvidenceGroup, EvidencePreparation, PreparedModelInput, PreparedSourceRecord,
+    record_field_inventory, record_scalar_counts,
+)
+from evidence_packet import pack_input, INSTRUCTIONS
+from evidence_selection import (
+    ScopedMaterialHandoff, OrganizerSelection, study_subjects, PROMPT, build_catalog, content_catalog,
+    catalog_for_prompt, question_catalog, group_source_subjects, group_selection_scope,
+)
+from filter_assessment import group_assessed_result
+from local_material import (
+    local_enabled, selected_pointers, coverage_for_group, candidates_for_group, model_records, wire_coverage,
+    required_fields,
+)
 from schemas import Agent1RunOutput
-
-DEFAULT_QUESTION = "針對查詢的疾病與標的，這組來源提供哪些相關引用與原始觀察？本次還缺哪些原始資料？"
-
-
-class ModelEvidenceReference(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    snapshot_id: str
-    reference_scope: Literal["raw_record", "collection_metadata"] = "raw_record"
-    json_pointer: str = Field(description="RFC 6901 pointer into the chosen reference_scope")
-
-
-class OrganizedClaim(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    subject: str
-    predicate: str
-    statement: str
-    qualifications: list[str]
-    evidence_refs: list[ModelEvidenceReference] = Field(min_length=1)
-
-
-class OrganizationReviewFlag(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    description: str
-    missing_information: list[str]
-    evidence_refs: list[ModelEvidenceReference] = Field(min_length=1)
-
-
-class OrganizedGroupOutput(BaseModel):
-    """Provisional semantic response shape, not an approved scientific taxonomy."""
-
-    model_config = ConfigDict(extra="forbid")
-    group_id: str
-    claims: list[OrganizedClaim]
-    review_flags: list[OrganizationReviewFlag]
-
-
-class PreparedSourceRecord(BaseModel):
-    snapshot_id: str
-    source: Literal["open_targets", "clinicaltrials_gov", "chembl", "europe_pmc"]
-    record_id: str | None
-    source_run_id: str | None = None
-    datasource_id: str | None = None
-    source_url: str
-    retrieved_at: datetime
-    raw_record: dict[str, Any]
-    execution_origin: dict[str, str] | None = None
-
-
-class EvidenceGroup(BaseModel):
-    group_id: str
-    source: str
-    datasource_id: str | None
-    disease_id: str
-    target_id: str
-    drug_name_key: str | None
-    drug_name_variants: list[str]
-    snapshot_ids: list[str]
-    context_snapshot_ids: list[str]
-    record_count: int
-    field_inventory: dict[str, dict[str, int]]
-    scalar_value_counts: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
-
-
-class PreparedModelInput(BaseModel):
-    group_id: str
-    messages: list[dict[str, str]]
-    serialized_messages_bytes: int
-    response_schema: dict[str, Any]
-    input_contract: Literal['expanded_v1','references_v1'] = 'expanded_v1'
-
-
-class EvidencePreparation(BaseModel):
-    research_question: str = DEFAULT_QUESTION
-    model_input_contract: Literal['expanded_v1','references_v1'] = 'expanded_v1'
-    schema_version: Literal["0.1"] = "0.1"
-    stage: Literal["ready_for_model"] = "ready_for_model"
-    model_invoked: Literal[False] = False
-    generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    source_run_id: str
-    query_context: dict[str, Any]
-    source_collections: list[dict[str, Any]]
-    source_records: list[PreparedSourceRecord]
-    source_field_claims: list[dict[str, Any]]
-    collection_review_flags: list[dict[str, Any]]
-    supplemental_requests: list[dict[str, Any]]
-    groups: list[EvidenceGroup]
-    model_inputs: list[PreparedModelInput]
-    limitations: list[str]
-
-
-
-
-
-def parse_organized_group_json(text: str, *, object_pairs_hook=None) -> dict[str, Any]:
-    text = text.strip()
-    if text.startswith(("```json\n", "```\n")) and text.endswith("```"):
-        text = text.split("\n", 1)[1].rsplit("```", 1)[0].strip()
-    elif text.endswith("\n```"):
-        text = text[:-4].rstrip()
-    payload = json.loads(text, object_pairs_hook=object_pairs_hook)
-    if not isinstance(payload, dict):
-        raise ValueError("Expected one JSON object")
-    return payload
-
-
-def resolve_json_pointer(record: Any, pointer: str) -> Any:
-    """Resolve a source-field reference, including nested arrays and escaped keys."""
-    if pointer == "":
-        return record
-    if not pointer.startswith("/"):
-        raise ValueError("JSON Pointer must be empty or start with /")
-    value = record
-    for token in pointer[1:].split("/"):
-        # Reject invalid escapes rather than silently interpreting a wrong path.
-        index = 0
-        while index < len(token):
-            if token[index] == "~":
-                if index + 1 == len(token) or token[index + 1] not in "01":
-                    raise ValueError("Invalid JSON Pointer escape")
-                index += 1
-            index += 1
-        key = token.replace("~1", "/").replace("~0", "~")
-        if isinstance(value, dict) and key in value:
-            value = value[key]
-        elif isinstance(value, list) and key.isascii() and key.isdecimal() and (
-            key == "0" or not key.startswith("0")
-        ) and int(key) < len(value):
-            value = value[int(key)]
-        else:
-            raise ValueError(f"Source field does not exist: {pointer}")
-    return value
-
-
-def resolve_evidence_reference(
-    preparation: EvidencePreparation, ref: ModelEvidenceReference,
-) -> Any:
-    """Resolve native data or the exact run/datasource metadata of its anchor."""
-    matches = [s for s in preparation.source_records if s.snapshot_id == ref.snapshot_id]
-    if len(matches) != 1:
-        raise ValueError("Reference must identify exactly one source snapshot")
-    source = matches[0]
-    if ref.reference_scope == "raw_record":
-        document = source.raw_record
-    else:
-        collections = [c for c in preparation.source_collections
-                       if c["datasource_id"] == source.datasource_id
-                       and source.source_run_id == preparation.source_run_id]
-        if len(collections) != 1:
-            raise ValueError("Metadata reference needs one matching run/datasource collection")
-        document = collections[0]
-    return resolve_json_pointer(document, ref.json_pointer)
-
-
-def validate_organized_group(
-    payload: dict[str, Any], preparation: EvidencePreparation, group_id: str,
-) -> OrganizedGroupOutput:
-    """Check a future response's shape and source links, not scientific entailment."""
-    result = OrganizedGroupOutput.model_validate(payload)
-    if result.group_id != group_id:
-        raise ValueError("Response group_id differs from the requested group")
-    group = next((g for g in preparation.groups if g.group_id == group_id), None)
-    if group is None:
-        raise ValueError("Unknown evidence group")
-    allowed = set(group.snapshot_ids + group.context_snapshot_ids)
-    for item in [*result.claims, *result.review_flags]:
-        for ref in item.evidence_refs:
-            if ref.snapshot_id not in allowed:
-                raise ValueError("Evidence reference is outside the supplied group/context")
-            resolve_evidence_reference(preparation, ref)
-    return result
 
 
 def _label(value: Any) -> str | None:
@@ -205,36 +45,6 @@ def _scope(row: dict[str, Any], disease_id: str, target_id: str) -> tuple[str, s
     )
 
 
-def _inventory(records: list[PreparedSourceRecord], declared: set[str]) -> dict[str, dict[str, int]]:
-    fields = declared | {key for record in records for key in record.raw_record}
-    result = {}
-    for key in sorted(fields):
-        counts = dict(populated=0, null=0, empty=0, absent=0)
-        for record in records:
-            if key not in record.raw_record:
-                counts["absent"] += 1
-            elif record.raw_record[key] is None:
-                counts["null"] += 1
-            elif record.raw_record[key] in ("", [], {}):
-                counts["empty"] += 1
-            else:
-                counts["populated"] += 1
-        result[key] = counts
-    return result
-
-
-def _scalar_counts(records: list[PreparedSourceRecord]) -> dict[str, list[dict[str, Any]]]:
-    """Count top-level scalar values exactly; do not flatten nested source data."""
-    counts: dict[str, dict[str, dict[str, Any]]] = {}
-    for record in records:
-        for field, value in record.raw_record.items():
-            if isinstance(value, (dict, list)):
-                continue
-            marker = json.dumps(value, ensure_ascii=False)
-            values = counts.setdefault(field, {})
-            item = values.setdefault(marker, {"value": value, "count": 0})
-            item["count"] += 1
-    return {field: list(values.values()) for field, values in sorted(counts.items())}
 
 
 def prepare_evidence(
@@ -328,8 +138,8 @@ def prepare_evidence(
             drug_name_variants=sorted({scopes[r.snapshot_id][2] for r in rows
                                        if scopes[r.snapshot_id][2] is not None}),
             snapshot_ids=ids, context_snapshot_ids=context_ids, record_count=len(rows),
-            field_inventory=_inventory(rows, set().union(*(declared_fields[i] for i in ids))),
-            scalar_value_counts=_scalar_counts(rows),
+            field_inventory=record_field_inventory(rows, set().union(*(declared_fields[i] for i in ids))),
+            scalar_value_counts=record_scalar_counts(rows),
         ))
 
     query_context = {
@@ -369,13 +179,11 @@ def selection_input(preparation: EvidencePreparation, group: EvidenceGroup,
     compact=preparation.model_input_contract=='references_v1'
     if compact:
         units=content_catalog(units)
-    from local_material import local_enabled,selected_pointers,coverage_for_group,candidates_for_group
     local=local_enabled(preparation)
     if local:units=selected_pointers(preparation,group,units)
     response_schema = (OrganizerSelection if compact else ScopedMaterialHandoff).model_json_schema()
     gap_definition = 'OrganizerGap' if compact else 'ScopedMaterialGap'
     annotation_definition = 'OrganizerAnnotation' if compact else 'ContentAnnotation'
-    from evidence_selection import group_source_subjects,group_selection_scope
     source_subjects=group_source_subjects(preparation,group) if compact else {}
     selection_scope=group_selection_scope(preparation,group) if compact else None
     subjects = study_subjects(research_question, units, record_map)
@@ -480,11 +288,10 @@ def selection_input(preparation: EvidencePreparation, group: EvidenceGroup,
         "followup_candidates": candidates,
     }
     if local:
-        from local_material import model_records,wire_coverage,required_fields
         data['records']=model_records(data['records'],units)
         view_records=[PreparedSourceRecord.model_validate(r) for r in data['records'] if r['snapshot_id'] in group.snapshot_ids]
-        data['group']['field_inventory']=_inventory(view_records,set())
-        data['group']['scalar_value_counts']=_scalar_counts(view_records)
+        data['group']['field_inventory']=record_field_inventory(view_records,set())
+        data['group']['scalar_value_counts']=record_scalar_counts(view_records)
         data['execution_coverage']=wire_coverage(preparation,group)
         data['query_context']['material_requirements']=required_fields(preparation,group)
         data['model_view']={'scope':'Plan-required native fields; full source records and coverage remain in the saved local ledger',
@@ -494,7 +301,6 @@ def selection_input(preparation: EvidencePreparation, group: EvidenceGroup,
         data['source_subjects']={ref:{**{k:v for k,v in subject.items() if k!='snapshot_ids'},
             'record_indices':[indices[sid] for sid in subject['snapshot_ids']]} for ref,subject in source_subjects.items()}
         data['selection_scope']=selection_scope
-        from filter_assessment import group_assessed_result
         data['assessed_result']=group_assessed_result(preparation,group)
     packet_scope = ""
     if any(record_map[sid].execution_origin for sid in allowed):
@@ -516,7 +322,6 @@ def selection_input(preparation: EvidencePreparation, group: EvidenceGroup,
     compact_prompt=''
     organizer_prompt= PROMPT
     if compact:
-        from evidence_packet import pack_input,INSTRUCTIONS
         data=pack_input(data);compact_prompt=INSTRUCTIONS
         compact_prompt+=('For content annotations select evidence_ids and interpret the selected fields. '
                          'In review_flags choose subject_ref for the study; Python supplies its native study locator links. '

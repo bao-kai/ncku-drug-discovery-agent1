@@ -7,7 +7,7 @@ import pytest
 from evidence_selection import ScopedMaterialHandoff
 from execution_coverage import reconcile_gap, validate_coverage_selection
 from execution_organization import prepare_execution, organize_execution
-import run_nim_evidence
+import evidence_organizer
 
 
 def native():
@@ -126,7 +126,7 @@ def test_model_cross_group_request_does_not_expand_plan_requirements(monkeypatch
             flags=[gap([entry['coverage_id']])]
         return dict(status='response_received',finish_reason='stop',response_text=json.dumps({
             'claims':[dict(question_id='Q1',evidence_ids=[next(iter(data['catalog']))])], 'review_flags':flags}))
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',model)
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',model)
     import automatic_followup
     for tool in automatic_followup.TOOLS:
         monkeypatch.setitem(automatic_followup.TOOLS,tool,lambda **kw:pytest.fail('No new source call'))

@@ -5,80 +5,18 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Any
 
 from dotenv import load_dotenv
 
-from evidence_preparation import (
-    EvidencePreparation, parse_organized_group_json, selection_input,
-)
-from evidence_selection import (ScopedMaterialHandoff, assemble_question_selection, validate_content_annotation_scopes,
-    group_source_subjects,group_selection_scope,attach_packet_scope,assemble_organizer_selection)
+from evidence_models import EvidencePreparation
+from evidence_organizer import run_prepared_group
 from evidence_verification import verify_evidence_result
-from nim_inference import stream_nim_completion
 from model_roles import nim_client
-from filter_assessment import group_assessed_result
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 INPUT_PATH = PROJECT_ROOT / "outputs/evidence_preparation/APP_ready_for_source_material_20261107.json"
 OUTPUT_PATH = PROJECT_ROOT / "outputs/evidence_organization/APP_nim_group_1.json"
-
-
-def run_prepared_group(
-    preparation: EvidencePreparation, group_id: str, client: Any, *, research_question: str | None = None,
-) -> dict[str, Any]:
-    """One API request; preserve reasoning separately from the final JSON answer."""
-    groups = [g for g in preparation.groups if g.group_id == group_id]
-    if len(groups) != 1:
-        raise ValueError("Select exactly one prepared evidence group")
-    question = preparation.research_question if research_question is None else research_question
-    from local_material import python_expression_group,expression_inventory
-    if python_expression_group(preparation,groups[0]):
-        return dict(status='references_validated',model=None,model_invoked=False,producer='python',
-                    source_run_id=preparation.source_run_id,group_id=group_id,
-                    output_contract='python_expression_inventory_v1',research_question=question,
-                    structured_output=expression_inventory(preparation,groups[0]),
-                    validation_scope='native_measurements_and_existing_Python_ranking_only')
-    prepared, units = selection_input(preparation, groups[0], question)
-    result: dict[str, Any] = {
-        **stream_nim_completion(client, 'organizer', prepared.messages, prepared.response_schema),
-        "source_run_id": preparation.source_run_id,
-        "group_id": group_id,
-        "output_contract": ("source_material_v7" if preparation.query_context.get('local_material_contract') else "source_material_v6") if prepared.input_contract=='references_v1' else "source_material_v2",
-        "input_contract": prepared.input_contract,
-        "research_question": question,
-        "validation_scope": "source_assembly_and_references_only",
-        "structured_output": None,
-    }
-    if result["status"] != "response_received":
-        return result
-    try:
-        raw = (result["selection_output"] if "selection_output" in result
-               else parse_organized_group_json(result["response_text"]))
-        if prepared.input_contract=='references_v1':
-            result['structured_output'] = assemble_organizer_selection(raw,preparation,groups[0],units,research_question=question)
-            result['status'] = 'references_validated'
-            return result
-        selection = ScopedMaterialHandoff.model_validate(raw)
-        subjects=group_source_subjects(preparation,groups[0]) if prepared.input_contract=='references_v1' else None
-        validate_content_annotation_scopes(selection,preparation.query_context,source_subjects=subjects,units=units)
-        from automatic_followup import validate_followup_selection
-        validate_followup_selection(selection, preparation.query_context.get('followup_candidates', []))
-        from execution_coverage import validate_coverage_selection
-        validate_coverage_selection(selection, preparation.query_context.get('execution_coverage', []))
-        result["structured_output"] = assemble_question_selection(
-            selection, group_id, question, units, {r.snapshot_id: r for r in preparation.source_records},
-            assessed_result=group_assessed_result(preparation,groups[0]) if prepared.input_contract=='references_v1' else None,
-        )
-        if prepared.input_contract=='references_v1':
-            attach_packet_scope(result['structured_output'],subjects,group_selection_scope(preparation,groups[0]))
-    except ValueError as exc:
-        result["status"] = "invalid_response"
-        result["error"] = {"type": type(exc).__name__, "message": str(exc)}
-        return result
-    result["status"] = "references_validated"
-    return result
 
 
 def main() -> None:

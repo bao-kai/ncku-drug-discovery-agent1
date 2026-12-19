@@ -10,9 +10,9 @@ from unittest.mock import patch
 import pytest
 
 from evidence_followup import apply_trial_lookup, build_followup_case
-from evidence_preparation import (
-    MaterialHandoff, prepare_evidence, resolve_json_pointer, validate_organized_group,
-)
+from evidence_selection import MaterialHandoff
+from evidence_preparation import prepare_evidence
+from evidence_models import resolve_json_pointer, validate_organized_group
 from schemas import Agent1RunOutput
 from test_evidence_followup import lookup, saved_run
 

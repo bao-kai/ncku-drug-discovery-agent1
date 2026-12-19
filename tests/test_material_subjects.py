@@ -3,7 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from evidence_preparation import EvidencePreparation, selection_input
+from evidence_models import EvidencePreparation
+from evidence_preparation import selection_input
 from evidence_selection import ScopedMaterialHandoff, assemble_question_selection
 from evidence_verification import verify_evidence_result
 from test_nim_evidence import fixture_response

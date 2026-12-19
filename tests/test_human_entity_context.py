@@ -5,7 +5,7 @@ import pytest
 
 import agent1_workflow
 import plan_execution as execution
-import run_nim_evidence
+import evidence_organizer
 from execution_organization import prepare_execution
 from human_entity_context import HumanConfirmedEntityContext
 from natural_language_planner import NaturalLanguageResearchPlanner
@@ -171,7 +171,7 @@ def test_run_query_preserves_original_confirmation_and_propagates_to_organizer(m
         return {'status':'response_received','finish_reason':'stop','response_text':json.dumps(p)}
     monkeypatch.setattr(agent1_workflow,'stream_nim_completion',planner)
     monkeypatch.setattr(execution.ot,'_graphql',fake_graphql)
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',fake_stream)
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',fake_stream)
     result=agent1_workflow.run_query(p['original_question'],object(),tmp_path/'run',human_confirmed_context=c)
     assert result['status']=='references_validated'
     saved=json.loads((tmp_path/'run/execution.json').read_text(encoding='utf-8'))

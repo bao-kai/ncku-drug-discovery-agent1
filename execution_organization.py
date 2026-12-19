@@ -8,15 +8,25 @@ import json
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
-from evidence_preparation import (
+from evidence_models import (
     EvidencePreparation, EvidenceGroup, PreparedSourceRecord,
-    _inventory, _scalar_counts, resolve_json_pointer, selection_input,
+    record_field_inventory, record_scalar_counts, resolve_json_pointer,
 )
+from evidence_organizer import run_prepared_group
+from evidence_preparation import selection_input
+from evidence_selection import group_selection_scope
 from evidence_verification import verify_evidence_result
-from run_nim_evidence import run_prepared_group
-from automatic_followup import followup_catalog, execute_followups, matching_records, validate_organization_run
+from automatic_followup import (
+    followup_catalog, execute_followups, matching_records, planned_candidates, validate_organization_run,
+)
 from execution_coverage import coverage_index, reconcile_gap
+from filter_assessment import already_assessed_filter_input, assessed_filters, group_assessed_result
 from human_entity_context import HumanConfirmedEntityContext, HumanResearchClarification
+from local_material import (
+    basic_record_inventory, gap_availability_report, local_enabled, plan_followup_report, plan_status,
+    python_expression_group, required_fields,
+)
+from run_records import error_record
 
 
 def _native_rows(call):
@@ -116,7 +126,7 @@ def prepare_execution(execution: dict) -> EvidencePreparation:
             disease_id=variables.get('efoId', ''), target_id=variables.get('ensemblId', ''),
             drug_name_key=None, drug_name_variants=[], snapshot_ids=[r.snapshot_id for r in selected],
             context_snapshot_ids=[], record_count=len(selected),
-            field_inventory=_inventory(selected, set()), scalar_value_counts=_scalar_counts(selected),
+            field_inventory=record_field_inventory(selected, set()), scalar_value_counts=record_scalar_counts(selected),
         ))
         for warning in warnings:
             flags.append({'snapshot_id': selected[0].snapshot_id, 'description': warning})
@@ -140,8 +150,8 @@ def prepare_execution(execution: dict) -> EvidencePreparation:
             disease_id=next(iter(diseases)) if len(diseases) == 1 else '',
             target_id=key[1] if key[0] in {'target','expression'} else '',
             drug_name_key=None, drug_name_variants=[], snapshot_ids=[r.snapshot_id for r in rows],
-            context_snapshot_ids=[], record_count=len(rows), field_inventory=_inventory(rows, set()),
-            scalar_value_counts=_scalar_counts(rows),
+            context_snapshot_ids=[], record_count=len(rows), field_inventory=record_field_inventory(rows, set()),
+            scalar_value_counts=record_scalar_counts(rows),
         ))
     # The complete collection ledger is available to every group. In particular,
     # successful empty searches and failed calls are not silently converted to facts.
@@ -178,7 +188,6 @@ def prepare_execution(execution: dict) -> EvidencePreparation:
         for s in execution['steps'] if s['status']=='success' and s.get('operation')=='filter_targets']
     preparation.query_context['native_target_scopes']=deepcopy(target_scopes)
     preparation.query_context['uniprot_targets']=deepcopy(execution.get('uniprot_targets',[]))
-    from filter_assessment import assessed_filters
     preparation.query_context['assessed_filters']=assessed_filters(execution)
     preparation.query_context['baseline_expression_collections']=[c for s in execution['steps']
         if s['status']=='success' for c in s.get('result',{}).get('expression_collections',[])]
@@ -187,10 +196,8 @@ def prepare_execution(execution: dict) -> EvidencePreparation:
     if clarification is not None:
         preparation.query_context['research_clarification']=deepcopy(clarification)
     preparation.query_context['execution_coverage'] = coverage_index(execution, records, groups)
-    from local_material import planned_candidates
     preparation.query_context['local_material_contract']='plan_scoped_v1'
     preparation.query_context['followup_candidates']=planned_candidates(execution)
-    from local_material import python_expression_group
     preparation.model_inputs = [selection_input(preparation, g, preparation.research_question)[0] for g in groups
                                 if not python_expression_group(preparation,g)]
     verify_execution_preparation(preparation, execution)
@@ -240,7 +247,6 @@ def verify_execution_preparation(preparation, execution):
     expected=[dict(step_id=s['step_id'],result=s['result']) for s in execution['steps']
               if s['status']=='success' and s.get('operation')=='filter_targets']
     if not same_json(preparation.query_context.get('executed_filters',[]),expected):raise ValueError('Selection ledger differs from execution')
-    from filter_assessment import assessed_filters
     if not same_json(preparation.query_context.get('assessed_filters',[]),assessed_filters(execution)):
         raise ValueError('Filter assessment differs from source evaluation')
     if not same_json(preparation.query_context.get('execution_coverage',[]), coverage_index(
@@ -263,8 +269,6 @@ def verify_execution_preparation(preparation, execution):
 
 def native_material_delivery(preparation, prepared_path, execution_path=None):
     """Deliver the complete saved source ledger, independent of model choices."""
-    from local_material import basic_record_inventory
-    from evidence_selection import group_selection_scope
     return dict(
         producer='python', source_run_id=preparation.source_run_id,
         basic_records=basic_record_inventory(preparation),
@@ -304,7 +308,6 @@ def organize_execution(execution, client, output_path, *, execution_path=None):
     report['target_selection_results']=deepcopy(preparation.query_context.get('executed_filters',[]))
     report['target_identity_inventory']=deepcopy(execution.get('uniprot_targets',[]))
     report['assessed_filters']=deepcopy(preparation.query_context.get('assessed_filters',[]))
-    from local_material import plan_status,required_fields
     report['plan_material_status']=plan_status(execution,preparation)
     report['material_requirements']={g.group_id:required_fields(preparation,g) for g in preparation.groups}
     def save():
@@ -321,7 +324,6 @@ def organize_execution(execution, client, output_path, *, execution_path=None):
                         'references_validated' if all_valid and execution['status'] == 'completed' else 'incomplete')
     save()  # Persist the first accepted/failed pass before any supplemental work.
     report = finish_followup(execution, report, client, output_path)
-    from local_material import gap_availability_report
     final_preparation = EvidencePreparation.model_validate_json(
         Path(report['material_delivery']['preparation_file']).read_text(encoding='utf-8'))
     report['gap_availability'] = gap_availability_report(final_preparation, report)
@@ -337,7 +339,6 @@ def finish_followup(execution, report, client, output_path):
     original_preparation = prepare_execution(execution)
     coverage = original_preparation.query_context['execution_coverage']
     original_groups = {g.group_id: g for g in original_preparation.groups}
-    from local_material import local_enabled,plan_followup_report,required_fields
     planned=local_enabled(original_preparation)
     dispatch=plan_followup_report(execution,report,original_preparation) if planned else report
     if planned:
@@ -352,7 +353,6 @@ def finish_followup(execution, report, client, output_path):
             continue
         for i, flag in enumerate((g['result'].get('structured_output') or {}).get('review_flags', [])):
             decision = reconcile_gap(flag, coverage, original_groups[g['group_id']], original_preparation.source_records)
-            from filter_assessment import group_assessed_result,already_assessed_filter_input
             if already_assessed_filter_input(group_assessed_result(original_preparation,original_groups[g['group_id']]),decision):
                 decision['disposition']='filter_input_already_evaluated'
                 non_actionable[g['group_id'],i]='Typed source field is present in the evaluated retrieved collection; zero matches or its truncation alone is not an executable missing-material request.'
@@ -417,7 +417,6 @@ def finish_followup(execution, report, client, output_path):
         path = Path(output_path).with_suffix(f'.supplement.{number}.preparation.json')
         path.write_text(delta.model_dump_json(indent=2), encoding='utf-8')
         group_id = delta.groups[0].group_id
-        from diagnosis_stream import error_record
         try:
             result = run_prepared_group(delta, group_id, client)
             verification = verify_evidence_result(delta, result)
@@ -461,7 +460,7 @@ def _supplement_preparation(preparation, execution, packet, originals):
     group = native.model_copy(update=dict(
         group_id=str(uuid5(NAMESPACE_URL, f'{native.group_id}/supplement/{sorted(ids)}')),
         snapshot_ids=packet['ids'], context_snapshot_ids=[], record_count=len(rows),
-        field_inventory=_inventory(rows, set()), scalar_value_counts=_scalar_counts(rows)))
+        field_inventory=record_field_inventory(rows, set()), scalar_value_counts=record_scalar_counts(rows)))
     # Retain the complete local source ledger for collection-count verification.
     # selection_input sends only this group's selected rows, never the old rows.
     delta.groups = [group]

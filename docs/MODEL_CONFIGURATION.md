@@ -19,7 +19,7 @@ Since 2026-12-19 every hosted NVIDIA NIM role is one entry in `model_roles.ROLES
 | Role | Model | Output mode | Max attempts | Caller |
 |---|---|---|---|---|
 | `planner` | `nvidia/nemotron-3-ultra-550b-a55b`, thinking on | ordinary JSON | 1 | `agent1_workflow.HostedPlannerModel` |
-| `organizer` | `nvidia/nemotron-3.5-lightning-30b-a3b`, thinking off | hosted `json_schema` (wire-encoded for reference catalogs) | 2 | `run_nim_evidence.run_prepared_group` |
+| `organizer` | `nvidia/nemotron-3.5-lightning-30b-a3b`, thinking off | hosted `json_schema` (wire-encoded for reference catalogs) | 2 | `evidence_organizer.run_prepared_group` |
 | `agent2` | `nvidia/nemotron-3-ultra-550b-a55b`, thinking on | ordinary JSON | 1 | `agent2_nim.NimAgent2Adapter` (extract and synthesize) |
 | `semantic_checker` | `nvidia/nemotron-3-ultra-550b-a55b`, thinking on | ordinary JSON | 1 | retained `evidence_semantic_checker` |
 | `diagnoser` | `z-ai/glm-5.3-flash` | ordinary JSON | 1 | `compact_error_diagnosis` -> `diagnosis_stream.worker` subprocess, per-operation timeouts 30/1200/30/30 s |

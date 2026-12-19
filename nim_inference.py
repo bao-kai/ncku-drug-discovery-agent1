@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from time import monotonic, sleep
 from typing import Any
 from copy import deepcopy
-from diagnosis_stream import error_record, HEADERS
+from run_records import error_record, HEADERS
 from source_http import service_retry_delay
 from model_roles import HOSTED_JSON_SCHEMA, role as nim_role
 

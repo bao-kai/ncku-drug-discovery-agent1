@@ -9,9 +9,10 @@ from langchain_core.messages import AIMessage
 from natural_language_planner import DirectJsonPlanAgent, DirectJsonPatchAgent, NaturalLanguageResearchPlanner
 from plan_execution import PlanExecutor
 from execution_organization import organize_execution
+from filter_assessment import filter_answer
 from nim_inference import stream_nim_completion
 from compact_error_diagnosis import diagnose_failure
-from diagnosis_stream import error_record
+from run_records import error_record
 
 
 class HostedPlannerModel:
@@ -104,7 +105,6 @@ def _run_query(question, client, output_dir, *, acceptance_case=None,
     if result.get('material_delivery'):
         summary['delivery']['material_delivery']=result['material_delivery']
     if result.get('assessed_filters'):
-        from filter_assessment import filter_answer
         answer_path=output_dir/'answer.md'
         answer_path.write_text(filter_answer(execution,result,str(execution_path.resolve())),encoding='utf-8')
         summary['delivery']['answer_file']=str(answer_path.resolve())

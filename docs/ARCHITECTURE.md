@@ -103,13 +103,19 @@ The Natural-language Planner has no retrieval tools. It creates a plan and Pytho
 | Europe PMC adapter | `query_europepmc.py` | Bounded search connected to V2 execution; PMID/full text remain separate follow-up adapters |
 | ClinicalTrials.gov adapter | `query_clinicaltrials.py` | Bounded search connected to V2 execution; exact NCT remains a separate follow-up adapter |
 | Validation/review | `expert_review.py`, `evidence_pipeline.py` | Partial |
+| Evidence data models | `evidence_models.py`: `EvidencePreparation`, `EvidenceGroup`, `PreparedSourceRecord`, organized-output models, JSON-pointer resolution, record inventories, field value states | Bottom of the evidence stage; imports no repository module |
+| Evidence catalog/scope | `evidence_selection.py` (catalog units, subjects, filter scope, selection models and assembly), `evidence_packet.py`, `organizer_wire.py` | Depends only on `evidence_models` |
 | Evidence group/input preparation | `evidence_preparation.py` | Offline source-linked groups and model messages implemented; no model invocation |
-| NIM evidence organization entry | `run_nim_evidence.py` | Live-tested on saved LECANEMAB and NCT04241068 evidence; content defects remain |
+| Organizer call + assembly | `evidence_organizer.py`: `run_prepared_group` (one organizer request per group), `assemble_organizer_selection` (also replayed by verification) | Library; used by `execution_organization` and the script |
+| NIM evidence organization entry | `run_nim_evidence.py` (script: `main` only) | Live-tested on saved LECANEMAB and NCT04241068 evidence; content defects remain |
+| Generic run records | `run_records.py` (atomic JSON save/read, digest, redaction, `error_record`), `strict_json.py` (strict one-object JSON parser) | Leaf utilities for sources, inference, workflows and diagnosis; `diagnosis_stream.py` keeps only the diagnosis subprocess |
 | Source verification report | `evidence_verification.py` | Automated structural/source checks plus explicit per-item wording review; semantic review not automated |
 | Model initial semantic check experiment | `evidence_semantic_checker.py` | Removed from default runner at user's request; code and failed experiments retained |
 | V2 execution compiler | `plan_execution.py`, `agent.py execute-plan` | Source-operation subset live-tested across four sources; arbitrary analysis/filter/aggregation not implemented |
 | Execution -> organization bridge | `execution_organization.py` | Four-source preparation and provenance checks; native target grouping; hosted organizer integration live-tested on PDAC–KRAS |
-| Conditional source follow-up | `automatic_followup.py`, `execution_organization.py` | Grounded candidate selection, exact-ID cache reuse, one supplemental round and affected-group re-organization; PMID path live-tested |
+| Conditional source follow-up | `automatic_followup.py` (candidates incl. `planned_candidates`, execution), `execution_organization.py` | Grounded candidate selection, exact-ID cache reuse, one supplemental round and affected-group re-organization; PMID path live-tested |
+
+Evidence-stage import layers, bottom -> top (enforced by `tests/test_import_layers.py`: no repository import cycle incl. function-local imports, no upward or deferred import between these modules, no library imports a script): `evidence_models` -> `evidence_selection`, `evidence_packet`, `organizer_wire` -> `execution_coverage`, `automatic_followup`, `filter_assessment` -> `local_material` -> `evidence_preparation` -> `evidence_organizer` -> `evidence_verification` -> `execution_organization`.
 | Stage 1 handoff | schemas in progress | Not finalized |
 
 ## Execution policy

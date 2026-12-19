@@ -3,7 +3,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
-from evidence_preparation import EvidencePreparation
+from evidence_models import EvidencePreparation
 from evidence_selection import group_selection_scope
 from execution_organization import prepare_execution, same_json
 from local_material import basic_record_inventory, plan_status

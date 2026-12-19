@@ -3,12 +3,13 @@ from pathlib import Path
 import json
 
 import pytest
-from evidence_selection import build_catalog, content_catalog, assemble_organizer_selection
+from evidence_selection import build_catalog, content_catalog
+from evidence_organizer import assemble_organizer_selection
 from evidence_packet import unpack_input
-from evidence_preparation import resolve_json_pointer
+from evidence_models import resolve_json_pointer
 from evidence_verification import verify_evidence_result
 from test_organizer_record_binding import prepared
-import run_nim_evidence
+import evidence_organizer
 
 
 @pytest.mark.parametrize('case_index',[0,1,2])
@@ -63,8 +64,8 @@ def test_warning_id_rejected_even_if_model_invents_it_despite_filtered_enum(part
 def test_python_still_reports_truncation_without_model_selecting_warning(monkeypatch):
     _,p,g,_,units=prepared();key=next(iter(units))
     raw=dict(claims=[dict(question_id='Q1',evidence_ids=[key])],review_flags=[])
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',lambda *a,**k:dict(status='response_received',finish_reason='stop',response_text=json.dumps(raw)))
-    result=run_nim_evidence.run_prepared_group(p,g.group_id,object())
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',lambda *a,**k:dict(status='response_received',finish_reason='stop',response_text=json.dumps(raw)))
+    result=evidence_organizer.run_prepared_group(p,g.group_id,object())
     assert result['output_contract']=='source_material_v6'
     assert result['status']=='references_validated'
     assert all(u['reference_scope']=='raw_record' for u in result['structured_output']['source_facts'].values())

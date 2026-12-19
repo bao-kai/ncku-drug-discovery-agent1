@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 import requests
 from pydantic import BaseModel, Field, computed_field
-from diagnosis_stream import redact
+from run_records import redact
 from source_http import request, record_failure
 
 ENDPOINT = 'https://www.ebi.ac.uk/europepmc/webservices/rest/search'

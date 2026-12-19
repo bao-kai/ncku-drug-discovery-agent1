@@ -1,7 +1,10 @@
 """Plan-scoped availability and model views; the full native ledger stays local."""
 from copy import deepcopy
 from collections import Counter
+from pathlib import Path
 
+from automatic_followup import planned_candidates
+from evidence_models import EvidencePreparation, field_value_state, resolve_json_pointer
 from operation_registry import operations_with_source
 
 EXPRESSION_FIELDS = {'targetId','targetFromSourceId','datasourceId','datatypeId','unit',
@@ -79,7 +82,6 @@ def selected_pointers(preparation, group, units):
 
 def model_records(records, units):
     """A declared native-field view. Missing from this view never means uncollected."""
-    from evidence_preparation import resolve_json_pointer
     result=[]
     for record in records:
         item=deepcopy(record);native={}
@@ -124,46 +126,6 @@ def wire_coverage(preparation,group):
             for row in coverage_for_group(preparation,group)]
 
 
-def planned_candidates(execution):
-    """Only explicit question locators or missing abstracts already requested by Plan."""
-    from automatic_followup import followup_catalog,signature
-    candidates=followup_catalog(execution)
-    calls={c['call_id']:c for c in execution['calls']}
-    specs={s['step_id']:s for s in execution['manifest'].get('plan_steps',[])}
-    attempted={signature(c['tool'],c['arguments']) for c in calls.values()}
-    publication_operations=operations_with_source('europe_pmc')
-    result=[]
-    for candidate in candidates:
-        explicit=any(o.get('reference_scope')=='manifest' for o in candidate['origins'])
-        needed=False
-        if candidate['tool']=='get_publication_by_pmid':
-            for origin in candidate['origins']:
-                call=calls.get(origin.get('call_id'),{})
-                if call.get('source')!='europe_pmc' or specs.get(call.get('step_id'),{}).get('operation') not in publication_operations:
-                    continue
-                raw=call.get('raw_response') or {}
-                rows=[raw['raw_record']] if isinstance(raw.get('raw_record'),dict) else raw.get('records',[])
-                needed |= any(str(r.get('id'))==candidate['arguments']['pmid'] and r.get('source')=='MED'
-                              and r.get('abstractText') in (None,'') and r.get('hasAbstract') != 'N' for r in rows)
-        if explicit or needed:
-            item=deepcopy(candidate)
-            if needed:
-                complete=[]
-                for call in calls.values():
-                    if call.get('source')!='europe_pmc' or call.get('status')!='success':continue
-                    raw=call.get('raw_response') or {}
-                    rows=[raw['raw_record']] if isinstance(raw.get('raw_record'),dict) else raw.get('records',[])
-                    if any(str(r.get('id'))==item['arguments']['pmid'] and r.get('source')=='MED'
-                           and isinstance(r.get('abstractText'),str) and r['abstractText'].strip() for r in rows):
-                        complete.append(call['call_id'])
-                if complete:item.update(status='available',existing_call_id=complete[0])
-                elif signature(item['tool'],item['arguments']) in attempted:item['status']='attempted'
-                else:item.update(status='ready',existing_call_id=None)
-            item['requirement_basis']='explicit_question_locator' if explicit else 'Plan_requested_publication_abstract'
-            result.append(item)
-    return result
-
-
 def candidates_for_group(preparation,group):
     records={r.snapshot_id:r for r in preparation.source_records}
     calls={records[sid].execution_origin['call_id'] for sid in group.snapshot_ids+group.context_snapshot_ids}
@@ -173,8 +135,6 @@ def candidates_for_group(preparation,group):
 
 def required_fields(preparation,group):
     """Availability only. Zero and false are source values, never empty fields."""
-    from execution_coverage import _field_value_state
-    from evidence_preparation import resolve_json_pointer
     records={r.snapshot_id:r for r in preparation.source_records}
     ops=operations(preparation,group)
     pointers=(['/median','/datasourceId','/datatypeId','/unit','/tissueBiosample']
@@ -189,7 +149,7 @@ def required_fields(preparation,group):
             if pointer=='/abstractText' and raw.get('hasAbstract')=='N' and raw.get('abstractText') in (None,''):
                 state='not_available'
             else:
-                try:state=_field_value_state(resolve_json_pointer(raw,pointer))
+                try:state=field_value_state(resolve_json_pointer(raw,pointer))
                 except ValueError:state='not_provided_by_source'
             counts[state]+=1
         requirements.append(dict(pointer=pointer,observed_states=dict(counts),scope='native_returned_records_only',
@@ -310,8 +270,6 @@ def gap_availability_report(preparation, report):
 
     This is delivery metadata, never a semantic verdict or dispatch input.
     """
-    from pathlib import Path
-    from evidence_preparation import EvidencePreparation
     specs={s['step_id']:s for s in preparation.query_context.get('manifest',{}).get('plan_steps',[])}
     targets={e['entity_ref']:e for e in preparation.query_context.get('manifest',{}).get('entities',[]) if e['entity_type']=='target'}
     calls={c['call_id']:c for c in preparation.query_context.get('execution_calls',[])}

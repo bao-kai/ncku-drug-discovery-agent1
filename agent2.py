@@ -95,7 +95,7 @@ class TargetDrugEvidenceAnalysisAgent:
 
     def run(self, reader, **scope):
         import json
-        from diagnosis_stream import error_record
+        from run_records import error_record
         from schemas import Agent2AnalysisDraft, EvidenceRequest, TargetDrugLinkCard
 
         view = reader.select(**scope)

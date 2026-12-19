@@ -3,7 +3,7 @@ from pathlib import Path
 
 import agent1_workflow
 import plan_execution
-import run_nim_evidence
+import evidence_organizer
 from test_executable_inventory import runtime_payload
 from test_plan_execution import fake_graphql
 from test_execution_organization import fake_stream
@@ -23,7 +23,7 @@ def test_natural_language_to_final_delivery_uses_runtime_contract(monkeypatch, t
         return fake_graphql(query, variables)
     monkeypatch.setattr(agent1_workflow, 'stream_nim_completion', planner)
     monkeypatch.setattr(plan_execution.ot, '_graphql', source)
-    monkeypatch.setattr(run_nim_evidence, 'stream_nim_completion', fake_stream)
+    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', fake_stream)
     monkeypatch.setattr(agent1_workflow, 'diagnose_failure', lambda *a: (_ for _ in ()).throw(
         AssertionError('Successful workflow must not invoke diagnosis')))
     result = agent1_workflow.run_query(payload['original_question'], object(), tmp_path/'run')

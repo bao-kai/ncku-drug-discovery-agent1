@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 from openai.types import CompletionUsage
 
+import evidence_organizer as organizer
 import run_nim_evidence as nim
 from evidence_preparation import prepare_evidence
 from nim_inference import stream_nim_completion
@@ -100,7 +101,7 @@ def test_one_request_uses_official_parameters_and_separates_reasoning_from_json(
                          chunk(text[:30]), chunk(text[30:]), chunk(finish="stop")])
     client = Mock()
     client.chat.completions.create.return_value = stream
-    result = nim.run_prepared_group(prepared, prepared.groups[0].group_id, client)
+    result = organizer.run_prepared_group(prepared, prepared.groups[0].group_id, client)
     client.chat.completions.create.assert_called_once_with(
         model=ORGANIZER.model, messages=prepared.model_inputs[0].messages,
         **ORGANIZER.parameters(),
@@ -133,7 +134,7 @@ def test_truncated_or_interrupted_stream_cannot_be_marked_valid(finish):
     client.chat.completions.create.return_value = FakeStream([
         chunk(json.dumps(response)), chunk(finish=finish),
     ])
-    result = nim.run_prepared_group(prepared, prepared.groups[0].group_id, client)
+    result = organizer.run_prepared_group(prepared, prepared.groups[0].group_id, client)
     assert result["status"] == "incomplete_response"
     assert result["structured_output"] is None
     assert result["response_text"]
@@ -147,7 +148,7 @@ def test_invalid_answer_is_saved_for_diagnosis_without_repair_requests(kind):
     text = "not JSON" if kind == "invalid_json" else json.dumps(response)
     client = Mock()
     client.chat.completions.create.return_value = FakeStream([chunk(text), chunk(finish="stop")])
-    result = nim.run_prepared_group(prepared, prepared.groups[0].group_id, client)
+    result = organizer.run_prepared_group(prepared, prepared.groups[0].group_id, client)
     assert result["status"] == "invalid_response"
     assert result["response_text"] == text
     assert result["structured_output"] is None
@@ -161,7 +162,7 @@ def test_stream_error_preserves_partial_response_and_does_not_log_exception_secr
     client = Mock()
     stream = FakeStream([chunk("partial"), error])
     client.chat.completions.create.return_value = stream
-    result = nim.run_prepared_group(prepared, prepared.groups[0].group_id, client)
+    result = organizer.run_prepared_group(prepared, prepared.groups[0].group_id, client)
     assert result["status"] == "api_error"
     assert result['error']['type'] == 'RuntimeError' and result['error']['http_status'] == 403
     assert result['error']['stage'] == 'iterate'
@@ -177,10 +178,10 @@ def test_markdown_json_fence_is_accepted_but_unknown_group_never_calls_model():
     client.chat.completions.create.return_value = FakeStream([
         chunk("```json\n" + json.dumps(response) + "\n```"), chunk(finish="stop"),
     ])
-    assert nim.run_prepared_group(prepared, prepared.groups[0].group_id, client)["status"] == "references_validated"
+    assert organizer.run_prepared_group(prepared, prepared.groups[0].group_id, client)["status"] == "references_validated"
     client.reset_mock()
     with pytest.raises(ValueError, match="exactly one"):
-        nim.run_prepared_group(prepared, "unknown", client)
+        organizer.run_prepared_group(prepared, "unknown", client)
     client.chat.completions.create.assert_not_called()
 
 
@@ -196,7 +197,7 @@ def test_hosted_schema_uses_packet_local_enums_and_schema_error_never_falls_back
     _,p,g,packet,units=local_packet()
     class UnsupportedSchema(Exception):status_code=400
     client=Mock();client.chat.completions.create.side_effect=UnsupportedSchema('unsupported schema')
-    result=nim.run_prepared_group(p,g.group_id,client)
+    result=organizer.run_prepared_group(p,g.group_id,client)
     assert result['status']=='api_error' and result['error']['http_status']==400
     assert result['structured_output'] is None
     assert client.chat.completions.create.call_count==1
@@ -217,7 +218,7 @@ def test_nonconforming_service_json_is_still_rejected_without_repair():
     p,_=fixture_response();client=Mock()
     broken='{"claims":[] "review_flags":[]}'
     client.chat.completions.create.return_value=FakeStream([chunk(broken,finish='stop')])
-    result=nim.run_prepared_group(p,p.groups[0].group_id,client)
+    result=organizer.run_prepared_group(p,p.groups[0].group_id,client)
     assert result['status']=='invalid_response' and result['structured_output'] is None
     assert result['error']['type']=='JSONDecodeError'
     assert result['response_text']==broken

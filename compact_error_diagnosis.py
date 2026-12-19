@@ -9,8 +9,14 @@ from pathlib import Path
 import platform
 import shutil
 
-from diagnosis_stream import LIMIT, digest, error_record, read, redact, save, supervise
+from diagnosis_stream import LIMIT, supervise
+from evidence_models import EvidencePreparation
+from evidence_preparation import selection_input
+from evidence_selection import study_subjects
 from model_roles import role as nim_role
+from operation_registry import OPERATION_TABLE
+from run_records import digest, error_record, read, redact, save
+from strict_json import parse_json_object
 
 ROOT = Path(__file__).resolve().parent
 DIAGNOSER = nim_role('diagnoser')
@@ -48,14 +54,12 @@ def _source_entry(filename, table, key, id):
 
 def _gap_failure_context(preparation, group_id, result):
     """Only the recorded locator conflict, not the full response/source bodies."""
-    from evidence_preparation import EvidencePreparation, selection_input
-    from evidence_selection import study_subjects
     model = EvidencePreparation.model_validate(preparation)
     group = next(g for g in model.groups if g.group_id == group_id)
     _, units = selection_input(model, group, model.research_question)
     records = {r.snapshot_id: r for r in model.source_records}
     subjects = study_subjects('', units, records)
-    raw = result.get('selection_output') or _parse_proposal(result.get('response_text', ''))
+    raw = result.get('selection_output') or parse_json_object(result.get('response_text', ''))
     for index, gap in enumerate(raw.get('review_flags', [])):
         subject = gap.get('subject_ref')
         locators = []
@@ -222,7 +226,6 @@ def build_materials(summary, output_dir, exception=None):
         # succeeded, retain the last call before the local step failure.
         relevant_calls.update(c['call_id'] for c in (failed or step_calls[-1:]))
     # Missing canonical operations are relevant even if the failed Plan omitted them.
-    from operation_registry import OPERATION_TABLE
     for error in errors:
         actual = error['actual']
         if isinstance(actual, dict):
@@ -252,29 +255,6 @@ def build_materials(summary, output_dir, exception=None):
     return redact(material, max_string_length=None), refs
 
 
-def _parse_proposal(text):
-    """One complete JSON object, optionally enclosed in one complete fence."""
-    text = text.strip()
-    if text.startswith('```'):
-        match = re.fullmatch(r'```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```', text)
-        if not match:
-            raise ValueError('Expected one complete JSON fence')
-        text = match.group(1)
-    def unique(items):
-        result = {}
-        for key, value in items:
-            if key in result:
-                raise ValueError('Duplicate JSON key: ' + key)
-            result[key] = value
-        return result
-    def invalid_constant(value):
-        raise ValueError('Invalid JSON constant: ' + value)
-    proposal = json.loads(text, object_pairs_hook=unique, parse_constant=invalid_constant)
-    if not isinstance(proposal, dict):
-        raise ValueError('Expected one JSON object')
-    return proposal
-
-
 def _extract(directory):
     reasoning, content = [], []
     events = directory/'events.jsonl'
@@ -295,7 +275,7 @@ def _extract(directory):
     if status['status'] != 'response_complete':
         return dict(status='diagnosis_failed', transport_status=status['status'])
     try:
-        proposal=_parse_proposal(text)
+        proposal=parse_json_object(text)
         valid = isinstance(proposal,dict) and proposal.get('decision') in {
             'operation_table','rules','both','neither','insufficient_information'}
         valid = valid and all(k in proposal for k in ['reasons','optional_draft','scope_and_counterexample','uncertainties'])

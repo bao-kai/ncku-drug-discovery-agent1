@@ -4,6 +4,8 @@ from copy import deepcopy
 import json
 import re
 
+from evidence_models import parse_organized_group_json
+
 
 INSTRUCTION = (
     "For this wire response, claims is a set of selected evidence references, encoded as an object: "
@@ -84,8 +86,6 @@ def _unique(pairs):
 
 def decode_selected_references(text, schema):
     """Reject duplicate keys before parsing loses them, then restore original links."""
-    from evidence_preparation import parse_organized_group_json
-
     raw = parse_organized_group_json(text, object_pairs_hook=_unique)
     def keys(definition):
         if definition is False:return []

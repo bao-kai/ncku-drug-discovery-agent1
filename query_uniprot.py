@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 import re
 import requests
 from source_http import request, record_failure
-from diagnosis_stream import redact
+from run_records import redact
 
 ENDPOINT='https://rest.uniprot.org/uniprotkb/search'
 FIELDS='accession,id,gene_names,protein_name,organism_id,cc_alternative_products,xref_ensembl'

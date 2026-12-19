@@ -9,7 +9,7 @@ from typing import Any, Literal
 import requests
 from pydantic import BaseModel, Field, computed_field
 from source_http import request, record_failure
-from diagnosis_stream import redact
+from run_records import redact
 
 
 ENDPOINT = "https://clinicaltrials.gov/api/v2/studies"

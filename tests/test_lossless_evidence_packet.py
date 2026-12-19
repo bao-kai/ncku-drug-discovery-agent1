@@ -4,12 +4,13 @@ import json
 import pytest
 
 from evidence_packet import pack_input,unpack_input
-from evidence_preparation import EvidencePreparation,selection_input
+from evidence_models import EvidencePreparation
+from evidence_preparation import selection_input
 from execution_organization import prepare_execution,verify_execution_preparation,organize_execution
 from evidence_selection import (ScopedMaterialHandoff,group_source_subjects,group_selection_scope,
     validate_content_annotation_scopes,assemble_question_selection)
 from evidence_verification import verify_evidence_result
-from run_nim_evidence import run_prepared_group
+from evidence_organizer import run_prepared_group
 from test_execution_organization import execution
 
 
@@ -143,8 +144,8 @@ def test_v6_selection_reassembly_and_verification_use_same_derived_source_scope(
     raw=selection.model_dump()
     for a in raw['content_annotations']:
         a.pop('entity_ref');a.pop('source_subject_ref')
-    import run_nim_evidence
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',lambda *args:dict(status='response_received',finish_reason='stop',response_text=json.dumps(raw)))
+    import evidence_organizer
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',lambda *args:dict(status='response_received',finish_reason='stop',response_text=json.dumps(raw)))
     result=run_prepared_group(p,g.group_id,object())
     assert result['status']=='references_validated' and result['output_contract']=='source_material_v7'
     binding=result['structured_output']['content_annotations'][0]['source_subject_binding']
@@ -177,9 +178,9 @@ def test_empty_selection_is_background_but_keeps_all_native_audit_and_model_path
     e=execution();p=prepare_execution(e);g=p.groups[0]
     filters=dict(targets=[],unknown_targets=[],selection_input_keys=[[g.disease_id,g.target_id]],scope='Retrieved only')
     e['steps'].append(dict(step_id='filter',operation='filter_targets',status='success',result=filters))
-    import run_nim_evidence
+    import evidence_organizer
     from test_execution_organization import fake_stream
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',fake_stream)
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',fake_stream)
     report=organize_execution(e,object(),tmp_path/'org.json')
     assert report['target_selection_results'][0]['result']['targets']==[]
     assert len(report['groups'])==len(p.groups)  # No bypass/short-circuit of the existing model flow.

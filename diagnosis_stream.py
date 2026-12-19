@@ -9,51 +9,10 @@ import sys
 from time import monotonic
 from datetime import datetime, timezone
 
+from run_records import HEADERS, error_record, read, save
+
 ROOT = Path(__file__).resolve().parent
 LIMIT = 1200
-HEADERS = {'x-request-id', 'request-id', 'nvcf-reqid', 'retry-after', 'content-type', 'date'}
-
-def read(path):
-    return json.loads(path.read_text(encoding='utf-8'))
-
-
-def save(path, obj):
-    temporary = path.with_name(path.name + '.pending')
-    with temporary.open('w', encoding='utf-8') as f:
-        json.dump(obj, f, ensure_ascii=False, indent=2)
-        f.flush()
-    temporary.replace(path)
-
-
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def redact(value, max_string_length=4096):
-    if isinstance(value, dict):
-        return {str(k): '[redacted]' if re.search(r'authorization|api.?key|password|secret|token|proxy', str(k), re.I)
-                else redact(v, max_string_length) for k, v in value.items()}
-    if isinstance(value, list):
-        return [redact(v, max_string_length) for v in value]
-    if isinstance(value, str):
-        value = re.sub(r'(?i)Bearer\s+\S+|nvapi-[\w-]+', '[redacted]', value)
-        value = re.sub(r'(https?://)[^/\s@]+@', r'\1[redacted]@', value)
-        return value[:max_string_length] if max_string_length is not None else value
-    return value
-
-
-def error_record(exc):
-    chain, seen = [], set()
-    node = exc
-    while node is not None and id(node) not in seen:
-        seen.add(id(node))
-        chain.append(dict(type=type(node).__name__, message=redact(str(node))))
-        node = node.__cause__ or node.__context__
-    response = getattr(exc, 'response', None)
-    return dict(type=type(exc).__name__, causes=chain,
-                http_status=getattr(exc, 'status_code', None), request_id=getattr(exc, 'request_id', None),
-                safe_headers={k: v for k, v in response.headers.items() if k.lower() in HEADERS} if response is not None else {},
-                safe_body=redact(getattr(exc, 'body', None)))
 
 
 def worker(directory):

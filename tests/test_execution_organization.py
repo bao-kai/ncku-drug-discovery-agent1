@@ -4,10 +4,11 @@ import json
 import pytest
 
 import execution_organization as bridge
-from evidence_preparation import resolve_json_pointer, selection_input
+from evidence_models import resolve_json_pointer
+from evidence_preparation import selection_input
 from evidence_selection import build_catalog
 from evidence_verification import verify_evidence_result
-import run_nim_evidence
+import evidence_organizer
 
 
 def execution():
@@ -89,7 +90,7 @@ def fake_stream(client, role, messages, response_schema=None):
 
 
 def test_all_groups_organized_without_retrieval_and_with_source_verification(monkeypatch, tmp_path):
-    monkeypatch.setattr(run_nim_evidence, 'stream_nim_completion', fake_stream)
+    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', fake_stream)
     e = execution()
     report = bridge.organize_execution(e, object(), tmp_path / 'organized.json')
     assert report['status'] == 'references_validated'
@@ -112,7 +113,7 @@ def test_failed_calls_and_empty_searches_are_not_fabricated_facts(monkeypatch, t
     assert len(p.groups) == 3
     assert any(c['status'] == 'error' for c in p.query_context['execution_calls'])
     assert any(c['datasource_id'] == 'papers' and c['fetched_evidence_count'] == 0 for c in p.source_collections)
-    monkeypatch.setattr(run_nim_evidence, 'stream_nim_completion', fake_stream)
+    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', fake_stream)
     assert bridge.organize_execution(e, object(), tmp_path / 'partial.json')['status'] == 'incomplete'
 
 
@@ -122,7 +123,7 @@ def test_invalid_model_reference_fails_without_retry(monkeypatch, tmp_path):
         count.append(1)
         return dict(status='response_received', finish_reason='stop', response_text=json.dumps({
             'claims': [{'question_id': 'Q1', 'evidence_ids': ['FAKE']}], 'review_flags': []}))
-    monkeypatch.setattr(run_nim_evidence, 'stream_nim_completion', invalid)
+    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', invalid)
     e = execution()
     e['calls'] = e['calls'][:1]
     e['steps'] = e['steps'][:1]

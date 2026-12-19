@@ -1,6 +1,7 @@
 """Reproduce executed filters and expose bounded outcomes, including zero matches."""
 from copy import deepcopy
 import json
+from evidence_selection import group_selection_scope
 from target_evidence_inventory import target_inventory,filter_inventory
 
 
@@ -41,7 +42,6 @@ def assessed_filters(execution):
 
 
 def group_assessed_result(preparation,group):
-    from evidence_selection import group_selection_scope
     scope=group_selection_scope(preparation,group)
     if scope is None:return None
     wanted={r['filter_step_id'] for r in scope['candidate_memberships']}

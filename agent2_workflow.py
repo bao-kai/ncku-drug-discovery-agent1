@@ -5,8 +5,8 @@ import json
 
 from agent2_nim import NimAgent2Adapter,CapacityError,Agent2ModelError,digest,save
 from agent2_evidence import (Extraction,Synthesis,native_card,source_links,validate_extraction,exact_findings,fact_index,fact_items)
-from evidence_preparation import resolve_json_pointer
-from diagnosis_stream import error_record
+from evidence_models import resolve_json_pointer
+from run_records import error_record
 from schemas import Agent2RequestDraft,EvidenceRequest
 from agent2_scope import scope_catalog,validate_claims,citation_links
 
@@ -248,7 +248,7 @@ class Agent2EvidenceWorkflow:
                      for k,p in source_files.items() if p and Path(p).is_file()},model_contract=self.adapter.contract,
             extraction_contract=digest(self.adapter.request('extract',{},Extraction)),synthesis_contract=Synthesis.model_json_schema(),
             implementation_hashes={name:__import__('hashlib').sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
-                for name in ('agent2_workflow.py','agent2_evidence.py','agent2_nim.py','agent2_scope.py','agent2_material.py','schemas.py','compact_error_diagnosis.py')})
+                for name in ('agent2_workflow.py','agent2_evidence.py','agent2_nim.py','agent2_scope.py','agent2_material.py','schemas.py','strict_json.py')})
         fingerprint=digest(manifest)
         if (out/'manifest.json').exists() and json.loads((out/'manifest.json').read_text(encoding='utf8'))['input_hash']!=fingerprint:
             raise ValueError('Output directory belongs to incompatible source/version/question/scope/model contract')

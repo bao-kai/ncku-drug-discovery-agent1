@@ -7,7 +7,7 @@ from pathlib import Path
 import nim_inference as nim
 import nemotron_tokenizer
 from model_roles import nim_client, role as nim_role
-from compact_error_diagnosis import _parse_proposal
+from strict_json import parse_json_object
 
 PROJECT_BOUND=262144  # Existing conservative project working bound, not verified hosted capacity.
 AGENT2=nim_role('agent2')  # Own role entry: the planner's model can change without moving Agent 2.
@@ -147,7 +147,7 @@ class NimAgent2Adapter:
         save(directory/'raw_result.json',result)
         if result['status']!='response_received' or result.get('finish_reason')!='stop':
             raise Agent2ModelError(result)
-        parsed=schema.model_validate(_parse_proposal(result['response_text']))
+        parsed=schema.model_validate(parse_json_object(result['response_text']))
         save(directory/'parsed.json',parsed.model_dump(mode='json'))
         return parsed
 

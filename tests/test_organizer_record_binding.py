@@ -6,11 +6,13 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
-from evidence_preparation import EvidencePreparation, selection_input, _inventory, _scalar_counts
-from evidence_selection import OrganizerSelection, assemble_organizer_selection, build_catalog
+from evidence_models import EvidencePreparation, record_field_inventory, record_scalar_counts
+from evidence_preparation import selection_input
+from evidence_selection import OrganizerSelection, build_catalog
+from evidence_organizer import assemble_organizer_selection
 from evidence_verification import verify_evidence_result
 from execution_coverage import bind_coverage_selections
-import run_nim_evidence
+import evidence_organizer
 
 
 @pytest.fixture(autouse=True)
@@ -36,8 +38,8 @@ def prepared():
         groups=[dict(group_id=f['provenance']['original_group_id'],source='open_targets',datasource_id=None,disease_id='MONDO_0005184',
             target_id=f['native_target_scopes'][records[0]['snapshot_id']],drug_name_key=None,drug_name_variants=[],
             snapshot_ids=[records[0]['snapshot_id']],context_snapshot_ids=[records[1]['snapshot_id']],record_count=1,field_inventory={})]))
-    p.groups[0].field_inventory=_inventory(p.source_records[:1],set())
-    p.groups[0].scalar_value_counts=_scalar_counts(p.source_records[:1])
+    p.groups[0].field_inventory=record_field_inventory(p.source_records[:1],set())
+    p.groups[0].scalar_value_counts=record_scalar_counts(p.source_records[:1])
     model,units=selection_input(p,p.groups[0],p.research_question)
     return f,p,p.groups[0],model,units
 
@@ -118,8 +120,8 @@ def test_invalid_choices_and_metadata_still_rejected():
 def test_new_output_rebuild_detects_tampered_derived_binding(monkeypatch):
     _,p,g,_,units=prepared();key=next(k for k,u in units.items() if u['reference_scope']=='raw_record' and u['snapshot_ids'])
     raw=choice(key)
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',lambda *a,**k:dict(status='response_received',finish_reason='stop',response_text=json.dumps(raw)))
-    result=run_nim_evidence.run_prepared_group(p,g.group_id,object())
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',lambda *a,**k:dict(status='response_received',finish_reason='stop',response_text=json.dumps(raw)))
+    result=evidence_organizer.run_prepared_group(p,g.group_id,object())
     assert result['status']=='references_validated'
     assert verify_evidence_result(p,result)['status']=='needs_review'
     altered=deepcopy(result);altered['structured_output']['content_annotations'][0]['source_subject_bindings'][0]['native_target_id']='WRONG'

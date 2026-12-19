@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 import query_opentargets as ot
-from evidence_preparation import resolve_json_pointer
+from evidence_models import resolve_json_pointer
 
 
 def fixture():

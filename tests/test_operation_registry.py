@@ -8,6 +8,7 @@ import pytest
 
 import compact_error_diagnosis as diagnosis
 import diagnosis_stream as stream
+import run_records
 import operation_registry as registry
 import query_opentargets as ot
 from execution_capabilities import runtime_findings
@@ -262,7 +263,7 @@ def test_diagnosis_quotes_a_missing_operation_contract_from_the_registry(tmp_pat
         quote = quotes[quote_id]
         path = diagnosis.ROOT / quote["path"]
         assert quote["path"] == "operation_registry.py" and "limitation" not in quote
-        assert quote["sha256"] == stream.digest(path)
+        assert quote["sha256"] == run_records.digest(path)
         low, high = quote["lines"]
         assert quote["text"] == "\n".join(path.read_text(encoding="utf-8").splitlines()[low - 1:high])
         assert quote["text"].lstrip().startswith(marker)

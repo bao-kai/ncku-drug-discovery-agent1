@@ -5,6 +5,7 @@ import json
 import re
 from uuid import NAMESPACE_URL, uuid5
 
+from operation_registry import operations_with_source
 from query_clinicaltrials import get_clinical_trial, search_clinical_trials
 from query_europepmc import get_publication_by_pmid, get_open_access_full_text, search_publications
 
@@ -104,6 +105,45 @@ def followup_catalog(execution):
     return list(candidates.values())
 
 
+def planned_candidates(execution):
+    """Only explicit question locators or missing abstracts already requested by Plan."""
+    candidates=followup_catalog(execution)
+    calls={c['call_id']:c for c in execution['calls']}
+    specs={s['step_id']:s for s in execution['manifest'].get('plan_steps',[])}
+    attempted={signature(c['tool'],c['arguments']) for c in calls.values()}
+    publication_operations=operations_with_source('europe_pmc')
+    result=[]
+    for candidate in candidates:
+        explicit=any(o.get('reference_scope')=='manifest' for o in candidate['origins'])
+        needed=False
+        if candidate['tool']=='get_publication_by_pmid':
+            for origin in candidate['origins']:
+                call=calls.get(origin.get('call_id'),{})
+                if call.get('source')!='europe_pmc' or specs.get(call.get('step_id'),{}).get('operation') not in publication_operations:
+                    continue
+                raw=call.get('raw_response') or {}
+                rows=[raw['raw_record']] if isinstance(raw.get('raw_record'),dict) else raw.get('records',[])
+                needed |= any(str(r.get('id'))==candidate['arguments']['pmid'] and r.get('source')=='MED'
+                              and r.get('abstractText') in (None,'') and r.get('hasAbstract') != 'N' for r in rows)
+        if explicit or needed:
+            item=deepcopy(candidate)
+            if needed:
+                complete=[]
+                for call in calls.values():
+                    if call.get('source')!='europe_pmc' or call.get('status')!='success':continue
+                    raw=call.get('raw_response') or {}
+                    rows=[raw['raw_record']] if isinstance(raw.get('raw_record'),dict) else raw.get('records',[])
+                    if any(str(r.get('id'))==item['arguments']['pmid'] and r.get('source')=='MED'
+                           and isinstance(r.get('abstractText'),str) and r['abstractText'].strip() for r in rows):
+                        complete.append(call['call_id'])
+                if complete:item.update(status='available',existing_call_id=complete[0])
+                elif signature(item['tool'],item['arguments']) in attempted:item['status']='attempted'
+                else:item.update(status='ready',existing_call_id=None)
+            item['requirement_basis']='explicit_question_locator' if explicit else 'Plan_requested_publication_abstract'
+            result.append(item)
+    return result
+
+
 def validate_followup_selection(selection, candidates):
     by_id = {c['request_id']: c for c in candidates}
     for gap in selection.review_flags:
@@ -142,7 +182,6 @@ def execute_followups(execution, organization, *, non_actionable_flags=None):
     """Return an augmented copy plus request decisions; never infer from gap prose."""
     validate_organization_run(execution, organization)
     augmented = deepcopy(execution)
-    from local_material import planned_candidates
     planned=any(g.get('gap_source')=='planned_material_gaps' for g in organization['groups'])
     by_id = {c['request_id']: c for c in (planned_candidates(execution) if planned else followup_catalog(execution))}
     decisions, selected = [], {}

@@ -4,9 +4,9 @@ from pathlib import Path
 import pytest
 import agent1_workflow as workflow
 import execution_organization as bridge
-import run_nim_evidence
+import evidence_organizer
 import plan_execution
-from evidence_preparation import resolve_json_pointer
+from evidence_models import resolve_json_pointer
 from test_execution_organization import execution, fake_stream
 from test_executable_inventory import runtime_payload
 from test_plan_execution import fake_graphql
@@ -21,7 +21,7 @@ def test_saved_material_delivery_keeps_unselected_native_data_and_collection_sta
         def model(*args,**kwargs):
             return dict(status='response_received',finish_reason='stop',response_text='{"claims":[{"question_id":"Q1","evidence_ids":["UNKNOWN"]}],"review_flags":[]}')
     else:model=fake_stream
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',model)
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',model)
     report=bridge.organize_execution(e,object(),tmp_path/'organization.json')
     delivery=report['material_delivery']
     saved=json.loads(Path(delivery['preparation_file']).read_text(encoding='utf-8'))
@@ -57,7 +57,7 @@ def test_partial_sources_or_organizer_exception_keep_available_delivery(monkeypa
         return fake_graphql(query,variables)
     monkeypatch.setattr(plan_execution.ot,'_graphql',source)
     def interrupted(*args,**kwargs):raise RuntimeError('Organizer interrupted')
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',interrupted)
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',interrupted)
     monkeypatch.setattr(workflow,'diagnose_failure',lambda *args:{'status':'not_called_external','adopted':False})
     path=tmp_path/'run'
     if failure=='organizer':
@@ -82,7 +82,7 @@ def test_followup_raw_delivery_is_saved_even_when_preparation_cannot_finish(monk
         if len(execution['calls'])>len(e['calls']):raise ValueError('Follow-up preparation interrupted')
         return original_prepare(execution)
     monkeypatch.setattr(bridge,'prepare_execution',prepare)
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',organizer)
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',organizer)
     monkeypatch.setitem(automatic_followup.TOOLS,'get_publication_by_pmid',publication)
     path=tmp_path/'organization.json'
     with pytest.raises(ValueError,match='Follow-up preparation interrupted'):

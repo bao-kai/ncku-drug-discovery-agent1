@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from time import monotonic, sleep
 from email.utils import parsedate_to_datetime
 import requests
-from diagnosis_stream import error_record, redact
+from run_records import error_record, redact
 
 _ledger = ContextVar('source_http_attempts', default=None)
 

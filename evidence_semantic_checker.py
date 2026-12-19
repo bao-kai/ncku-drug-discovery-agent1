@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from evidence_preparation import (
+from evidence_models import (
     EvidencePreparation, ModelEvidenceReference, OrganizedGroupOutput,
     parse_organized_group_json, resolve_evidence_reference,
 )

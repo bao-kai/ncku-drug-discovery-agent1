@@ -2,11 +2,13 @@ from copy import deepcopy
 import json
 import pytest
 from execution_organization import prepare_execution,organize_execution
-from evidence_preparation import selection_input,resolve_json_pointer
+from evidence_preparation import selection_input
+from evidence_models import resolve_json_pointer
 from evidence_packet import unpack_input
 from evidence_verification import verify_evidence_result
-from run_nim_evidence import run_prepared_group
-from local_material import planned_candidates,required_fields,plan_status
+from evidence_organizer import run_prepared_group
+from automatic_followup import planned_candidates
+from local_material import required_fields, plan_status
 from target_evidence_inventory import rank_expression_material
 from test_execution_organization import execution
 from test_automatic_followup import trial_execution,publication
@@ -26,8 +28,8 @@ def expression_execution():
 
 
 def test_expression_inventory_without_model_full_rows_and_independent_checks(monkeypatch):
-    import run_nim_evidence
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',lambda *a:pytest.fail('No model for native numeric inventory'))
+    import evidence_organizer
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',lambda *a:pytest.fail('No model for native numeric inventory'))
     e=expression_execution();p=prepare_execution(e);g=p.groups[0]
     assert p.model_inputs==[]
     result=run_prepared_group(p,g.group_id,object())
@@ -74,7 +76,7 @@ def test_missing_abstract_respects_complete_cache_and_attempted_lookup():
 
 
 def test_supplement_inherits_abstract_requirement_but_empty_response_is_not_resolution(monkeypatch,tmp_path):
-    import automatic_followup,run_nim_evidence
+    import automatic_followup,evidence_organizer
     e=execution();e['calls']=[e['calls'][4]];e['steps']=[e['steps'][4]]
     e['calls'][0]['raw_response']['records'][0].pop('abstractText')
     e['manifest']['plan_steps']=[dict(step_id='papers',operation='retrieve_publications',sources=['europe_pmc'])]
@@ -87,7 +89,7 @@ def test_supplement_inherits_abstract_requirement_but_empty_response_is_not_reso
         return dict(status='response_received',finish_reason='stop',response_text=json.dumps({
             'claims':[{'question_id':'Q1','evidence_ids':['E1']}],'review_flags':[]}))
     monkeypatch.setitem(automatic_followup.TOOLS,'get_publication_by_pmid',lookup)
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',organize)
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',organize)
     report=organize_execution(e,object(),tmp_path/'out.json')
     assert looked_up==['123'] and report['followup']['requests'][0]['status']=='success'
     supplement=report['supplements'][0]
@@ -110,9 +112,9 @@ def test_model_invented_gap_does_not_create_request():
 
 
 def test_python_gap_dispatch_survives_invalid_organizer(monkeypatch,tmp_path):
-    import automatic_followup,run_nim_evidence
+    import automatic_followup,evidence_organizer
     e=trial_execution();calls=[]
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',lambda *a:dict(status='response_received',finish_reason='stop',response_text='broken'))
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',lambda *a:dict(status='response_received',finish_reason='stop',response_text='broken'))
     monkeypatch.setitem(automatic_followup.TOOLS,'get_publication_by_pmid',lambda **kw:calls.append(kw) or publication(**kw))
     report=organize_execution(e,object(),tmp_path/'result.json')
     assert calls==[{'pmid':'456'}]
@@ -122,14 +124,14 @@ def test_python_gap_dispatch_survives_invalid_organizer(monkeypatch,tmp_path):
 
 
 def test_empty_execution_explicit_gap_is_saved_and_dispatched(monkeypatch,tmp_path):
-    import automatic_followup,run_nim_evidence
+    import automatic_followup,evidence_organizer
     e=execution();e['calls']=[];e['steps']=[];e['manifest']['original_question']='Retrieve PMID 456'
     monkeypatch.setitem(automatic_followup.TOOLS,'get_publication_by_pmid',lambda **kw:publication(**kw))
     def model(client, role, messages, response_schema=None):
         d=unpack_input(json.loads(messages[1]['content']))
         return dict(status='response_received',finish_reason='stop',response_text=json.dumps({
             'claims':[dict(question_id='Q1',evidence_ids=[next(iter(d['catalog']))])],'review_flags':[]}))
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',model)
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',model)
     report=organize_execution(e,object(),tmp_path/'result.json')
     assert report['groups']==[] and len(report['supplements'])==1
     assert report['followup']['network_calls']==1

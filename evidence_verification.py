@@ -12,15 +12,24 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
-from evidence_selection import (
-    GroupSelection, IndexedQuestionSelection, MaterialHandoff, ScopedMaterialHandoff, QuestionSelection, assemble_question_selection, assemble_selection, build_catalog,
-)
 
-from evidence_preparation import (
+from automatic_followup import validate_followup_selection
+from evidence_models import (
     EvidencePreparation, OrganizedGroupOutput, resolve_json_pointer,
-    parse_organized_group_json, _inventory, _scalar_counts,
+    parse_organized_group_json, record_field_inventory, record_scalar_counts,
     resolve_evidence_reference,
 )
+from evidence_organizer import assemble_organizer_selection
+from evidence_preparation import selection_input
+from evidence_selection import (
+    GroupSelection, IndexedQuestionSelection, MaterialHandoff, OrganizerSelection, ScopedMaterialHandoff,
+    QuestionSelection, assemble_question_selection, assemble_selection, attach_packet_scope, build_catalog,
+    content_catalog, group_selection_scope, group_source_subjects, validate_content_annotation_scopes,
+)
+from execution_coverage import validate_coverage_selection
+from filter_assessment import group_assessed_result
+from local_material import expression_inventory, python_expression_group, selected_pointers, verify_expression_rows
+from organizer_wire import decode_selected_references, prepare_selection_request
 
 
 class SourceSupportReview(BaseModel):
@@ -80,8 +89,8 @@ def verify_evidence_result(
           "Snapshot IDs must identify distinct saved source records.")
     allowed = set(group.snapshot_ids + group.context_snapshot_ids)
     own_records = [source_map[i] for i in group.snapshot_ids if i in source_map]
-    actual_inventory = _inventory(own_records, set(group.field_inventory))
-    actual_scalar_counts = _scalar_counts(own_records)
+    actual_inventory = record_field_inventory(own_records, set(group.field_inventory))
+    actual_scalar_counts = record_scalar_counts(own_records)
     check("group_inventory", group.record_count == len(own_records)
           and group.field_inventory == actual_inventory
           and (not group.scalar_value_counts or group.scalar_value_counts == actual_scalar_counts),
@@ -154,7 +163,6 @@ def verify_evidence_result(
         })
 
     if native_expression:
-        from local_material import python_expression_group,expression_inventory,verify_expression_rows
         check('python_expression_scope',python_expression_group(preparation,group),
               'Only Plan-required native expression inventory is handled without a model.')
         check('native_measurements_and_ranking',model_result.get('structured_output')==expression_inventory(preparation,group),
@@ -167,8 +175,6 @@ def verify_evidence_result(
     try:
         # Re-parse the actual final text; do not trust a cached success label.
         if model_result.get("selection_wire_contract") == "selected_reference_set_v1":
-            from evidence_preparation import selection_input
-            from organizer_wire import prepare_selection_request, decode_selected_references
             prepared_input, _ = selection_input(preparation, group, model_result.get("research_question", preparation.research_question))
             _, wire_schema = prepare_selection_request(prepared_input.messages, prepared_input.response_schema)
             raw = decode_selected_references(model_result.get("response_text", ""), wire_schema)
@@ -189,10 +195,8 @@ def verify_evidence_result(
                 raise ValueError("Missing source snapshot for evidence assembly")
             units = build_catalog(group, source_map, preparation.source_collections, preparation.source_run_id)
             if contract in {'source_material_v6','source_material_v7'}:
-                from evidence_selection import content_catalog
                 units=content_catalog(units)
                 if contract=='source_material_v7':
-                    from local_material import selected_pointers
                     units=selected_pointers(preparation,group,units)
             if question_contract:
                 question = model_result.get("research_question")
@@ -200,7 +204,6 @@ def verify_evidence_result(
                     raise ValueError("Missing research question for assembly")
                 schema = question_schemas[contract]
                 if contract in {'source_material_v5','source_material_v6','source_material_v7'}:
-                    from evidence_selection import assemble_organizer_selection, OrganizerSelection
                     payload = OrganizerSelection.model_validate(raw)
                     assembly_preparation=preparation
                     if contract!='source_material_v7' and preparation.query_context.get('local_material_contract'):
@@ -211,21 +214,16 @@ def verify_evidence_result(
                     payload = schema.model_validate(raw)
                 if isinstance(payload, ScopedMaterialHandoff):
                     if contract in {'source_material_v3','source_material_v4'}:
-                        from evidence_selection import validate_content_annotation_scopes,group_source_subjects
                         validate_content_annotation_scopes(payload,preparation.query_context,
                             source_subjects=group_source_subjects(preparation,group),units=units)
                     elif any(a.source_subject_ref is not None for a in payload.content_annotations):
                         raise ValueError('Legacy output contract has no source_subject_ref')
-                    from automatic_followup import validate_followup_selection
                     validate_followup_selection(payload, preparation.query_context.get('followup_candidates', []))
-                    from execution_coverage import validate_coverage_selection
                     validate_coverage_selection(payload, preparation.query_context.get('execution_coverage', []))
-                from filter_assessment import group_assessed_result
                 if contract not in {'source_material_v5','source_material_v6','source_material_v7'}:
                     assembled = assemble_question_selection(payload, group.group_id, question, units, source_map,
                         assessed_result=group_assessed_result(preparation,group) if contract=='source_material_v4' else None)
                 if contract in {'source_material_v3','source_material_v4'}:
-                    from evidence_selection import attach_packet_scope,group_selection_scope
                     attach_packet_scope(assembled,group_source_subjects(preparation,group),group_selection_scope(preparation,group))
             else:
                 payload = GroupSelection.model_validate(raw)

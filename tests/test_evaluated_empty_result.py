@@ -4,7 +4,7 @@ import json
 import pytest
 
 import plan_execution as execution
-import run_nim_evidence
+import evidence_organizer
 from schemas import QueryManifestV2
 from execution_organization import prepare_execution,organize_execution,verify_execution_preparation,finish_followup
 from evidence_preparation import selection_input
@@ -48,7 +48,7 @@ def test_evaluated_empty_allows_empty_model_response_and_no_followup(monkeypatch
     assert a['predicate']['all'][0]['value']==.7 and a['source_calls']
     model,_=selection_input(p,g,p.research_question)
     assert unpack_input(json.loads(model.messages[1]['content']))['assessed_result']['allow_empty_response']
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',empty_model)
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',empty_model)
     report=organize_execution(e,object(),tmp_path/'org.json')
     assert report['status']=='references_validated'
     assert report['followup']['status']=='not_needed' and report['followup']['network_calls']==0
@@ -69,8 +69,8 @@ def test_real_missing_failure_forged_zero_or_nonempty_do_not_get_empty_permissio
     p=prepare_execution(e);g=p.groups[0]
     assessed=group_assessed_result(p,g)
     assert not assessed or not assessed['allow_empty_response']
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',empty_model)
-    r=run_nim_evidence.run_prepared_group(p,g.group_id,object())
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',empty_model)
+    r=evidence_organizer.run_prepared_group(p,g.group_id,object())
     assert r['status']=='invalid_response'
     if case=='unknown':assert p.query_context['assessed_filters'][0]['unknown_count']==1
     if case=='failure':assert any(c['state']=='source_error' for c in p.query_context['execution_coverage'])
@@ -110,7 +110,7 @@ def test_present_typed_predicate_input_not_reused_just_to_find_matches(monkeypat
     def model(*args):return dict(status='response_received',finish_reason='stop',response_text=json.dumps(dict(claims=[],review_flags=[dict(
         question_id='Q1',evidence_ids=['E1'],missing_material='No qualifying target in retrieved scope',
         coverage_refs=[field['field_id']])],content_annotations=[])))
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',model)
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',model)
     report=organize_execution(e,object(),tmp_path/'org.json')
     report=finish_followup(e,report,object(),tmp_path/'org.json')
     assert report['followup']['status']=='not_needed'
@@ -130,7 +130,7 @@ def test_present_truncated_collection_scope_flag_kept_without_cache_reorganizati
     field=next(f for f in c['field_options'] if f['json_pointer']=='/datasourceScores')
     response=dict(claims=[],review_flags=[dict(question_id='Q1',evidence_ids=['E1'],
         missing_material='Full collection beyond retrieved page',coverage_refs=[field['field_id']])],content_annotations=[])
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',lambda *args:dict(
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',lambda *args:dict(
         status='response_received',finish_reason='stop',response_text=json.dumps(response)))
     report=organize_execution(e,object(),tmp_path/'org.json')
     report=finish_followup(e,report,object(),tmp_path/'org.json')

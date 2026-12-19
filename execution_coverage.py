@@ -4,26 +4,12 @@ from uuid import NAMESPACE_URL, uuid5
 from types import SimpleNamespace
 import re
 
-
-def _field_value_state(value):
-    if value is None:
-        return 'null'
-    if value is False:
-        return 'false'
-    if not isinstance(value, bool) and isinstance(value, (int, float)) and value == 0:
-        return 'zero'
-    if isinstance(value, str) and not value:
-        return 'empty_string'
-    if isinstance(value, list) and not value:
-        return 'empty_array'
-    if isinstance(value, dict) and not value:
-        return 'empty_object'
-    return 'value'
+from evidence_models import field_value_state, resolve_json_pointer
+from evidence_selection import build_catalog
 
 
 def _field_options(coverage_id, rows, run_id):
     # Reuse existing native evidence units; never infer paths from gap prose.
-    from evidence_selection import build_catalog
     group = SimpleNamespace(snapshot_ids=[r.snapshot_id for r in rows], context_snapshot_ids=[])
     units = build_catalog(group, {r.snapshot_id:r for r in rows}, [], run_id)
     paths = sorted({u['json_pointer'] for u in units.values() if u['reference_scope']=='raw_record'})
@@ -147,7 +133,6 @@ def bind_coverage_selections(selected_ids, index):
 
 def reconcile_gap(gap, index, group, records):
     """Preserve prose; classify only explicitly selected native scope and fields."""
-    from evidence_preparation import resolve_json_pointer
     by_id = {c['coverage_id']: c for c in index}
     record_map = {r.snapshot_id: r for r in records}
     local = set(group.snapshot_ids + group.context_snapshot_ids)
@@ -177,7 +162,7 @@ def reconcile_gap(gap, index, group, records):
             if syntactically_valid:
                 try:
                     value = resolve_json_pointer(record_map[sid].raw_record, pointer)
-                    observed = _field_value_state(value)
+                    observed = field_value_state(value)
                 except ValueError:
                     observed = 'absent' if known else 'unverified_position'
             else:

@@ -11,6 +11,7 @@ import pytest
 import agent1_workflow as workflow
 import compact_error_diagnosis as diagnosis
 import diagnosis_stream as stream
+import run_records
 
 
 @pytest.fixture(autouse=True)
@@ -43,7 +44,7 @@ def failed_run(directory, question='SYNTHETIC_A', run_id='run-a'):
 
 def test_error_packet_selects_recorded_steps_arguments_and_exact_contracts(tmp_path):
     s=failed_run(tmp_path)
-    execution=stream.read(tmp_path/'execution.json')
+    execution=run_records.read(tmp_path/'execution.json')
     execution['calls'].insert(0,dict(call_id='earlier-success',step_id='s1',source='europe_pmc',
         status='success',arguments=dict(query='EARLIER_SUCCESS_DO_NOT_SEND')))
     write(tmp_path/'execution.json',execution)
@@ -57,10 +58,10 @@ def test_error_packet_selects_recorded_steps_arguments_and_exact_contracts(tmp_p
     assert 'unrelated' not in json.dumps(m)
     for quote in m['excerpts']:
         p=diagnosis.ROOT/quote['path']
-        assert stream.digest(p)==quote['sha256']
+        assert run_records.digest(p)==quote['sha256']
         lo,hi=quote['lines']
         assert quote['text']=='\n'.join(p.read_text(encoding='utf-8').splitlines()[lo-1:hi])
-    assert refs[0]['sha256']==stream.digest(tmp_path/'execution.json')
+    assert refs[0]['sha256']==run_records.digest(tmp_path/'execution.json')
 
 
 def test_planner_findings_keep_expected_actual_and_rule_origin(tmp_path):
@@ -76,7 +77,7 @@ def test_planner_findings_keep_expected_actual_and_rule_origin(tmp_path):
 
 def test_organization_failure_selects_steps_using_saved_group_provenance(tmp_path):
     s=failed_run(tmp_path)
-    execution=stream.read(tmp_path/'execution.json')
+    execution=run_records.read(tmp_path/'execution.json')
     execution['steps'][0]['status']='success';execution['calls'][0]['status']='success'
     write(tmp_path/'execution.json',execution)
     write(tmp_path/'organization.json',dict(groups=[dict(group_id='g',result=dict(status='invalid_response',
@@ -124,7 +125,7 @@ def test_workflow_exception_identity_preserved_on_failed_diagnosis(monkeypatch,t
     monkeypatch.setattr(workflow,'diagnose_failure',fail)
     with pytest.raises(RuntimeError) as caught:workflow.run_query('q',object(),tmp_path)
     assert caught.value is original
-    assert stream.read(tmp_path/'summary.json')['original_error']['type']=='RuntimeError'
+    assert run_records.read(tmp_path/'summary.json')['original_error']['type']=='RuntimeError'
 
 
 def emit_proposal(directory,limit):
@@ -137,14 +138,14 @@ def emit_proposal(directory,limit):
 
 def test_proposal_only_saved_not_applied_and_no_second_attempt(monkeypatch,tmp_path):
     s=failed_run(tmp_path)
-    hashes={n:stream.digest(diagnosis.ROOT/n) for n in ['operation_rules.py','operation_registry.py']}
+    hashes={n:run_records.digest(diagnosis.ROOT/n) for n in ['operation_rules.py','operation_registry.py']}
     calls=[]
     def send(directory,limit):calls.append(directory);emit_proposal(directory,limit)
     monkeypatch.setattr(diagnosis,'supervise',send)
     result=diagnosis.diagnose_failure(s,tmp_path)
     assert result['status']=='pending_human_review' and result['adopted'] is False
     assert (tmp_path/'diagnosis/proposal.json').exists()
-    assert hashes=={n:stream.digest(diagnosis.ROOT/n) for n in hashes}
+    assert hashes=={n:run_records.digest(diagnosis.ROOT/n) for n in hashes}
     with pytest.raises(FileExistsError):diagnosis.diagnose_failure(s,tmp_path)
     assert len(calls)==1
 
@@ -181,14 +182,14 @@ def test_hard_deadline_terminates_blocked_child_and_keeps_partial(monkeypatch,tm
     monkeypatch.setattr(stream.subprocess,'Popen',child)
     started=time.monotonic();stream.supervise(tmp_path,1)
     assert time.monotonic()-started<8
-    assert stream.read(tmp_path/'status.json')['status']=='hard_deadline_partial'
+    assert run_records.read(tmp_path/'status.json')['status']=='hard_deadline_partial'
     assert (tmp_path/'events.jsonl').read_text()=='partial'
 
 
 def test_error_chain_redacts_credentials_and_safe_headers():
     cause=ConnectionError('https://user:password@proxy.invalid Bearer sensitive nvapi-secret')
     original=RuntimeError('outer');original.__cause__=cause
-    record=stream.error_record(original)
+    record=run_records.error_record(original)
     text=json.dumps(record)
     assert 'password' not in text and 'sensitive' not in text and 'nvapi-secret' not in text
     assert [c['type'] for c in record['causes']]==['RuntimeError','ConnectionError']
@@ -230,7 +231,7 @@ def test_service_error_logs_status_body_cause_and_only_safe_headers(monkeypatch,
     monkeypatch.setenv('NVIDIA_API_KEY','offline-test-key')
     monkeypatch.setattr(openai,'OpenAI',Client)
     stream.worker(tmp_path)
-    record=stream.read(tmp_path/'error.json')
+    record=run_records.read(tmp_path/'error.json')
     assert record['http_status']==529 and record['request_id']=='request-test'
     assert record['safe_headers']=={'retry-after':'30'}
     assert record['safe_body']['api_key']=='[redacted]'

@@ -7,7 +7,7 @@ import pytest
 import agent1_workflow
 import automatic_followup as followup
 import plan_execution
-import run_nim_evidence
+import evidence_organizer
 from execution_organization import prepare_execution, finish_followup
 from test_automatic_followup import trial_execution, report_request
 from test_execution_organization import execution, fake_stream
@@ -47,9 +47,9 @@ def test_foreign_execution_record_rejected_before_model_call(monkeypatch,origin)
         p.source_records[0].execution_origin=None
     group=next(g for g in p.groups if p.source_records[0].snapshot_id in g.snapshot_ids)
     calls=[]
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',lambda *a:calls.append(a) or fake_stream(*a))
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',lambda *a:calls.append(a) or fake_stream(*a))
     with pytest.raises(ValueError,match='run'):
-        run_nim_evidence.run_prepared_group(p,group.group_id,object())
+        evidence_organizer.run_prepared_group(p,group.group_id,object())
     assert calls==[]
 
 
@@ -99,7 +99,7 @@ def test_two_fresh_queries_share_client_but_not_messages_or_source_records(monke
         return fake_stream(actual_client,role,messages,response_schema)
     monkeypatch.setattr(agent1_workflow,'stream_nim_completion',planner)
     monkeypatch.setattr(plan_execution.ot,'_graphql',graphql)
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',organizer)
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',organizer)
     results=[agent1_workflow.run_query('Find targets for SYNTHETIC_'+m,client,tmp_path/m) for m in ('ALPHA','BETA')]
     assert all(r['status']=='references_validated' for r in results)
     for index,other in ((0,'BETA'),(1,'ALPHA')):

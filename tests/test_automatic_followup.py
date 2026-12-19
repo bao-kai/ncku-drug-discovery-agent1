@@ -6,7 +6,7 @@ import pytest
 
 import automatic_followup as followup
 import execution_organization as bridge
-import run_nim_evidence
+import evidence_organizer
 from evidence_selection import ScopedMaterialHandoff
 from test_execution_organization import execution
 
@@ -67,7 +67,7 @@ def test_workflow_appends_new_material_without_reorganizing_original(monkeypatch
             assert data['query_context']['supplement_origins'][0]['missing_material']=='Publication metadata and abstract'
             assert 'append-only supplement' in messages[0]['content']
         return organizer(client, role, messages)
-    monkeypatch.setattr(run_nim_evidence, 'stream_nim_completion', initial_only)
+    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', initial_only)
     monkeypatch.setitem(followup.TOOLS, 'get_publication_by_pmid', lambda **kw: calls.append(kw) or publication(**kw))
     e = trial_execution()
     before = deepcopy(e)
@@ -101,7 +101,7 @@ def test_cached_material_reused_without_network(monkeypatch, tmp_path):
     cached['raw_response']['records'] = [publication('456')['raw_record'], {'id': '999', 'source': 'MED'}]
     e['calls'].append(cached)
     e['steps'].append({'step_id': cached['step_id'], 'status': 'success'})
-    monkeypatch.setattr(run_nim_evidence, 'stream_nim_completion', organizer)
+    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', organizer)
     monkeypatch.setitem(followup.TOOLS, 'get_publication_by_pmid', lambda **kw: pytest.fail('Should reuse cached record'))
     report = bridge.organize_execution(e, object(), tmp_path / 'out.json')
     assert report['followup']['requests'][0]['status'] == 'already_collected'
@@ -113,7 +113,7 @@ def test_cached_material_reused_without_network(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize('status', ['error', 'not_found', 'unavailable'])
 def test_unsuccessful_lookup_remains_unresolved(monkeypatch, tmp_path, status):
-    monkeypatch.setattr(run_nim_evidence, 'stream_nim_completion', organizer)
+    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', organizer)
     monkeypatch.setitem(followup.TOOLS, 'get_publication_by_pmid', lambda **kw: {
         'source_url': 'https://example.org/456', 'status': status, 'raw_record': None, 'error': status})
     e = trial_execution()
@@ -141,7 +141,7 @@ def test_rejected_supplement_preserves_original_and_remains_diagnosable(monkeypa
         if p.query_context.get('supplement_origins') and failure=='verification':
             return dict(status='failed',automated_checks=[dict(status='failed',message='Test source mismatch')])
         return actual_verify(p,result)
-    monkeypatch.setattr(run_nim_evidence,'stream_nim_completion',model)
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',model)
     monkeypatch.setattr(bridge,'verify_evidence_result',verify)
     monkeypatch.setitem(followup.TOOLS,'get_publication_by_pmid',publication)
     e=trial_execution();report=bridge.organize_execution(e,object(),tmp_path/'organization.json')

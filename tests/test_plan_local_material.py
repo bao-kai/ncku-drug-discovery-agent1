@@ -160,6 +160,20 @@ def test_abstract_contract_is_limited_to_planned_publication_operations():
     assert required_fields(p,g)[0]['requirement_basis']=='unknown'
 
 
+def test_abstract_contract_follows_registry_europe_pmc_bindings(monkeypatch):
+    import operation_registry as registry
+    op='retrieve_approved_indications'  # planning vocabulary only today
+    assert 'europe_pmc' not in registry.OPERATION_TABLE[op].executable_sources
+    e=execution();paper=e['calls'][4];paper['raw_response']['records'][0].pop('abstractText')
+    e['manifest']['plan_steps']=[dict(step_id='papers',operation=op,sources=['europe_pmc'])]
+    assert planned_candidates(e)==[]
+    bound=registry.OPERATION_TABLE[op].model_copy(update=dict(executor_handler='text_search',executable_sources=['europe_pmc']))
+    monkeypatch.setitem(registry.OPERATION_TABLE,op,bound)
+    assert planned_candidates(e)[0]['status']=='ready'
+    p=prepare_execution(e);g=next(g for g in p.groups if g.source=='europe_pmc')
+    assert required_fields(p,g)[0]['requirement_basis']=='existing_europe_pmc_core_contract'
+
+
 def test_successful_empty_lookup_and_unavailable_are_not_unqueried():
     e=execution();e['manifest']['plan_steps']=[dict(step_id='papers',operation='retrieve_publications',sources=['europe_pmc'])]
     e['calls']=e['calls'][4:];e['calls'][0].update(status='not_found',raw_response=dict(records=[],total_count=0,truncated=False))

@@ -28,6 +28,7 @@ from operation_registry import (
     OPERATION_TABLE,
     STANDARD_OPERATION_CATALOG,
     normalize_plan_operations,
+    repair_area,
 )
 from planner_acceptance import (
     PlanAcceptanceResult,
@@ -613,6 +614,10 @@ def _operations_named_in(values: list[str]) -> set[str]:
     return set(STANDARD_OPERATION_CATALOG) & tokens
 
 
+def _steps_in_area(plan: QueryManifestV2, area: str) -> set[str]:
+    return {step.step_id for step in plan.plan_steps if repair_area(step.operation) == area}
+
+
 def build_repair_scope(
     plan: QueryManifestV2,
     acceptance: PlanAcceptanceResult | None,
@@ -658,28 +663,10 @@ def build_repair_scope(
             step.step_id for step in plan.plan_steps
             if step.operation in dependency_operations
         )
-        if acceptance.missing_sources:
-            step_ids.update(
-                step.step_id for step in plan.plan_steps
-                if step.operation.startswith(("resolve_", "retrieve_", "discover_"))
-            )
-        if acceptance.missing_filters:
-            step_ids.update(
-                step.step_id for step in plan.plan_steps
-                if step.operation.startswith("filter_")
-            )
-        if acceptance.missing_ranking:
-            step_ids.update(
-                step.step_id for step in plan.plan_steps
-                if step.operation.startswith("rank_")
-            )
-        if acceptance.missing_aggregation:
-            step_ids.update(
-                step.step_id for step in plan.plan_steps
-                if step.operation.startswith(
-                    ("aggregate_", "calculate_", "compare_", "stratify_")
-                )
-            )
+        for area, missing in [("source", acceptance.missing_sources), ("filtering", acceptance.missing_filters),
+                              ("ranking", acceptance.missing_ranking), ("aggregation", acceptance.missing_aggregation)]:
+            if missing:
+                step_ids.update(_steps_in_area(plan, area))
         if acceptance.missing_safeguards:
             top_level_fields.add("global_safeguards")
         if acceptance.forbidden_findings:
@@ -726,28 +713,10 @@ def build_repair_scope(
         _repair_feedback_group(item)
         for item in [*feedback.missing, *feedback.incorrect]
     }
-    if "ranking" in selected_groups:
-        relevant_steps.update(
-            step.step_id for step in plan.plan_steps
-            if step.operation.startswith("rank_")
-        )
-    if "filtering" in selected_groups:
-        relevant_steps.update(
-            step.step_id for step in plan.plan_steps
-            if step.operation.startswith("filter_")
-        )
-    if "aggregation" in areas:
-        relevant_steps.update(
-            step.step_id for step in plan.plan_steps
-            if step.operation.startswith(
-                ("aggregate_", "calculate_", "compare_", "stratify_")
-            )
-        )
-    if "source_coverage" in areas:
-        relevant_steps.update(
-            step.step_id for step in plan.plan_steps
-            if step.operation.startswith(("resolve_", "retrieve_", "discover_"))
-        )
+    for area, selected in [("ranking", "ranking" in selected_groups), ("filtering", "filtering" in selected_groups),
+                           ("aggregation", "aggregation" in areas), ("source", "source_coverage" in areas)]:
+        if selected:
+            relevant_steps.update(_steps_in_area(plan, area))
     return RepairScope(
         entity_refs=(
             scope.entity_refs

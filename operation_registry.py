@@ -18,6 +18,8 @@ if TYPE_CHECKING:
 
 
 SourceName = Literal["open_targets", "europe_pmc", "clinicaltrials_gov", "chembl"]
+# Which existing steps a repair finding about sources / filters / ranking / aggregation may edit.
+RepairArea = Literal["source", "filtering", "ranking", "aggregation"]
 
 
 # Equivalences are conservative and expanded only after human review.
@@ -221,6 +223,7 @@ class OperationTableEntry(BaseModel):
     reserved_outputs: list[str] = Field(default_factory=list)
     status: Literal["approved"] = "approved"
     planner_group: str
+    repair_area: RepairArea | None = None
     compact_boundary: bool = False
     executor_handler: str | None = None
     executable_sources: list[SourceName] = Field(default_factory=list)
@@ -343,6 +346,19 @@ def _planner_group(operation: str) -> str:
     raise ValueError(f"operation {operation!r} has no planner group")
 
 
+_AGGREGATION_REPAIR_PREFIXES = ("aggregate_", "calculate_", "compare_", "stratify_")
+
+
+def _repair_area(operation: str) -> RepairArea | None:
+    """Name rule: builds each entry's repair_area; repair_area() applies it to unregistered names only."""
+    if _operation_kind(operation) != "analysis":
+        return "source"
+    for area in ("filtering", "ranking"):
+        if operation.startswith(_PLANNER_GROUP_PREFIXES[area]):
+            return area
+    return "aggregation" if operation.startswith(_AGGREGATION_REPAIR_PREFIXES) else None
+
+
 def _executable_binding(operation: str) -> dict:
     binding = _EXECUTABLE_BINDINGS.get(operation)
     if binding is None:
@@ -359,6 +375,7 @@ OPERATION_TABLE: dict[str, OperationTableEntry] = {
         operation_kind=_operation_kind(operation),
         **_operation_contract(operation),
         planner_group=_planner_group(operation),
+        repair_area=_repair_area(operation),
         compact_boundary=operation in _COMPACT_BOUNDARY_OPERATIONS,
         **_executable_binding(operation),
     )
@@ -417,6 +434,11 @@ def operations_with_handler(handler: str) -> set[str]:
     return {op for op, entry in OPERATION_TABLE.items() if entry.executor_handler == handler}
 
 
+def operations_with_source(source: str) -> set[str]:
+    """Executable operations a step may run against `source`; read at call time, never cached."""
+    return {op for op, entry in OPERATION_TABLE.items() if source in entry.executable_sources}
+
+
 RESOLVE_OPERATIONS = operations_with_handler("resolve")
 EXACT_PAIR_OPERATIONS = operations_with_handler("exact_pair")
 SEARCH_OPERATIONS = operations_with_handler("text_search")
@@ -428,12 +450,22 @@ OPERATION_GROUPS: dict[str, list[str]] = {
 }
 COMPACT_BOUNDARY_OPERATIONS = {op for op, entry in OPERATION_TABLE.items() if entry.compact_boundary}
 
+
+def repair_area(operation: str) -> RepairArea | None:
+    """Registered operation -> its entry; an unregistered name (proposed_new_operation, or an unnormalized
+    alias/custom name in a seeded initial_plan, which normalize_plan_operations never saw) -> name rule."""
+    entry = OPERATION_TABLE.get(operation)
+    return entry.repair_area if entry is not None else _repair_area(operation)
+
 # Metric and filter vocabularies: three distinct rules, never merged even where names overlap.
 # RANKING_METRICS: what rank_targets executes. NUMERIC_FILTER_FIELDS / BOOLEAN_FILTER_FIELDS: what
 # filter_targets executes. METRIC_REQUIREMENTS: plan-time review metric -> required upstream capability,
 # wider than the executable sets (clinical_phase, safety_risk, ... are reviewable, not executable).
-RANKING_METRICS = {"association_score", "overall_association_score", "known_drug_count"}
-NUMERIC_FILTER_FIELDS = {"overall_association_score", "association_score", "known_drug_count"}
+# Tuples: order = the order runtime_contract_prompt renders them in (golden prompt bytes depend on it).
+RANKING_METRICS = ("association_score", "overall_association_score", "known_drug_count")
+NUMERIC_FILTER_FIELDS = ("overall_association_score", "association_score", "known_drug_count")
+# Executable metric alias -> native field it reads (ranking and filtering alike).
+METRIC_ALIASES = {"association_score": "overall_association_score"}
 PREDICTED_POCKET_FIELD = "predicted_small_molecule_pocket"
 POCKET_EVIDENCE_FIELD = "small_molecule_pocket_evidence"
 BOOLEAN_FILTER_FIELDS = {PREDICTED_POCKET_FIELD, POCKET_EVIDENCE_FIELD}

@@ -15,25 +15,28 @@ unchanged; it is not the V2 execution entry.
 
 ## Executable bindings
 
-| Operations | Tool/data binding |
-| --- | --- |
-| resolve_disease(s), resolve_target(s), resolve_disease_target(s) | Open Targets search/identity; ambiguous names fail with saved candidate response |
-| discover_targets, discover_targets_per_disease | Native disease associatedTargets, existing top-ten policy, IDs and count retained |
-| retrieve_exact_pair(s), retrieve_datasource_scores | Native exact disease/target query; no first-100 ranking window |
-| retrieve_target_drugs | Open Targets native drugAndClinicalCandidates and/or ChEMBL mechanisms |
-| retrieve_tractability | Open Targets native label/modality/value; no invented tractability score |
-| retrieve_clinical_trials, retrieve_clinical_stage, retrieve_trial_status_and_stop_reasons | ClinicalTrials.gov native study records including their phase/status modules |
-| retrieve_trial_terminations | Same search with explicit TERMINATED native status; no inferred reason |
-| retrieve_safety_evidence | ClinicalTrials.gov records and/or Europe PMC candidate literature |
-| retrieve_negative_publications | Europe PMC candidate literature; not certified negative findings |
-| stratify_target_evidence_layers | Native-ID source inventory via target_translation_layer method source_evidence_inventory_v1; no efficacy classification |
-| rank_targets | Retrieved association_score/overall_association_score and native Open Targets distinct known_drug_count; missing last |
+| Operations | Handler id | Sources | Tool/data binding |
+| --- | --- | --- | --- |
+| resolve_disease, resolve_diseases, resolve_target, resolve_targets, resolve_disease_target, resolve_disease_targets | `resolve` | open_targets | Open Targets search/identity; ambiguous names fail with saved candidate response |
+| discover_targets, discover_targets_per_disease | `discover_targets` | open_targets | Native disease associatedTargets, existing top-ten policy, IDs and count retained |
+| retrieve_exact_pair, retrieve_exact_pairs, retrieve_datasource_scores | `exact_pair` | open_targets | Native exact disease/target query; no first-100 ranking window |
+| retrieve_target_drugs | `target_material` | open_targets, chembl | Open Targets native drugAndClinicalCandidates and/or ChEMBL mechanisms |
+| retrieve_tractability | `target_material` | open_targets | Open Targets native label/modality/value; no invented tractability score |
+| retrieve_normal_tissue_expression | `normal_tissue_expression` | open_targets | Open Targets native baselineExpression, every page per target; optional `expression_median` ranking within one native scope; no high-abundance cutoff or safety inference |
+| retrieve_clinical_trials, retrieve_clinical_stage, retrieve_trial_status_and_stop_reasons | `text_search` | clinicaltrials_gov | ClinicalTrials.gov native study records including their phase/status modules |
+| retrieve_trial_terminations | `text_search` | clinicaltrials_gov | Same search with explicit TERMINATED native status; no inferred reason |
+| retrieve_safety_evidence | `text_search` | europe_pmc, clinicaltrials_gov | Europe PMC candidate literature with safety topic terms and/or ClinicalTrials.gov records searched by entity constraints only |
+| retrieve_negative_publications | `text_search` | europe_pmc | Europe PMC candidate literature with negative/failure topic terms; not certified negative findings |
+| retrieve_publications | `text_search` | europe_pmc | Europe PMC candidate literature, entity constraints only, no topic terms |
+| filter_targets | `target_inventory` | none | Retrieved candidate rows only: `filters={"all":[...]}` with numeric `gt` on overall_association_score/association_score/known_drug_count and `is_true` on predicted_small_molecule_pocket/small_molecule_pocket_evidence; unknown stays unknown |
+| stratify_target_evidence_layers | `target_inventory` | none | Native-ID source inventory via target_translation_layer method source_evidence_inventory_v1; no efficacy classification |
+| rank_targets | `target_inventory` | none | Retrieved association_score/overall_association_score and native Open Targets distinct known_drug_count; missing last |
 
 The operation table describes more research capabilities than this executable
-registry. Unimplemented operations/sources, nonempty filters, unsupported aggregation, and
+registry. Unimplemented operations/sources, filters on any operation other than `filter_targets` or outside its registered predicates, unsupported aggregation, and
 unsupported ranking metrics are reported **before any network calls**, alongside
 existing operation-rule failures. They are never ignored or sent to `eval`.
-The table above is `operation_registry._EXECUTABLE_BINDINGS`: each executable operation names its allowed sources and an executor handler id (`resolve`, `exact_pair`, `discover_targets`, `target_material`, `normal_tissue_expression`, `target_inventory`, `text_search`), which `PlanExecutor.HANDLERS` maps to a step function one-to-one. An operation without a handler is rejected by `PlanExecutor._execute_step` before any candidate lookup or source call, also when called outside `run`'s preflight. Adding an executable operation = one registry row (+ a handler if the id is new); runtime validation, planner catalogs and dispatch follow.
+The table above mirrors `operation_registry._EXECUTABLE_BINDINGS` (24 operations): each names its allowed sources and an executor handler id. `PlanExecutor.HANDLERS` maps the 7 handler ids to 6 step functions, not one-to-one: `exact_pair` and `discover_targets` share `_disease_target_association`, and the shared functions (`_disease_target_association`, `_target_material`, `_target_inventory`, `_text_search`) still branch on the operation name inside. An operation without a handler is rejected by `PlanExecutor._execute_step` before any candidate lookup or source call, also when called outside `run`'s preflight. Adding an executable operation = one registry row (+ a handler if the id is new, + an operation-specific branch if a shared function must behave differently, + its expected first call in `tests/test_operation_registry.py:EXPECTED`, which fails until added); runtime validation, planner catalogs, dispatch and the Europe PMC abstract contract (`local_material.planned_candidates`/`required_fields` via `operations_with_source`) follow.
 Stratification accepts only the registered source inventory method; free-text
 classification conditions are not executable. The earlier full PDAC v4 model Plan is still not executable:
 its stratification method and ranking are not converted into automatic science

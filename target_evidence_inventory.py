@@ -3,7 +3,7 @@ from copy import deepcopy
 import json
 import math
 
-from operation_registry import BOOLEAN_FILTER_FIELDS, NUMERIC_FILTER_FIELDS, POCKET_EVIDENCE_FIELD, PREDICTED_POCKET_FIELD
+from operation_registry import BOOLEAN_FILTER_FIELDS, METRIC_ALIASES, NUMERIC_FILTER_FIELDS, POCKET_EVIDENCE_FIELD, PREDICTED_POCKET_FIELD
 
 
 def validate_numeric_filters(filters):
@@ -29,7 +29,7 @@ def filter_inventory(rows, filters):
     for row in rows:
         states=[]
         for predicate in filters['all']:
-            field='overall_association_score' if predicate['field']=='association_score' else predicate['field']
+            field=METRIC_ALIASES.get(predicate['field'],predicate['field'])
             value=row.get(field)
             if field in BOOLEAN_FILTER_FIELDS:
                 if value is not None and not isinstance(value,bool):
@@ -139,7 +139,7 @@ def rank_inventory(rows, ranking):
     """Lexicographic requested metrics; unknowns last, stable native-ID tie break."""
     result = sorted(rows, key=lambda r: (r['disease_id'], r['target_id']))
     for metric in reversed([ranking.primary_metric, *ranking.secondary_metrics]):
-        field = 'overall_association_score' if metric == 'association_score' else metric
+        field = METRIC_ALIASES.get(metric, metric)
         present = [r for r in result if r.get(field) is not None]
         missing = [r for r in result if r.get(field) is None]
         present.sort(key=lambda r: r[field], reverse=ranking.direction == 'descending')

@@ -430,7 +430,8 @@ class PlanExecutor:
         return {'source_material': packets,
                 'limitations': ['Keyword hits require evidence organization; do not establish target engagement, safety, negative findings or efficacy.']}
 
-    # Registry handler id -> step function; one-to-one with the ids operation_registry assigns (tested).
+    # Registry handler id -> step function; keys == ids operation_registry assigns (tested). Not one-to-one:
+    # exact_pair + discover_targets share _disease_target_association, which branches on the operation.
     HANDLERS = {
         'resolve': _resolve_step,
         'exact_pair': _disease_target_association,

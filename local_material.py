@@ -2,6 +2,8 @@
 from copy import deepcopy
 from collections import Counter
 
+from operation_registry import operations_with_source
+
 EXPRESSION_FIELDS = {'targetId','targetFromSourceId','datasourceId','datatypeId','unit',
     'median','qualityControls','tissueBiosample','tissueBiosampleFromSource',
     'celltypeBiosample','celltypeBiosampleFromSource'}
@@ -14,7 +16,7 @@ SAFETY_MODULES = {'/protocolSection/identificationModule','/protocolSection/stat
 
 # Existing user-approved Europe PMC first-round contract: bibliography, abstract,
 # full-text links, 20 relevance-ordered records; full text is a separate lookup.
-PUBLICATION_OPERATIONS = {'retrieve_publications', 'retrieve_negative_publications', 'retrieve_safety_evidence'}
+# Covers every operation the registry binds to europe_pmc (operations_with_source).
 
 
 def basic_record_inventory(preparation):
@@ -129,6 +131,7 @@ def planned_candidates(execution):
     calls={c['call_id']:c for c in execution['calls']}
     specs={s['step_id']:s for s in execution['manifest'].get('plan_steps',[])}
     attempted={signature(c['tool'],c['arguments']) for c in calls.values()}
+    publication_operations=operations_with_source('europe_pmc')
     result=[]
     for candidate in candidates:
         explicit=any(o.get('reference_scope')=='manifest' for o in candidate['origins'])
@@ -136,7 +139,7 @@ def planned_candidates(execution):
         if candidate['tool']=='get_publication_by_pmid':
             for origin in candidate['origins']:
                 call=calls.get(origin.get('call_id'),{})
-                if call.get('source')!='europe_pmc' or specs.get(call.get('step_id'),{}).get('operation') not in PUBLICATION_OPERATIONS:
+                if call.get('source')!='europe_pmc' or specs.get(call.get('step_id'),{}).get('operation') not in publication_operations:
                     continue
                 raw=call.get('raw_response') or {}
                 rows=[raw['raw_record']] if isinstance(raw.get('raw_record'),dict) else raw.get('records',[])
@@ -190,7 +193,7 @@ def required_fields(preparation,group):
                 except ValueError:state='not_provided_by_source'
             counts[state]+=1
         requirements.append(dict(pointer=pointer,observed_states=dict(counts),scope='native_returned_records_only',
-            requirement_basis=('existing_europe_pmc_core_contract' if ops.intersection(PUBLICATION_OPERATIONS) else 'unknown') if pointer=='/abstractText' else 'executed_Plan_operation'))
+            requirement_basis=('existing_europe_pmc_core_contract' if ops.intersection(operations_with_source('europe_pmc')) else 'unknown') if pointer=='/abstractText' else 'executed_Plan_operation'))
     return requirements
 
 

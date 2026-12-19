@@ -4,7 +4,11 @@ from target_evidence_inventory import validate_numeric_filters
 from operation_registry import (
     EXACT_PAIR_OPERATIONS,
     EXECUTABLE_SOURCES,
+    METRIC_ALIASES,
+    NUMERIC_FILTER_FIELDS,
     OPERATION_TABLE,
+    POCKET_EVIDENCE_FIELD,
+    PREDICTED_POCKET_FIELD,
     RANKING_METRICS,
     RESOLVE_OPERATIONS,
     SEARCH_OPERATIONS,
@@ -103,7 +107,7 @@ def runtime_findings(plan, human_confirmed_context=None):
             uses_drug_count = uses_drug_count or 'known_drug_count' in metrics
             expression_ranking=(s.operation=='retrieve_normal_tissue_expression' and
                                 s.ranking.primary_metric=='expression_median' and not s.ranking.secondary_metrics)
-            if not expression_ranking and (s.operation != 'rank_targets' or metrics - RANKING_METRICS):
+            if not expression_ranking and (s.operation != 'rank_targets' or metrics - set(RANKING_METRICS)):
                 issue(f'executable ranking metrics: {sorted(RANKING_METRICS)}; no tractability_score is defined')
         if uses_drug_count and not any(
             by_id[d].operation == 'retrieve_target_drugs' and 'open_targets' in by_id[d].sources
@@ -127,7 +131,12 @@ def runtime_findings(plan, human_confirmed_context=None):
     return findings
 
 
+def _english_list(items):
+    return ', '.join(items[:-1]) + ' and ' + items[-1]
+
+
 def runtime_contract_prompt():
+    ranking_metrics = [f'{m} (alias of {METRIC_ALIASES[m]})' if m in METRIC_ALIASES else m for m in RANKING_METRICS]
     return (
         'Executable source bindings (authoritative for this run):\n' +
         json.dumps({op: sorted(sources) for op, sources in sorted(EXECUTABLE_SOURCES.items())}) +
@@ -140,12 +149,12 @@ def runtime_contract_prompt():
         'Description and completion_criteria do not generate keywords, status filters, or limits. ' +
         '\nOnly filter_targets accepts filters. Use an all array of field/operator/value objects, '
         'with the requested numeric value and registered strict operator gt. '
-        'Numeric fields are overall_association_score, association_score and known_drug_count. Predicates in all are AND. '
-        'Additionally {"field":"predicted_small_molecule_pocket","operator":"is_true","value":true} requires '
+        'Numeric fields are ' + _english_list(NUMERIC_FILTER_FIELDS) + '. Predicates in all are AND. '
+        'Additionally {"field":"' + PREDICTED_POCKET_FIELD + '","operator":"is_true","value":true} requires '
         'upstream retrieve_tractability and selects native SM High-Quality Pocket OR Med-Quality Pocket true. '
         'Both false means false; missing/null without a true flag stays unknown. Approved Drug and other generic flags do not qualify. '
         'To INCLUDE predictions alongside experimental source evidence, use '
-        '{"field":"small_molecule_pocket_evidence","operator":"is_true","value":true}: '
+        '{"field":"' + POCKET_EVIDENCE_FIELD + '","operator":"is_true","value":true}: '
         'native SM High-Quality Pocket OR Med-Quality Pocket OR Structure with Ligand true, requiring upstream retrieve_tractability. '
         'This inclusive eligibility flag preserves predicted_pocket_flags and experimental_structure_with_ligand separately; '
         'it never relabels computational predictions as experimentally verified pockets or coordinate-level pocket geometry. '
@@ -154,8 +163,7 @@ def runtime_contract_prompt():
         'gt is strict; unknown stays unknown, never zero. This filters only retrieved candidates, not the whole database. '
         'No physical-pocket predicate is registered: predicted tractability pockets cannot be silently treated as experimentally known sites. '
         'All other filters must be {}. rank_targets consumes retrieved target rows, including exact-pair results, '
-        'and accepts ranking with metrics '
-        'association_score (alias of overall_association_score), overall_association_score and known_drug_count. '
+        'and accepts ranking with metrics ' + _english_list(ranking_metrics) + '. '
         'known_drug_count is the count of distinct native Open Targets drug.id values in the retrieved target drug rows, '
         'across all reported indications, not disease-specific approval. Truncated results are observed lower bounds. '
         'For both filtering and ranking this metric requires upstream retrieve_target_drugs with open_targets. Missing data stays unknown, not zero. '

@@ -9,6 +9,7 @@ import pytest
 import compact_error_diagnosis as diagnosis
 import diagnosis_stream as stream
 import operation_registry as registry
+import query_opentargets as ot
 from execution_capabilities import runtime_findings
 from operation_rules import evaluate_operation_rules
 from plan_execution import PlanExecutor
@@ -21,8 +22,6 @@ RUNTIME_MODULES = ["execution_capabilities.py", "operation_rules.py", "plan_requ
                    "compact_error_diagnosis.py", "plan_execution.py", "target_evidence_inventory.py",
                    "natural_language_planner.py", "staged_planner.py"]
 EXECUTABLE = sorted(registry.EXECUTABLE_SOURCES)
-SOURCE_TOOL = {"open_targets": "graphql", "chembl": "get_targets_by_accession",
-               "clinicaltrials_gov": "search_clinical_trials", "europe_pmc": "search_publications"}
 
 
 def _imported_modules(path, *, skip_type_checking=False):
@@ -73,9 +72,17 @@ def test_executable_bindings_are_a_subset_of_the_table():
                for op in set(registry.OPERATION_TABLE) - set(registry.EXECUTABLE_SOURCES))
 
 
-def test_every_executable_entry_has_a_handler_and_every_handler_an_entry():
+def test_handler_ids_match_the_executor_and_one_function_serves_two_ids():
+    # Not a bijection: 7 handler ids -> 6 functions; exact_pair and discover_targets share
+    # _disease_target_association, which branches on the operation (EXACT_PAIR_OPERATIONS).
     used = {registry.OPERATION_TABLE[op].executor_handler for op in EXECUTABLE}
     assert used == set(PlanExecutor.HANDLERS)
+    functions = {}
+    for handler_id, function in PlanExecutor.HANDLERS.items():
+        functions.setdefault(function, set()).add(handler_id)
+    assert sorted(map(sorted, functions.values())) == [
+        ["discover_targets", "exact_pair"], ["normal_tissue_expression"], ["resolve"],
+        ["target_inventory"], ["target_material"], ["text_search"]]
 
 
 def test_every_operation_has_one_planner_group():
@@ -84,60 +91,130 @@ def test_every_operation_has_one_planner_group():
     assert registry.COMPACT_BOUNDARY_OPERATIONS <= set(registry.OPERATION_TABLE)
 
 
+def test_repair_areas_follow_registered_kind_and_group():
+    areas = {op: entry.repair_area for op, entry in registry.OPERATION_TABLE.items()}
+    for op, entry in registry.OPERATION_TABLE.items():
+        assert (areas[op] == "source") == (entry.operation_kind != "analysis")
+        assert (areas[op] in {"filtering", "ranking"}) == (entry.planner_group in {"filtering", "ranking"})
+        if areas[op] in {"filtering", "ranking"}:
+            assert areas[op] == entry.planner_group
+    assert sorted(op for op, area in areas.items() if area == "aggregation") == [
+        "aggregate_category_distribution", "aggregate_failed_programs", "calculate_coverage_rates",
+        "compare_association_evidence", "compare_disease_rates", "compare_evidence_types", "compare_pdac_rank",
+        "compare_targets", "stratify_target_evidence_layers"]
+    # Unregistered names reach build_repair_scope (proposed steps; unnormalized seeded plans): name rule.
+    assert registry.repair_area("proposed_new_operation") is None
+    assert registry.repair_area("retrieve_drugs_for_targets") == "source"
+
+
 class _Stop(Exception):
     pass
 
 
+# One fixed scenario for every operation, never chosen from the handler under test: disease d and
+# target t, both verified upstream, plus two retrieved association rows in deliberately unranked order.
+_DISEASE = SimpleNamespace(entity_ref="d", entity_type="disease", mention="pancreatic cancer",
+                           entity_id=None, canonical_name=None, search_candidates=[])
+_TARGET = SimpleNamespace(entity_ref="t", entity_type="target", mention="KRAS",
+                          entity_id=None, canonical_name=None, search_candidates=[])
+_UPSTREAM = [
+    {"entities": [{"entity_ref": "d", "entity_type": "disease", "id": "EFO_1", "name": "pancreatic cancer"},
+                  {"entity_ref": "t", "entity_type": "target", "id": "ENSG1", "name": "KRAS"}]},
+    {"targets": [{"disease_id": "EFO_1", "target_id": "ENSG2", "overall_association_score": 0.3},
+                 {"disease_id": "EFO_1", "target_id": "ENSG1", "overall_association_score": 0.9}]},
+]
+_FILTER = {"all": [{"field": "overall_association_score", "operator": "gt", "value": 0.5}]}
+
+_OT_QUERY = {"resolve": ot.SEARCH_QUERY, "pair": ot.DISEASE_TARGET_PAIR_QUERY,
+             "associations": ot.DISEASE_TARGET_ASSOCIATION_QUERY, "expression": ot.BASELINE_EXPRESSION_QUERY}
+_PAIR = ("open_targets", "graphql", "pair", {"efoId": "EFO_1", "ensemblId": "ENSG1"})
+_EPMC = '"pancreatic cancer" AND "KRAS"'
+_CTGOV = {"condition": '"pancreatic cancer"', "intervention": "", "term": '"KRAS"'}
+
+# (operation, source) -> first source call: (source, tool, query key or marker, arguments/variables).
+# A source-free operation maps to the target ids its result keeps, in order.
+EXPECTED = {
+    ("resolve_disease", "open_targets"): ("open_targets", "graphql", "resolve",
+                                          {"queryString": "pancreatic cancer", "entityNames": ["disease"]}),
+    **{(op, "open_targets"): ("open_targets", "graphql", "resolve",
+                              {"queryString": "pancreatic cancer", "entityNames": ["disease"]})
+       for op in ["resolve_diseases", "resolve_target", "resolve_targets", "resolve_disease_target",
+                  "resolve_disease_targets"]},
+    **{(op, "open_targets"): _PAIR for op in ["retrieve_exact_pair", "retrieve_exact_pairs",
+                                              "retrieve_datasource_scores"]},
+    **{(op, "open_targets"): ("open_targets", "graphql", "associations", {"efoId": "EFO_1", "pageSize": 10})
+       for op in ["discover_targets", "discover_targets_per_disease"]},
+    ("retrieve_target_drugs", "open_targets"): ("open_targets", "graphql", "drugAndClinicalCandidates",
+                                                {"ensemblId": "ENSG1"}),
+    ("retrieve_target_drugs", "chembl"): ("chembl", "get_targets_by_accession", None, {
+        "path": "target.json", "params": {"target_components__accession__in": "P00001", "limit": 20,
+                                          "format": "json"}}),
+    ("retrieve_tractability", "open_targets"): ("open_targets", "graphql", "tractability{label modality value}",
+                                                {"ensemblId": "ENSG1"}),
+    ("retrieve_normal_tissue_expression", "open_targets"): ("open_targets", "graphql", "expression",
+                                                            {"ensemblId": "ENSG1", "rowOffset": 0, "pageSize": 500}),
+    **{(op, "clinicaltrials_gov"): ("clinicaltrials_gov", "search_clinical_trials", None, _CTGOV)
+       for op in ["retrieve_clinical_trials", "retrieve_clinical_stage", "retrieve_trial_status_and_stop_reasons",
+                  "retrieve_safety_evidence"]},
+    ("retrieve_trial_terminations", "clinicaltrials_gov"): ("clinicaltrials_gov", "search_clinical_trials", None,
+                                                            {**_CTGOV, "overall_statuses": ["TERMINATED"]}),
+    ("retrieve_publications", "europe_pmc"): ("europe_pmc", "search_publications", None, {"query": _EPMC}),
+    ("retrieve_negative_publications", "europe_pmc"): ("europe_pmc", "search_publications", None, {
+        "query": _EPMC + " AND (negative OR failure OR ineffective OR terminated)"}),
+    ("retrieve_safety_evidence", "europe_pmc"): ("europe_pmc", "search_publications", None, {
+        "query": _EPMC + ' AND (safety OR toxicity OR "adverse event" OR "adverse events")'}),
+    ("filter_targets", None): ["ENSG1"],
+    ("rank_targets", None): ["ENSG1", "ENSG2"],
+    ("stratify_target_evidence_layers", None): ["ENSG2", "ENSG1"],
+}
+
+
 def _dispatch(monkeypatch, operation, sources):
-    """Run one step with every source call intercepted; returns (source, tool) calls in order."""
+    """Run one step of the fixed scenario, stopping at its first source call -> (call, result)."""
     calls = []
 
     def fake_call(self, step, source, tool, args, fn):
-        calls.append((source, tool))
         self.report["calls"].append({})
         if tool == "graphql" and "proteinIds" in args["query"]:  # ChEMBL path maps proteins first
             return {"target": {"id": args["variables"]["id"],
                                "proteinIds": [{"id": "P00001", "source": "uniprot_swissprot"}]}}, "ot:1"
+        calls.append((source, tool, args))
         raise _Stop
 
     monkeypatch.setattr(PlanExecutor, "_call", fake_call)
     executor = PlanExecutor()
     executor.report = {"calls": [], "uniprot_targets": []}
-    disease = SimpleNamespace(entity_ref="d", entity_type="disease", mention="pancreatic cancer",
-                              entity_id=None, canonical_name=None, search_candidates=[])
-    target = SimpleNamespace(entity_ref="t", entity_type="target", mention="KRAS",
-                             entity_id=None, canonical_name=None, search_candidates=[])
-    entry = registry.OPERATION_TABLE.get(operation)
-    handler = entry.executor_handler if entry is not None else None
-    entities = [disease] if handler in {"resolve", "discover_targets"} else [disease, target]
-    upstream = [] if handler == "resolve" else [{"entities": [
-        {"entity_ref": "d", "entity_type": "disease", "id": "EFO_1", "name": "pancreatic cancer"},
-        {"entity_ref": "t", "entity_type": "target", "id": "ENSG1", "name": "KRAS"}]}]
-    step = SimpleNamespace(step_id="s1", operation=operation, sources=sources, filters={}, aggregation=None,
+    step = SimpleNamespace(step_id="s1", operation=operation, sources=sources, filters=_FILTER, aggregation=None,
                            ranking=SimpleNamespace(primary_metric="overall_association_score", secondary_metrics=[],
                                                    direction="descending"))
-    if operation == "filter_targets":
-        step.filters = {"all": [{"field": "overall_association_score", "operator": "gt", "value": 0.5}]}
-    if operation == "retrieve_normal_tissue_expression":
-        step.ranking = None
     try:
-        result = executor._execute_step(step, entities, upstream)
+        result = executor._execute_step(step, [_DISEASE, _TARGET], _UPSTREAM)
     except _Stop:
         result = None
-    return calls, result
+    return (calls[0] if calls else None), result
 
 
-@pytest.mark.parametrize("operation,source", [(op, source) for op in EXECUTABLE
-                                              for source in sorted(registry.EXECUTABLE_SOURCES[op])])
-def test_each_bound_source_is_actually_called(monkeypatch, operation, source):
-    calls, _ = _dispatch(monkeypatch, operation, [source])
-    assert (source, SOURCE_TOOL[source]) in calls
+def test_expectations_cover_every_bound_operation_and_source():
+    bound = {(op, source) for op in EXECUTABLE for source in registry.EXECUTABLE_SOURCES[op]}
+    bound |= {(op, None) for op in EXECUTABLE if not registry.EXECUTABLE_SOURCES[op]}
+    assert set(EXPECTED) == bound
 
 
-@pytest.mark.parametrize("operation", [op for op in EXECUTABLE if not registry.EXECUTABLE_SOURCES[op]])
-def test_analysis_handlers_call_no_source(monkeypatch, operation):
-    calls, result = _dispatch(monkeypatch, operation, [])
-    assert calls == [] and result is not None
+@pytest.mark.parametrize("operation,source", sorted(EXPECTED, key=str))
+def test_each_binding_runs_its_own_source_query(monkeypatch, operation, source):
+    call, result = _dispatch(monkeypatch, operation, [source] if source else [])
+    expected = EXPECTED[operation, source]
+    if source is None:
+        assert call is None and [row["target_id"] for row in result["targets"]] == expected
+        return
+    exp_source, exp_tool, query, arguments = expected
+    assert call is not None and call[:2] == (exp_source, exp_tool)
+    if exp_tool == "graphql":
+        actual_query = call[2]["query"]
+        assert actual_query == _OT_QUERY[query] if query in _OT_QUERY else query in actual_query
+        assert call[2]["variables"] == arguments
+    else:
+        assert call[2] == arguments
 
 
 @pytest.mark.parametrize("operation", ["retrieve_approved_indications", "proposed_new_operation"])
@@ -147,8 +224,17 @@ def test_unsupported_operation_is_rejected_before_retrieval(monkeypatch, operati
         _dispatch(monkeypatch, operation, ["europe_pmc"])
 
 
+def test_runtime_prompt_renders_each_field_list_from_its_own_registry_metadata(monkeypatch):
+    import execution_capabilities as capabilities
+    monkeypatch.setattr(capabilities, "NUMERIC_FILTER_FIELDS", ("overall_association_score", "association_score"))
+    monkeypatch.setattr(capabilities, "RANKING_METRICS", ("overall_association_score", "known_drug_count"))
+    prompt = capabilities.runtime_contract_prompt()
+    assert "Numeric fields are overall_association_score and association_score. " in prompt
+    assert "ranking with metrics overall_association_score and known_drug_count. " in prompt
+
+
 def test_ranking_filter_and_review_metric_rules_stay_distinct():
-    assert registry.RANKING_METRICS | registry.NUMERIC_FILTER_FIELDS | registry.BOOLEAN_FILTER_FIELDS <= set(
+    assert {*registry.RANKING_METRICS, *registry.NUMERIC_FILTER_FIELDS, *registry.BOOLEAN_FILTER_FIELDS} <= set(
         registry.METRIC_REQUIREMENTS)
     validate_numeric_filters({"all": [{"field": registry.POCKET_EVIDENCE_FIELD, "operator": "is_true", "value": True}]})
     for metric in [registry.POCKET_EVIDENCE_FIELD, "clinical_phase"]:

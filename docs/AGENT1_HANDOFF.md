@@ -19,7 +19,7 @@ Agent 1 is the project's evidence-acquisition boundary. It plans research, resol
 - Historical Planner regression catalog.
 - One operation registry (`operation_registry.py`) for Plan vocabulary, source bindings and executor handlers.
 - QueryManifestV2 source execution for the supported operation subset (`agent.py execute-plan`, `plan_execution.py`; see [PLAN_TOOL_EXECUTION](PLAN_TOOL_EXECUTION.md)).
-- Offline organization replay of a saved execution (`agent.py organize-evidence`) and evidence-stage verification.
+- Organization of a saved execution without repeating its source calls (`agent.py organize-evidence`; hosted NIM organizer, needs `NVIDIA_API_KEY`, follow-up round can send new Europe PMC / ClinicalTrials.gov requests) and evidence-stage verification; the offline tests cover it with mocked model and source calls.
 
 The offline suite is the baseline; run it rather than relying on a recorded count (see Contributor workflow).
 

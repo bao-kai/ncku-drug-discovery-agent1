@@ -13,7 +13,7 @@ Execute a Plan, then automatically organize the successfully collected material:
 .venv\Scripts\python.exe agent.py execute-plan --plan YOUR_PLAN.json --output YOUR_EXECUTION.json --organize
 ```
 
-Organize an existing execution without repeating database queries:
+Organize an existing execution without repeating its source queries (the follow-up round can still send new Europe PMC / ClinicalTrials.gov requests, see [AUTOMATIC_FOLLOWUP](AUTOMATIC_FOLLOWUP.md)):
 
 ```powershell
 .venv\Scripts\python.exe agent.py organize-evidence --execution outputs/plan_organization_20261108/execution.json --output outputs/plan_organization_20261108/my_organization.json

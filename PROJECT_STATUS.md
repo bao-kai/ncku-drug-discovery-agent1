@@ -7,8 +7,8 @@ This section is rewritten in place, not appended; the dated sections below are t
 **What runs** (repository root; `python agent.py --help` lists every subcommand):
 
 - Setup: `pip install -r requirements.txt`, copy `.env.example` to `.env`, then `python agent.py setup-tokenizer` (SHA256-pinned Nemotron tokenizer, needed by Agent 2).
-- Hosted Agent 1 end to end: `python agent.py run-query --question "..." --output-dir outputs/<name>`: NIM planner -> executable Plan -> source tools -> evidence organization -> one-round follow-up. Needs `NVIDIA_API_KEY`; every run spends model and source quota.
-- Saved-run steps: `execute-plan --plan P --output O [--organize]`; `organize-evidence --execution E --output O` (re-organizes without re-fetching sources; still calls the hosted organizer).
+- Hosted Agent 1 end to end: `python agent.py run-query --question "..." --output-dir outputs/<name>`: NIM planner -> executable Plan -> source tools -> evidence organization -> one-round follow-up. Needs `NVIDIA_API_KEY`, network and an empty or new output directory; every run spends NIM planner quota, and source and organizer quota unless the Planner rejects the question (`blocked_at_planner`, before any source call).
+- Saved-run steps: `execute-plan --plan P --output O [--organize]` calls the Plan's sources; `--organize` adds organization and needs `NVIDIA_API_KEY`. `organize-evidence --execution E --output O` skips the saved execution's source calls but is not offline: needs `NVIDIA_API_KEY`, calls the hosted organizer, and its follow-up round can send new Europe PMC / ClinicalTrials.gov requests.
 - Agent 2 complete evidence: Python API only, `agent2_workflow.Agent2EvidenceWorkflow.run_saved(summary_path, output_dir)`; no CLI subcommand.
 - Local Ollama planning, no retrieval: `plan`, `plan-query`, `plan-query-staged` (experimental).
 - Legacy disease-target path: `discover-targets`, `agent1`, `agent2`, `evidence`, `chat`. `agent1-planned` stops with `collection_policy_not_configured`.
@@ -34,7 +34,7 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Confidence scores stay `null` until the research team defines a method.
 - Evidence paths under `outputs/` cited in docs are local run artifacts, absent from a clone.
 
-**Open maintainer decisions:**
+**Open maintainer decisions** (`G<n>`: item of the maintainer's improvement plan, also tagged in the dated section titles below; `A<n>`: module group of the G1 inventory, which is not tracked in this repository):
 
 - Legacy-module retirement inventory (G1): groups A1-A3, A5, A7-A12 parked; A4 kept; A6 done (2026-12-19, batch few-shot comparison removed).
 - Typed stage artifacts between pipeline stages (G4): not started.

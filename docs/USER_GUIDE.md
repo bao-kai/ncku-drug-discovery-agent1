@@ -43,7 +43,7 @@ ollama list
 ollama run qwen3:14b "Reply with OK"
 ```
 
-Keep Ollama running before a real-model Planner command.
+Keep Ollama running before a local Planner command (`plan`, `plan-query`, `plan-query-staged`) or `agent1 --with-synthesizer`. The hosted commands below (`run-query`, `execute-plan --organize`, `organize-evidence`) use NVIDIA NIM, not Ollama.
 
 ## 5. Common commands
 
@@ -53,20 +53,21 @@ Show all commands:
 python agent.py --help
 ```
 
-Run the hosted Agent 1 workflow end to end (NVIDIA NIM planning, source retrieval, evidence organization, one follow-up round; spends API quota):
+Run the hosted Agent 1 workflow end to end (NVIDIA NIM planning, source retrieval, evidence organization, one follow-up round). Needs `NVIDIA_API_KEY` in `.env` and network access; `--output-dir` must be new or empty, so earlier run evidence is never overwritten. It always spends NIM planner quota; if the Planner rejects the question the run stops as `blocked_at_planner` before any source call, otherwise it also calls the sources and the hosted organizer:
 
 ```powershell
 python agent.py run-query --question "List targets associated with asthma." --output-dir outputs/asthma
 ```
 
-Re-run steps on a saved run without re-fetching sources where noted:
+Run steps separately from a saved Plan or execution:
 
 ```powershell
 python agent.py execute-plan --plan outputs/plans/question.json --output outputs/execution.json --organize
 python agent.py organize-evidence --execution outputs/execution.json --output outputs/execution.reorganized.json
 ```
 
-`execute-plan` calls the sources; `organize-evidence` re-reads a saved execution and calls only the hosted organizer.
+- `execute-plan` calls the Plan's sources (Open Targets, ChEMBL, Europe PMC, ClinicalTrials.gov, UniProt); without `--organize` it needs no API key. With `--organize` it then runs the same organization as `organize-evidence`, so it also needs `NVIDIA_API_KEY`.
+- `organize-evidence` reuses the saved execution instead of repeating its source calls, but it is not offline: it needs `NVIDIA_API_KEY`, calls the hosted NIM organizer, and its one follow-up round can send new Europe PMC and ClinicalTrials.gov requests for material the saved execution lacks.
 
 Discover disease-associated targets:
 

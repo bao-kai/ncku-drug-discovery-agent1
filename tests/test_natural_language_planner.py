@@ -17,25 +17,24 @@ from natural_language_planner import (
     build_repair_scope,
     build_repair_operation_catalog,
     build_operation_catalog_prompt,
-    COMPACT_BOUNDARY_OPERATIONS,
     DirectJsonPlanAgent,
     DirectJsonPatchAgent,
     NaturalLanguagePlannerError,
     NaturalLanguageResearchPlanner,
     ModelCallTraceHandler,
     OPERATION_CATALOG_PROMPT,
-    OPERATION_GROUPS,
     PLAN_ONLY_PROMPT,
     QueryManifestPatch,
     RepairScope,
     select_repair_batch,
     validate_patch_scope,
 )
-from planner_acceptance import PlanAcceptanceResult, RepairFeedback
-from planner_acceptance import (
+from planner_acceptance import PlanAcceptanceResult, RepairFeedback, load_acceptance_cases
+from operation_registry import (
+    COMPACT_BOUNDARY_OPERATIONS,
+    OPERATION_GROUPS,
     OPERATION_SEMANTICS,
     STANDARD_OPERATION_CATALOG,
-    load_acceptance_cases,
 )
 from schemas import QueryManifestV2
 from operation_rules import evaluate_operation_rules

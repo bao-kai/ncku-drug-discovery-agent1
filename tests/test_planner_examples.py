@@ -3,7 +3,8 @@ import json
 import pytest
 
 from planner_examples import build_few_shot_prompt, examples
-from planner_acceptance import OPERATION_TABLE, load_acceptance_cases
+from operation_registry import OPERATION_TABLE
+from planner_acceptance import load_acceptance_cases
 from schemas import QueryManifestV2
 from natural_language_planner import NaturalLanguageResearchPlanner
 from test_natural_language_planner import FakeAgent, _valid_payload, QUESTION

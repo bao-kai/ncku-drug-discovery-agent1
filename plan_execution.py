@@ -18,7 +18,8 @@ from query_europepmc import search_publications
 from operation_rules import evaluate_operation_rules, evaluate_question_requirements
 from schemas import QueryManifestV2
 from human_entity_context import HumanConfirmedEntityContext, HumanResearchClarification
-from execution_capabilities import RESOLVE, PAIR, TRIAL, LITERATURE, SOURCES, METRICS, runtime_findings
+from execution_capabilities import runtime_findings
+from operation_registry import EXACT_PAIR_OPERATIONS, OPERATION_TABLE
 from target_evidence_inventory import target_inventory, rank_inventory, filter_inventory, rank_expression_material
 
 
@@ -240,129 +241,150 @@ class PlanExecutor:
             raise
 
     def _execute_step(self, s, entities, upstream):
-        if s.operation in RESOLVE:
-            return self._resolve(s, entities)
+        """Dispatch by the registry's handler id; an operation without one is rejected before any call."""
+        entry = OPERATION_TABLE.get(s.operation)
+        handler = self.HANDLERS.get(entry.executor_handler) if entry is not None else None
+        if handler is None:
+            raise ValueError(f'operation has no executable binding: {s.operation}')
+        return handler(self, s, entities, upstream)
+
+    def _resolve_step(self, s, entities, upstream):
+        return self._resolve(s, entities)
+
+    def _bound_inputs(self, s, entities, upstream, *, require_verified=True):
+        """Upstream-verified entities and candidate targets -> (resolved, diseases, targets)."""
         resolved = {e['entity_ref']: e for data in upstream for e in data.get('entities', [])}
         selected = [resolved[e.entity_ref] for e in entities if e.entity_ref in resolved]
         diseases = [e for e in selected if e['entity_type'] == 'disease']
         targets = [e['id'] for e in selected if e['entity_type'] == 'target']
         # Candidate collections belong to declared ancestors, not global execution state.
-        if not targets and s.operation not in PAIR:
+        if not targets and s.operation not in EXACT_PAIR_OPERATIONS:
             for row in target_inventory(upstream):
                 if not diseases or row['disease_id'] in {d['id'] for d in diseases}:
                     targets.append(row['target_id'])
         targets = list(dict.fromkeys(targets))
-        if s.operation in ({'discover_targets', 'discover_targets_per_disease',
-                            'retrieve_target_drugs', 'retrieve_tractability', 'retrieve_normal_tissue_expression',
-                            'filter_targets', 'rank_targets', 'stratify_target_evidence_layers'} | PAIR):
+        if require_verified:
             unresolved = [e.entity_ref for e in entities
                           if e.entity_type in {'disease', 'target'} and e.entity_ref not in resolved]
             if unresolved:
                 raise ValueError(f'No verified upstream binding for entities: {unresolved}')
-        if s.operation in {'discover_targets', 'discover_targets_per_disease'} | PAIR:
-            if not diseases or (s.operation in PAIR and not targets):
-                raise ValueError('Missing verified upstream disease/target IDs')
-            if s.operation in PAIR and (len(diseases) != 1 or (s.operation == 'retrieve_exact_pair' and len(targets) != 1)):
-                raise ValueError('Exact pair binding requires one disease and explicit target(s); no inferred Cartesian product')
-            rows, collections = [], []
-            for disease in diseases:
-                for target in (targets if s.operation in PAIR else [None]):
-                    query = ot.DISEASE_TARGET_PAIR_QUERY if target else ot.DISEASE_TARGET_ASSOCIATION_QUERY
-                    variables = {'efoId': disease['id']}
-                    variables.update({'ensemblId': target} if target else {'pageSize': 10})
-                    raw, ref = self._graphql(s, query, variables)
-                    record = raw.get('disease')
-                    if not record or record['id'] != disease['id']:
-                        raise ValueError('Disease identity mismatch')
-                    assoc = record['associatedTargets']
-                    for index, row in enumerate(assoc['rows']):
-                        if target and row['target']['id'] != target:
-                            raise ValueError('Exact target identity mismatch')
-                        rows.append({'disease_id': disease['id'], 'target_id': row['target']['id'],
-                                     'target_symbol': row['target']['approvedSymbol'],
-                                     'overall_association_score': row['score'],
-                                     'datasource_scores': row['datasourceScores'],
-                                     'source_ref': ref, 'pointer': f'/disease/associatedTargets/rows/{index}'})
-                    collections.append({'source_ref': ref, 'disease_id': disease['id'],
-                                        'total_count': assoc['count'], 'returned_count': len(assoc['rows']),
-                                        'truncated': assoc['count'] > len(assoc['rows'])})
-            return {'targets': rows, 'collections': collections}
-        if s.operation == 'retrieve_normal_tissue_expression':
-            if not targets:
-                raise ValueError('Missing verified upstream target IDs')
-            collections=[]; expression_material=[]
-            for target in targets:
-                total=None; fetched=0; refs=[]; fingerprints=set()
-                while total is None or fetched<total:
-                    raw,ref=self._graphql(s,ot.BASELINE_EXPRESSION_QUERY,
-                        {'ensemblId':target,'rowOffset':fetched,'pageSize':500})
-                    native=raw.get('target')
-                    if not native or native.get('id')!=target:
-                        raise ValueError('Baseline expression target identity mismatch')
-                    data=native['baselineExpression']; count=data['count']; rows=data['rows']
-                    if isinstance(count,bool) or not isinstance(count,int) or count<0 or not isinstance(rows,list) or len(rows)>500:
-                        raise ValueError('Invalid baseline expression collection')
-                    if total is not None and total!=count:
-                        raise ValueError('Baseline expression count changed during pagination')
-                    total=count
-                    if any(not isinstance(r,dict) or r.get('targetId')!=target for r in rows):
-                        raise ValueError('Baseline expression row target mismatch')
-                    expression_material.extend(dict(record=deepcopy(row),source_ref=ref,
-                        pointer=f'/target/baselineExpression/rows/{i}') for i,row in enumerate(rows))
-                    signature=json.dumps(rows,sort_keys=True)
-                    if (not rows and fetched<total) or (rows and signature in fingerprints):
-                        raise ValueError('Baseline expression pagination made no progress')
-                    fingerprints.add(signature); fetched+=len(rows); refs.append(ref)
-                    if fetched>total:
-                        raise ValueError('Baseline expression rows exceed native count')
-                collections.append(dict(target_id=target,total_count=total,returned_count=fetched,
-                    source_refs=refs,complete_native_collection=fetched==total))
-            return dict(expression_collections=collections,
-                expression_ranking=rank_expression_material(expression_material,s.ranking.direction) if s.ranking else None,
-                interpretation_status='native_baseline_expression_only',
-                limitations=['RNA/protein and different datasource/datatype/unit are separate; no cross-assay ranking.',
-                             'No high-abundance threshold or safety inference. Specificity is not abundance.'])
-        if s.operation in {'retrieve_target_drugs', 'retrieve_tractability'}:
-            if not targets:
-                selections=[d for d in upstream if d.get('method')=='source_numeric_filter_v1']
-                if selections and not any(d['unknown_targets'] for d in selections):
-                    return dict(target_material=[],chembl_material=None,selection_empty=True,
-                                limitations=['No candidates passed the explicit filter in the retrieved collection.'])
-                raise ValueError('Missing verified upstream targets')
-            results = []
-            for target in (targets if 'open_targets' in s.sources else []):
-                query = (ot.KNOWN_DRUGS_QUERY.replace('drugAndClinicalCandidates {', 'id drugAndClinicalCandidates {')
-                         if s.operation == 'retrieve_target_drugs' else
-                         'query($ensemblId:String!){target(ensemblId:$ensemblId){id tractability{label modality value}}}')
-                raw, ref = self._graphql(s, query, {'ensemblId': target})
-                record = raw.get('target')
-                if not record or record['id'] != target:
-                    raise ValueError('Target identity mismatch')
-                if s.operation == 'retrieve_target_drugs':
-                    collection = record['drugAndClinicalCandidates']
-                    results.append({'target_id': target, 'source_ref': ref,
-                                    'pointer': '/target/drugAndClinicalCandidates',
-                                    'records': collection['rows'], 'total_count': collection['count'],
-                                    'truncated': collection['count'] > len(collection['rows'])})
-                else:
-                    results.append({'target_id': target, 'source_ref': ref,
-                                    'pointer': '/target/tractability', 'records': record['tractability']})
-            chembl_material = self._chembl_drugs(s, targets) if 'chembl' in s.sources else None
-            return {'target_material': results, 'chembl_material': chembl_material,
-                    'limitations': ['Source attributes are not disease efficacy or approval.',
-                                    'Open Targets drugAndClinicalCandidates has no pagination argument; native response retained.']}
-        if s.operation in {'filter_targets', 'rank_targets', 'stratify_target_evidence_layers'}:
-            rows = target_inventory(upstream)
-            if diseases:
-                rows = [r for r in rows if r['disease_id'] in {d['id'] for d in diseases}]
-            if s.operation == 'rank_targets':
-                rows = rank_inventory(rows, s.ranking)
-            if s.operation == 'filter_targets':
-                return filter_inventory(rows,s.filters)
-            return {'targets': rows, 'method': 'source_evidence_inventory_v1',
-                    'limitations': ['Source dimensions are not evidence-strength tiers or clinical efficacy.',
-                                    'Ranking applies only to retrieved candidates; unknown values remain last.',
-                                    'known_drug_count counts observed distinct Open Targets drug IDs across reported indications; incomplete collections are lower bounds.']}
+        return resolved, diseases, targets
+
+    def _disease_target_association(self, s, entities, upstream):
+        _, diseases, targets = self._bound_inputs(s, entities, upstream)
+        pair = s.operation in EXACT_PAIR_OPERATIONS
+        if not diseases or (pair and not targets):
+            raise ValueError('Missing verified upstream disease/target IDs')
+        if pair and (len(diseases) != 1 or (s.operation == 'retrieve_exact_pair' and len(targets) != 1)):
+            raise ValueError('Exact pair binding requires one disease and explicit target(s); no inferred Cartesian product')
+        rows, collections = [], []
+        for disease in diseases:
+            for target in (targets if pair else [None]):
+                query = ot.DISEASE_TARGET_PAIR_QUERY if target else ot.DISEASE_TARGET_ASSOCIATION_QUERY
+                variables = {'efoId': disease['id']}
+                variables.update({'ensemblId': target} if target else {'pageSize': 10})
+                raw, ref = self._graphql(s, query, variables)
+                record = raw.get('disease')
+                if not record or record['id'] != disease['id']:
+                    raise ValueError('Disease identity mismatch')
+                assoc = record['associatedTargets']
+                for index, row in enumerate(assoc['rows']):
+                    if target and row['target']['id'] != target:
+                        raise ValueError('Exact target identity mismatch')
+                    rows.append({'disease_id': disease['id'], 'target_id': row['target']['id'],
+                                 'target_symbol': row['target']['approvedSymbol'],
+                                 'overall_association_score': row['score'],
+                                 'datasource_scores': row['datasourceScores'],
+                                 'source_ref': ref, 'pointer': f'/disease/associatedTargets/rows/{index}'})
+                collections.append({'source_ref': ref, 'disease_id': disease['id'],
+                                    'total_count': assoc['count'], 'returned_count': len(assoc['rows']),
+                                    'truncated': assoc['count'] > len(assoc['rows'])})
+        return {'targets': rows, 'collections': collections}
+
+    def _normal_tissue_expression(self, s, entities, upstream):
+        _, _, targets = self._bound_inputs(s, entities, upstream)
+        if not targets:
+            raise ValueError('Missing verified upstream target IDs')
+        collections=[]; expression_material=[]
+        for target in targets:
+            total=None; fetched=0; refs=[]; fingerprints=set()
+            while total is None or fetched<total:
+                raw,ref=self._graphql(s,ot.BASELINE_EXPRESSION_QUERY,
+                    {'ensemblId':target,'rowOffset':fetched,'pageSize':500})
+                native=raw.get('target')
+                if not native or native.get('id')!=target:
+                    raise ValueError('Baseline expression target identity mismatch')
+                data=native['baselineExpression']; count=data['count']; rows=data['rows']
+                if isinstance(count,bool) or not isinstance(count,int) or count<0 or not isinstance(rows,list) or len(rows)>500:
+                    raise ValueError('Invalid baseline expression collection')
+                if total is not None and total!=count:
+                    raise ValueError('Baseline expression count changed during pagination')
+                total=count
+                if any(not isinstance(r,dict) or r.get('targetId')!=target for r in rows):
+                    raise ValueError('Baseline expression row target mismatch')
+                expression_material.extend(dict(record=deepcopy(row),source_ref=ref,
+                    pointer=f'/target/baselineExpression/rows/{i}') for i,row in enumerate(rows))
+                signature=json.dumps(rows,sort_keys=True)
+                if (not rows and fetched<total) or (rows and signature in fingerprints):
+                    raise ValueError('Baseline expression pagination made no progress')
+                fingerprints.add(signature); fetched+=len(rows); refs.append(ref)
+                if fetched>total:
+                    raise ValueError('Baseline expression rows exceed native count')
+            collections.append(dict(target_id=target,total_count=total,returned_count=fetched,
+                source_refs=refs,complete_native_collection=fetched==total))
+        return dict(expression_collections=collections,
+            expression_ranking=rank_expression_material(expression_material,s.ranking.direction) if s.ranking else None,
+            interpretation_status='native_baseline_expression_only',
+            limitations=['RNA/protein and different datasource/datatype/unit are separate; no cross-assay ranking.',
+                         'No high-abundance threshold or safety inference. Specificity is not abundance.'])
+
+    def _target_material(self, s, entities, upstream):
+        _, _, targets = self._bound_inputs(s, entities, upstream)
+        if not targets:
+            selections=[d for d in upstream if d.get('method')=='source_numeric_filter_v1']
+            if selections and not any(d['unknown_targets'] for d in selections):
+                return dict(target_material=[],chembl_material=None,selection_empty=True,
+                            limitations=['No candidates passed the explicit filter in the retrieved collection.'])
+            raise ValueError('Missing verified upstream targets')
+        results = []
+        for target in (targets if 'open_targets' in s.sources else []):
+            query = (ot.KNOWN_DRUGS_QUERY.replace('drugAndClinicalCandidates {', 'id drugAndClinicalCandidates {')
+                     if s.operation == 'retrieve_target_drugs' else
+                     'query($ensemblId:String!){target(ensemblId:$ensemblId){id tractability{label modality value}}}')
+            raw, ref = self._graphql(s, query, {'ensemblId': target})
+            record = raw.get('target')
+            if not record or record['id'] != target:
+                raise ValueError('Target identity mismatch')
+            if s.operation == 'retrieve_target_drugs':
+                collection = record['drugAndClinicalCandidates']
+                results.append({'target_id': target, 'source_ref': ref,
+                                'pointer': '/target/drugAndClinicalCandidates',
+                                'records': collection['rows'], 'total_count': collection['count'],
+                                'truncated': collection['count'] > len(collection['rows'])})
+            else:
+                results.append({'target_id': target, 'source_ref': ref,
+                                'pointer': '/target/tractability', 'records': record['tractability']})
+        chembl_material = self._chembl_drugs(s, targets) if 'chembl' in s.sources else None
+        return {'target_material': results, 'chembl_material': chembl_material,
+                'limitations': ['Source attributes are not disease efficacy or approval.',
+                                'Open Targets drugAndClinicalCandidates has no pagination argument; native response retained.']}
+
+    def _target_inventory(self, s, entities, upstream):
+        _, diseases, _ = self._bound_inputs(s, entities, upstream)
+        rows = target_inventory(upstream)
+        if diseases:
+            rows = [r for r in rows if r['disease_id'] in {d['id'] for d in diseases}]
+        if s.operation == 'rank_targets':
+            rows = rank_inventory(rows, s.ranking)
+        if s.operation == 'filter_targets':
+            return filter_inventory(rows,s.filters)
+        return {'targets': rows, 'method': 'source_evidence_inventory_v1',
+                'limitations': ['Source dimensions are not evidence-strength tiers or clinical efficacy.',
+                                'Ranking applies only to retrieved candidates; unknown values remain last.',
+                                'known_drug_count counts observed distinct Open Targets drug IDs across reported indications; incomplete collections are lower bounds.']}
+
+    def _text_search(self, s, entities, upstream):
+        resolved, _, _ = self._bound_inputs(s, entities, upstream, require_verified=False)
         # Text search uses explicit entity mentions or their verified canonical names.
         # Do not extract executable queries, IDs, dates or filters from prose descriptions.
         names = [(e.entity_type, resolved.get(e.entity_ref, {}).get('name') or e.mention)
@@ -407,6 +429,17 @@ class PlanExecutor:
                             'interpretation_status': 'source_material_only'})
         return {'source_material': packets,
                 'limitations': ['Keyword hits require evidence organization; do not establish target engagement, safety, negative findings or efficacy.']}
+
+    # Registry handler id -> step function; one-to-one with the ids operation_registry assigns (tested).
+    HANDLERS = {
+        'resolve': _resolve_step,
+        'exact_pair': _disease_target_association,
+        'discover_targets': _disease_target_association,
+        'target_material': _target_material,
+        'normal_tissue_expression': _normal_tissue_expression,
+        'target_inventory': _target_inventory,
+        'text_search': _text_search,
+    }
 
     def _chembl_drugs(self, s, targets):
         mappings, accessions = [], set()

@@ -6,9 +6,7 @@ import re
 import unicodedata
 from typing import Literal
 
-from execution_capabilities import SOURCES
-from planner_acceptance import OPERATION_TABLE
-from target_evidence_inventory import POCKET_EVIDENCE_FIELD, PREDICTED_POCKET_FIELD
+from operation_registry import EXECUTABLE_SOURCES, OPERATION_TABLE, POCKET_EVIDENCE_FIELD, PREDICTED_POCKET_FIELD
 
 
 @dataclass(frozen=True)
@@ -216,7 +214,7 @@ def assess_plan_requirements(plan, clarification=None, confirmed=None):
     if confirmed is not None and confirmed.original_question != plan.original_question:
         raise ValueError('Human confirmation belongs to a different question')
     steps = [step for step in plan.plan_steps
-             if step.operation_status == 'approved' and step.operation in SOURCES]
+             if step.operation_status == 'approved' and step.operation in EXECUTABLE_SOURCES]
     question = unicodedata.normalize('NFKC', plan.original_question)
     ancestors = _ancestors(plan.plan_steps)
     diseases = {e.entity_ref: unicodedata.normalize('NFKC', e.mention)

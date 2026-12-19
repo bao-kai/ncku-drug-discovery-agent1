@@ -20,17 +20,22 @@ from langchain_core.callbacks import BaseCallbackHandler
 from pydantic import BaseModel, Field, model_validator
 
 from model_factory import get_chat_model, get_ollama_settings
+from operation_registry import (
+    COMPACT_BOUNDARY_OPERATIONS,
+    EXECUTABLE_SOURCES,
+    OPERATION_GROUPS,
+    OPERATION_SEMANTICS,
+    OPERATION_TABLE,
+    STANDARD_OPERATION_CATALOG,
+    normalize_plan_operations,
+)
 from planner_acceptance import (
     PlanAcceptanceResult,
     PlannerAcceptanceCase,
     RepairFeedback,
-    OPERATION_TABLE,
-    STANDARD_OPERATION_CATALOG,
-    OPERATION_SEMANTICS,
     build_acceptance_rubric,
     build_repair_feedback,
     evaluate_plan,
-    normalize_plan_operations,
 )
 from schemas import (
     PlannedEntityV2,
@@ -44,7 +49,7 @@ from operation_rules import (
     evaluate_question_requirements,
     OperationRuleEvaluation, OperationRuleFinding, evaluate_operation_rules, build_metric_catalog_prompt,
 )
-from execution_capabilities import SOURCES as EXECUTABLE_SOURCES, runtime_findings, runtime_contract_prompt, validate_runtime_repair
+from execution_capabilities import runtime_findings, runtime_contract_prompt, validate_runtime_repair
 
 
 ENTITY_MENTION_POLICY = """
@@ -1138,55 +1143,6 @@ operation must be marked proposed and cannot be executed before human review.
         for item in STANDARD_OPERATION_CATALOG
     )
 )
-
-OPERATION_GROUPS = {
-    "entity_resolution": [
-        item for item in STANDARD_OPERATION_CATALOG if item.startswith("resolve_")
-    ],
-    "evidence_retrieval": [
-        item
-        for item in STANDARD_OPERATION_CATALOG
-        if item.startswith("retrieve_") or item.startswith("discover_")
-    ],
-    "filtering": [
-        item for item in STANDARD_OPERATION_CATALOG if item.startswith("filter_")
-    ],
-    "ranking": [
-        item for item in STANDARD_OPERATION_CATALOG if item.startswith("rank_")
-    ],
-    "comparison": [
-        item for item in STANDARD_OPERATION_CATALOG if item.startswith("compare_")
-    ],
-    "joining_and_analysis": [
-        item
-        for item in STANDARD_OPERATION_CATALOG
-        if item.startswith(
-            (
-                "aggregate_",
-                "calculate_",
-                "classify_",
-                "define_",
-                "integrate_",
-                "intersect_",
-                "join_",
-                "normalize_",
-                "stratify_",
-            )
-        )
-    ],
-}
-
-COMPACT_BOUNDARY_OPERATIONS = {
-    "aggregate_category_distribution",
-    "discover_targets",
-    "filter_phase2_not_pdac_approved",
-    "rank_targets",
-    "retrieve_approved_indications",
-    "retrieve_target_drugs",
-    "retrieve_tractability",
-    "stratify_target_evidence_layers",
-}
-
 
 def build_operation_catalog_prompt(mode: str | None = None) -> str:
     """Build a reversible full or grouped-compact Planner table view."""

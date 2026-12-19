@@ -33,6 +33,7 @@ The operation table describes more research capabilities than this executable
 registry. Unimplemented operations/sources, nonempty filters, unsupported aggregation, and
 unsupported ranking metrics are reported **before any network calls**, alongside
 existing operation-rule failures. They are never ignored or sent to `eval`.
+The table above is `operation_registry._EXECUTABLE_BINDINGS`: each executable operation names its allowed sources and an executor handler id (`resolve`, `exact_pair`, `discover_targets`, `target_material`, `normal_tissue_expression`, `target_inventory`, `text_search`), which `PlanExecutor.HANDLERS` maps to a step function one-to-one. An operation without a handler is rejected by `PlanExecutor._execute_step` before any candidate lookup or source call, also when called outside `run`'s preflight. Adding an executable operation = one registry row (+ a handler if the id is new); runtime validation, planner catalogs and dispatch follow.
 Stratification accepts only the registered source inventory method; free-text
 classification conditions are not executable. The earlier full PDAC v4 model Plan is still not executable:
 its stratification method and ranking are not converted into automatic science

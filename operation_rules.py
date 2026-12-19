@@ -13,7 +13,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from planner_acceptance import OPERATION_TABLE
+from operation_registry import METRIC_REQUIREMENTS, OPERATION_TABLE
 from schemas import QueryManifestV2, ResearchPlanStepV2
 
 
@@ -131,29 +131,6 @@ RULE_TABLE: dict[str, OperationRuleDefinition] = {
 }
 
 
-# Only reviewed, unambiguous metrics belong here. Unknown/custom metrics are not
-# guessed; they remain eligible for human review instead of being falsely blocked.
-_METRIC_REQUIREMENTS: dict[str, str] = {
-    "association_confidence": "disease_target_association",
-    "association_score": "disease_target_association",
-    "overall_association_score": "disease_target_association",
-    "min_evidence_score": "disease_target_association",
-    "datasource_score": "disease_target_association",
-    "drug_count": "target_drug_evidence",
-    "known_drug_count": "target_drug_evidence",
-    "clinical_phase": "clinical_stage_evidence",
-    "highest_clinical_stage": "clinical_stage_evidence",
-    "safety_risk": "safety_evidence",
-    "normal_tissue_expression": "normal_tissue_expression",
-    "tissue_expression": "normal_tissue_expression",
-    "expression_median": "normal_tissue_expression",
-    "predicted_small_molecule_pocket": "tractability_evidence",
-    "small_molecule_pocket_evidence": "tractability_evidence",
-    "drug_approval_status": "approval_evidence",
-    "approval_status": "approval_evidence",
-    "approved_indication_count": "approval_evidence",
-}
-
 _RESERVED_OUTPUT_CLAIMS = {
     output: operation
     for operation, contract in OPERATION_TABLE.items()
@@ -165,7 +142,7 @@ def build_metric_catalog_prompt() -> str:
     """Expose the same reviewed metric names that validation enforces."""
     return "Reviewed metrics (metric -> required evidence capability):\n" + "\n".join(
         f"{metric} -> {capability}"
-        for metric, capability in sorted(_METRIC_REQUIREMENTS.items())
+        for metric, capability in sorted(METRIC_REQUIREMENTS.items())
     )
 
 
@@ -238,13 +215,13 @@ def _known_metrics(value: Any) -> set[str]:
     found: set[str] = set()
     if isinstance(value, dict):
         for key, nested in value.items():
-            if key in _METRIC_REQUIREMENTS:
+            if key in METRIC_REQUIREMENTS:
                 found.add(key)
             found.update(_known_metrics(nested))
     elif isinstance(value, list):
         for nested in value:
             found.update(_known_metrics(nested))
-    elif isinstance(value, str) and value in _METRIC_REQUIREMENTS:
+    elif isinstance(value, str) and value in METRIC_REQUIREMENTS:
         found.add(value)
     return found
 
@@ -389,16 +366,16 @@ def evaluate_operation_rules(plan: QueryManifestV2) -> OperationRuleEvaluation:
             )
         unregistered_metrics = sorted(
             metric for metric in ranking_metrics
-            if metric not in _METRIC_REQUIREMENTS
+            if metric not in METRIC_REQUIREMENTS
         )
         used_metrics = set().union(*(_known_metrics(item) for item in controls))
         unavailable = sorted(
             metric
             for metric in used_metrics
-            if _METRIC_REQUIREMENTS[metric] not in available
+            if METRIC_REQUIREMENTS[metric] not in available
         )
         if unsupported_filters or unregistered_metrics or unavailable:
-            requirements = sorted({_METRIC_REQUIREMENTS[item] for item in unavailable})
+            requirements = sorted({METRIC_REQUIREMENTS[item] for item in unavailable})
             details = []
             corrections = []
             if unsupported_filters:
@@ -414,7 +391,7 @@ def evaluate_operation_rules(plan: QueryManifestV2) -> OperationRuleEvaluation:
             if unavailable:
                 details.append("尚未取得 metrics：" + ", ".join(unavailable))
                 corrections.append(
-                    "缺少上游資料：" + ", ".join(f"{metric} requires {_METRIC_REQUIREMENTS[metric]}" for metric in unavailable)
+                    "缺少上游資料：" + ", ".join(f"{metric} requires {METRIC_REQUIREMENTS[metric]}" for metric in unavailable)
                     + "。移除非必要排名指標；若研究問題需要該指標，安排提供此能力的擷取步驟及 depends_on。"
                     "只寫在 evidence_requirements 或描述中不算取得資料。"
                 )

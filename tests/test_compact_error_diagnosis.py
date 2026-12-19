@@ -137,7 +137,7 @@ def emit_proposal(directory,limit):
 
 def test_proposal_only_saved_not_applied_and_no_second_attempt(monkeypatch,tmp_path):
     s=failed_run(tmp_path)
-    hashes={n:stream.digest(diagnosis.ROOT/n) for n in ['operation_rules.py','planner_acceptance.py']}
+    hashes={n:stream.digest(diagnosis.ROOT/n) for n in ['operation_rules.py','operation_registry.py']}
     calls=[]
     def send(directory,limit):calls.append(directory);emit_proposal(directory,limit)
     monkeypatch.setattr(diagnosis,'supervise',send)

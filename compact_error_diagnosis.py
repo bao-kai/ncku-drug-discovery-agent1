@@ -222,15 +222,15 @@ def build_materials(summary, output_dir, exception=None):
         # succeeded, retain the last call before the local step failure.
         relevant_calls.update(c['call_id'] for c in (failed or step_calls[-1:]))
     # Missing canonical operations are relevant even if the failed Plan omitted them.
-    from planner_acceptance import OPERATION_TABLE
+    from operation_registry import OPERATION_TABLE
     for error in errors:
         actual = error['actual']
         if isinstance(actual, dict):
             operations.update(op for op in actual.get('missing_operations', []) if op in OPERATION_TABLE)
     excerpts = []
     for op in sorted(operations):
-        excerpts.append(_source_entry('planner_acceptance.py','OPERATION_SEMANTICS',op,f'O:{op}'))
-        excerpts.append(_source_entry('planner_acceptance.py','_OPERATION_CONTRACTS',op,f'C:{op}'))
+        excerpts.append(_source_entry('operation_registry.py','OPERATION_SEMANTICS',op,f'O:{op}'))
+        excerpts.append(_source_entry('operation_registry.py','_OPERATION_CONTRACTS',op,f'C:{op}'))
     for rule in sorted({e['rule_id'] for e in errors if e.get('rule_id')}):
         excerpts.append(_source_entry('operation_rules.py','RULE_TABLE',rule,f'R:{rule}'))
     material = dict(question=dict(id='Q', original_question=summary['question'], run_id=summary['run_id']),

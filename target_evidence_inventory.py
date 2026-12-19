@@ -3,11 +3,7 @@ from copy import deepcopy
 import json
 import math
 
-
-NUMERIC_FILTER_FIELDS = {'overall_association_score', 'association_score', 'known_drug_count'}
-PREDICTED_POCKET_FIELD = 'predicted_small_molecule_pocket'
-POCKET_EVIDENCE_FIELD = 'small_molecule_pocket_evidence'
-BOOLEAN_FILTER_FIELDS = {PREDICTED_POCKET_FIELD, POCKET_EVIDENCE_FIELD}
+from operation_registry import BOOLEAN_FILTER_FIELDS, NUMERIC_FILTER_FIELDS, POCKET_EVIDENCE_FIELD, PREDICTED_POCKET_FIELD
 
 
 def validate_numeric_filters(filters):

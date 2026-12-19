@@ -22,8 +22,8 @@ from natural_language_planner import (
     _invoke_with_deadline,
     _normalize_unverified_entities,
 )
+from operation_registry import OPERATION_TABLE
 from planner_acceptance import (
-    OPERATION_TABLE,
     PlanAcceptanceResult,
     PlannerAcceptanceCase,
     build_acceptance_rubric,

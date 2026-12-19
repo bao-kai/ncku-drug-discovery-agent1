@@ -1,25 +1,15 @@
-"""Shared executable contracts for runtime planning and deterministic execution."""
+"""Runtime validation of the executable contract; vocabulary and bindings live in operation_registry."""
 import json
 from target_evidence_inventory import validate_numeric_filters
-from planner_acceptance import OPERATION_TABLE
+from operation_registry import (
+    EXACT_PAIR_OPERATIONS,
+    EXECUTABLE_SOURCES,
+    OPERATION_TABLE,
+    RANKING_METRICS,
+    RESOLVE_OPERATIONS,
+    SEARCH_OPERATIONS,
+)
 
-RESOLVE = {'resolve_disease', 'resolve_diseases', 'resolve_target', 'resolve_targets',
-           'resolve_disease_target', 'resolve_disease_targets'}
-PAIR = {'retrieve_exact_pair', 'retrieve_exact_pairs', 'retrieve_datasource_scores'}
-TRIAL = {'retrieve_clinical_trials', 'retrieve_clinical_stage',
-         'retrieve_trial_status_and_stop_reasons', 'retrieve_trial_terminations'}
-LITERATURE = {'retrieve_negative_publications', 'retrieve_safety_evidence', 'retrieve_publications'}
-SOURCES = {op: {'open_targets'} for op in RESOLVE | PAIR |
-           {'discover_targets', 'discover_targets_per_disease', 'retrieve_target_drugs', 'retrieve_tractability'}}
-SOURCES.update({op: {'clinicaltrials_gov'} for op in TRIAL})
-SOURCES.update({op: {'europe_pmc'} for op in LITERATURE})
-SOURCES['retrieve_safety_evidence'].add('clinicaltrials_gov')
-SOURCES['retrieve_target_drugs'].add('chembl')
-SOURCES['rank_targets'] = set()
-SOURCES['stratify_target_evidence_layers'] = set()
-SOURCES['filter_targets'] = set()
-SOURCES['retrieve_normal_tissue_expression'] = {'open_targets'}
-METRICS = {'association_score', 'overall_association_score', 'known_drug_count'}
 INVENTORY_AGGREGATION = {'target_translation_layer': {'method': 'source_evidence_inventory_v1'}}
 
 
@@ -32,11 +22,11 @@ def validate_runtime_repair(base, candidate):
     """
     candidates = {s.step_id: s for s in candidate.plan_steps}
     for step in base.plan_steps:
-        if step.operation in SOURCES:
+        if step.operation in EXECUTABLE_SOURCES:
             continue
         replacement = candidates.get(step.step_id)
         if replacement is None or (
-            replacement.operation_status == 'approved' and replacement.operation in SOURCES
+            replacement.operation_status == 'approved' and replacement.operation in EXECUTABLE_SOURCES
         ):
             operation = step.proposed_operation_name or step.operation
             raise ValueError(
@@ -62,7 +52,7 @@ def runtime_findings(plan, human_confirmed_context=None):
             if missing: item['missing']=missing
             if input_entity_refs: item['input_entity_refs']=input_entity_refs
             findings.append(item)
-        allowed = SOURCES.get(s.operation)
+        allowed = EXECUTABLE_SOURCES.get(s.operation)
         if s.operation_status != 'approved' or allowed is None:
             issue(f'operation not implemented: {s.operation}')
             continue
@@ -70,7 +60,7 @@ def runtime_findings(plan, human_confirmed_context=None):
             issue(f'executable sources are {sorted(allowed)}; got {s.sources}')
         if len(s.sources) != len(set(s.sources)):
             issue('duplicate sources')
-        if s.operation in PAIR:
+        if s.operation in EXACT_PAIR_OPERATIONS:
             disease_refs = [ref for ref in s.entity_refs if entity_types[ref] == 'disease']
             target_refs = [ref for ref in s.entity_refs if entity_types[ref] == 'target']
             if len(disease_refs) != 1 or not target_refs or (
@@ -81,7 +71,7 @@ def runtime_findings(plan, human_confirmed_context=None):
                 capability = f'resolved_{kind}'
                 bound = {
                     ref for dep in ancestors[s.step_id]
-                    if by_id[dep].operation in RESOLVE
+                    if by_id[dep].operation in RESOLVE_OPERATIONS
                     and by_id[dep].operation_status == 'approved'
                     and capability in OPERATION_TABLE[by_id[dep].operation].provides
                     for ref in by_id[dep].entity_refs
@@ -90,7 +80,7 @@ def runtime_findings(plan, human_confirmed_context=None):
                 if missing_refs:
                     issue(f'Exact pair requires upstream {capability} for {missing_refs}',
                           [capability], missing_refs)
-        if s.operation in TRIAL | LITERATURE and not s.entity_refs:
+        if s.operation in SEARCH_OPERATIONS and not s.entity_refs:
             issue('Search requires explicit entity_refs')
         uses_drug_count = False
         if s.operation == 'filter_targets':
@@ -113,8 +103,8 @@ def runtime_findings(plan, human_confirmed_context=None):
             uses_drug_count = uses_drug_count or 'known_drug_count' in metrics
             expression_ranking=(s.operation=='retrieve_normal_tissue_expression' and
                                 s.ranking.primary_metric=='expression_median' and not s.ranking.secondary_metrics)
-            if not expression_ranking and (s.operation != 'rank_targets' or metrics - METRICS):
-                issue(f'executable ranking metrics: {sorted(METRICS)}; no tractability_score is defined')
+            if not expression_ranking and (s.operation != 'rank_targets' or metrics - RANKING_METRICS):
+                issue(f'executable ranking metrics: {sorted(RANKING_METRICS)}; no tractability_score is defined')
         if uses_drug_count and not any(
             by_id[d].operation == 'retrieve_target_drugs' and 'open_targets' in by_id[d].sources
             for d in ancestors[s.step_id]
@@ -122,14 +112,14 @@ def runtime_findings(plan, human_confirmed_context=None):
             issue('known_drug_count requires upstream retrieve_target_drugs from open_targets')
         if s.operation == 'rank_targets' and not s.ranking:
             issue('rank_targets requires ranking')
-        if s.operation in RESOLVE and not s.entity_refs:
+        if s.operation in RESOLVE_OPERATIONS and not s.entity_refs:
             issue('resolution requires entity_refs')
-        if human_confirmed_context is not None and s.operation not in RESOLVE:
+        if human_confirmed_context is not None and s.operation not in RESOLVE_OPERATIONS:
             for entity in plan.entities:
                 if entity.entity_ref not in s.entity_refs or human_confirmed_context.binding_for(entity) is None:
                     continue
-                if not any(by_id[d].operation in RESOLVE and entity.entity_ref in by_id[d].entity_refs for d in ancestors[s.step_id]):
-                    capabilities=sorted({cap for op in RESOLVE
+                if not any(by_id[d].operation in RESOLVE_OPERATIONS and entity.entity_ref in by_id[d].entity_refs for d in ancestors[s.step_id]):
+                    capabilities=sorted({cap for op in RESOLVE_OPERATIONS
                         if set(OPERATION_TABLE[op].allowed_entity_types)=={entity.entity_type}
                         for cap in OPERATION_TABLE[op].provides})
                     issue(f'Human-confirmed entity {entity.entity_ref} requires upstream native resolution; scope confirmation is not source identity proof',
@@ -140,7 +130,7 @@ def runtime_findings(plan, human_confirmed_context=None):
 def runtime_contract_prompt():
     return (
         'Executable source bindings (authoritative for this run):\n' +
-        json.dumps({op: sorted(sources) for op, sources in sorted(SOURCES.items())}) +
+        json.dumps({op: sorted(sources) for op, sources in sorted(EXECUTABLE_SOURCES.items())}) +
         '\nExact-pair and datasource-score steps require one explicit disease ref and explicit target refs, '
         'each verified by a resolver in that step\'s ancestors. retrieve_exact_pair requires one target; '
         'retrieve_exact_pairs and retrieve_datasource_scores allow multiple targets and return overall and datasource scores. '

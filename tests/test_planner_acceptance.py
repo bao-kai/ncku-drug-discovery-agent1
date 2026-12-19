@@ -4,16 +4,18 @@ from pathlib import Path
 
 import pytest
 
-from planner_acceptance import (
+from operation_registry import (
     OPERATION_TABLE,
     OPERATION_SEMANTICS,
     STANDARD_OPERATION_CATALOG,
+    normalize_plan_operations,
+)
+from planner_acceptance import (
     build_acceptance_rubric,
     build_repair_feedback,
     evaluate_plan,
     load_acceptance_cases,
     load_acceptance_rubrics,
-    normalize_plan_operations,
 )
 from schemas import (
     PlannedEntityV2,

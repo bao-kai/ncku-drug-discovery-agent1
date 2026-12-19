@@ -95,8 +95,9 @@ The Natural-language Planner has no retrieval tools. It creates a plan and Pytho
 | CLI | `agent.py` | Implemented |
 | Natural-language planning | `natural_language_planner.py` | Implemented; real-model experimental |
 | Staged planning | `staged_planner.py` | Experimental |
+| Operation vocabulary | `operation_registry.py`: canonical names, aliases, contracts, executable source bindings + executor handler ids, planner groups, ranking/filter/review metric fields; pure metadata, every consumer derives from it | Implemented |
 | Operation contracts | `operation_rules.py` | Implemented |
-| Acceptance | `planner_acceptance.py` | Implemented |
+| Acceptance | `planner_acceptance.py` (hidden rubric only; reads vocabulary from the registry) | Implemented |
 | Open Targets retrieval | `query_opentargets.py` | Partial |
 | ChEMBL retrieval | `query_chembl.py` | Partial/legacy |
 | Europe PMC adapter | `query_europepmc.py` | Bounded search connected to V2 execution; PMID/full text remain separate follow-up adapters |

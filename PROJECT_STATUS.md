@@ -1,5 +1,9 @@
 # Project Framework and Coordination Status
 
+## 2026-12-19 Batch few-shot comparison retired
+
+Maintainer decision (G1 inventory group A6): `compare_few_shot.py`, its two CLI-guard tests and its README section are removed. Single runs keep `PLANNER_FEW_SHOT_MODE=off|synthetic_v1` and `planner_examples.py`; only the paired batch comparison (alternating modes, development cases, timeout stop) is gone. Saved comparison reports under `outputs/plans/` remain as plain JSON; no loader read them.
+
 ## 2026-12-19 Hosted NIM model roles bound explicitly (offline)
 
 `model_roles.py` holds every hosted NIM role (`planner`, `organizer`, `agent2`, `semantic_checker`, `diagnoser`): model, endpoint, generation parameters, output mode, max attempts, SDK timeout and retries. `stream_nim_completion(client, role, messages, response_schema=None)` takes the role by name instead of choosing planner vs organizer by `response_schema is None`; role and schema must agree. Agent 2 has its own entry (same values as the planner today), so a planner model change no longer moves Agent 2; the retained semantic checker likewise. `model_roles.nim_client` replaces the five OpenAI constructions (`agent.py` x2, `run_nim_evidence.main`, `NimAgent2Adapter`, `diagnosis_stream.worker`, which hard-coded the URL while `compact_error_diagnosis` recorded its own copy). The LangChain `model_factory` path is untouched.

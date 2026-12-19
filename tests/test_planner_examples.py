@@ -44,22 +44,3 @@ def test_first_attempt_comparison_never_repairs(monkeypatch):
     assert report.status == 'failed'
     assert len(agent.calls) == 1
     assert report.repair_count == 0
-
-
-def test_comparison_rejects_holdout_before_model_call(monkeypatch, tmp_path):
-    import compare_few_shot
-    monkeypatch.setattr('sys.argv', ['compare_few_shot.py', '--cases',
-        'kras_associated_diseases', '--output', str(tmp_path / 'no_run')])
-    with pytest.raises(SystemExit) as exc:
-        compare_few_shot.main()
-    assert exc.value.code == 2
-    assert not (tmp_path / 'no_run').exists()
-
-
-def test_comparison_rejects_inadequate_context(monkeypatch, tmp_path):
-    import compare_few_shot
-    monkeypatch.setattr('sys.argv', ['compare_few_shot.py', '--num-ctx', '4096',
-        '--output', str(tmp_path / 'no_run')])
-    with pytest.raises(SystemExit) as exc:
-        compare_few_shot.main()
-    assert exc.value.code == 2

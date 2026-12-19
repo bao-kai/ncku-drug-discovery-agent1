@@ -275,19 +275,6 @@ outer repair loop instead of repeatedly calling the model inside one attempt.
 and are experimental drafts, not expert-approved research standards. They
 assert no biomedical results and do not alter model weights or the 18 cases.
 
-Run `python compare_few_shot.py --output outputs/plans/few_shot_comparison_v1`
-for two development questions, two repetitions and two modes (eight runs).
-The experiment fixes the catalog to full and uses the same 16384-token context
-for both modes (process-
-local override, not a change to the development profile). The initial 4096-token
-baseline was aborted after server logs confirmed context shifting during
-generation, so it is excluded from scoring. It evaluates first attempts without
-repair feedback, alternates mode order between repetitions, saves each report,
-and stops the batch on a model timeout. Each run retains existing time limits.
-No holdout case or retrieval tool is used. Passing the rubric still requires
-manual semantic review; these two questions cannot establish general quality.
-Use `--modes off` for a single diagnostic baseline without a paired run.
-
 Planner diagnostic reports use schema 1.1. Each outer attempt contains a
 `model_calls` list recording every underlying chat-model request observed by
 LangChain callbacks: start/end time, duration, actual message payload, raw

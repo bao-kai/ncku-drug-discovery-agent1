@@ -27,7 +27,8 @@ def write(path, value):
 
 
 def summary(question='SYNTHETIC_A', run_id='run-a'):
-    return dict(question=question,run_id=run_id,status='blocked_at_execution')
+    return dict(schema_version='1.0',question=question,run_id=run_id,status='blocked_at_execution',stages={},
+                output_dir='synthetic',elapsed_seconds=0.0)
 
 
 def failed_run(directory, question='SYNTHETIC_A', run_id='run-a'):

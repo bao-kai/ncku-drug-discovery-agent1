@@ -21,6 +21,7 @@ from human_entity_context import HumanConfirmedEntityContext, HumanResearchClari
 from execution_capabilities import runtime_findings
 from operation_registry import EXACT_PAIR_OPERATIONS, OPERATION_TABLE
 from run_records import error_record
+from stage_artifacts import save_execution
 from target_evidence_inventory import target_inventory, rank_inventory, filter_inventory, rank_expression_material
 
 
@@ -513,7 +514,7 @@ class PlanExecutor:
             if output_path:
                 path = Path(output_path)
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(json.dumps(self.report, ensure_ascii=False, indent=2), encoding='utf-8')
+                save_execution(self.report, path)
         self._save=save
         if self.report['preflight_issues']:
             self.report.update(status='not_executable', finished_at=now())

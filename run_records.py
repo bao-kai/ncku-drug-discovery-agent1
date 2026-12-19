@@ -14,6 +14,19 @@ def read(path):
     return json.loads(path.read_text(encoding='utf-8'))
 
 
+def same_json(a, b):
+    """Type-strict JSON equality: False != 0, 0 != 0.0, 0.0 != -0.0; Python `==` coerces all three."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(same_json(v, b[k]) for k, v in a.items())
+    if isinstance(a, (list, tuple)):
+        return len(a) == len(b) and all(same_json(x, y) for x, y in zip(a, b))
+    if isinstance(a, float):
+        return repr(a) == repr(b)  # shortest round-trip text: keeps -0.0 distinct, NaN equal to NaN
+    return a == b
+
+
 def save(path, obj):
     temporary = path.with_name(path.name + '.pending')
     with temporary.open('w', encoding='utf-8') as f:

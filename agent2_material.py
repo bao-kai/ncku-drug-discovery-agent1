@@ -5,7 +5,8 @@ from pathlib import Path
 
 from evidence_models import EvidencePreparation
 from evidence_selection import group_selection_scope
-from execution_organization import prepare_execution, same_json
+from execution_organization import prepare_execution
+from run_records import same_json
 from local_material import basic_record_inventory, plan_status
 
 

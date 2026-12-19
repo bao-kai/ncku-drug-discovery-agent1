@@ -4,7 +4,6 @@ from __future__ import annotations
 from copy import deepcopy
 from collections import defaultdict
 from datetime import datetime
-import json
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
@@ -26,7 +25,8 @@ from local_material import (
     basic_record_inventory, gap_availability_report, local_enabled, plan_followup_report, plan_status,
     python_expression_group, required_fields,
 )
-from run_records import error_record
+from run_records import error_record, same_json
+from stage_artifacts import OrganizationReport, check_execution, save_execution, save_organization
 
 
 def _native_rows(call):
@@ -59,8 +59,7 @@ def _native_rows(call):
 
 
 def prepare_execution(execution: dict) -> EvidencePreparation:
-    if execution.get('schema_version') != '1.0' or not execution.get('manifest'):
-        raise ValueError('Expected a saved PlanExecutor report')
+    check_execution(execution)  # version gate + shape (ArtifactVersionError / ValueError)
     run_id = execution['run_id']
     clarification=execution.get('research_clarification')
     if clarification is not None:
@@ -204,19 +203,6 @@ def prepare_execution(execution: dict) -> EvidencePreparation:
     return preparation
 
 
-def same_json(a, b):
-    """Type-strict JSON equality: False != 0, 0 != 0.0, 0.0 != -0.0; Python `==` coerces all three."""
-    if type(a) is not type(b):
-        return False
-    if isinstance(a, dict):
-        return a.keys() == b.keys() and all(same_json(v, b[k]) for k, v in a.items())
-    if isinstance(a, (list, tuple)):
-        return len(a) == len(b) and all(same_json(x, y) for x, y in zip(a, b))
-    if isinstance(a, float):
-        return repr(a) == repr(b)  # shortest round-trip text: keeps -0.0 distinct, NaN equal to NaN
-    return a == b
-
-
 def verify_execution_preparation(preparation, execution):
     """Verify copied values and provenance against the saved execution, not the LLM.
 
@@ -294,7 +280,7 @@ def organize_execution(execution, client, output_path, *, execution_path=None):
     output_path.parent.mkdir(parents=True, exist_ok=True)
     preparation = prepare_execution(execution)
     prepared_path.write_text(preparation.model_dump_json(indent=2), encoding='utf-8')
-    report = {'source_run_id': execution['run_id'], 'status': 'running',
+    report = {'schema_version': OrganizationReport.CURRENT, 'source_run_id': execution['run_id'], 'status': 'running',
               'source_execution_file': str(Path(execution_path).resolve()) if execution_path else None,
               'research_question': preparation.research_question,
               'prepared_input_file': str(prepared_path),
@@ -311,7 +297,7 @@ def organize_execution(execution, client, output_path, *, execution_path=None):
     report['plan_material_status']=plan_status(execution,preparation)
     report['material_requirements']={g.group_id:required_fields(preparation,g) for g in preparation.groups}
     def save():
-        output_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+        save_organization(report, output_path)
     save()
     for group in preparation.groups:
         result = run_prepared_group(preparation, group.group_id, client)
@@ -378,11 +364,11 @@ def finish_followup(execution, report, client, output_path):
         report['followup']['status'] = 'not_needed' if report['status'] == 'references_validated' else 'not_determined'
         return report
     augmented_path = Path(output_path).with_suffix('.followup.execution.json')
-    augmented_path.write_text(json.dumps(augmented, ensure_ascii=False, indent=2), encoding='utf-8')
+    save_execution(augmented, augmented_path)
     report['followup']['execution_file'] = str(augmented_path.resolve())
     if report.get('material_delivery'):
         report['material_delivery']['execution_file']=str(augmented_path.resolve())
-    Path(output_path).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+    save_organization(report, output_path)
     preparation = prepare_execution(augmented)
     report['followup']['source_integrity'] = verify_execution_preparation(preparation, augmented)
     # Each supplement has its own catalog and saved preparation. E1 in a new
@@ -410,7 +396,7 @@ def finish_followup(execution, report, client, output_path):
     report['followup']['prepared_input_file'] = str(final_path.resolve())
     report['material_delivery']=native_material_delivery(preparation,final_path,augmented_path)
     # The complete source ledger is deliverable even if supplemental organization fails.
-    Path(output_path).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+    save_organization(report, output_path)
     original_results = {g['group_id']: g for g in report['groups']}
     for number, packet in enumerate(packets.values(), 1):
         delta = _supplement_preparation(preparation, augmented, packet, original_results)
@@ -434,7 +420,7 @@ def finish_followup(execution, report, client, output_path):
             report['supplements'].append(supplement)
         else:
             report['followup']['failed_supplements'].append(supplement)
-        Path(output_path).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+        save_organization(report, output_path)
     report['followup']['status'] = 'one_round_finished'
     report['followup']['remaining_flags'] = [
         {'group_id': g['group_id'], 'flag_index': i, 'flag': flag,

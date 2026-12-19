@@ -13,6 +13,7 @@ from filter_assessment import filter_answer
 from nim_inference import stream_nim_completion
 from compact_error_diagnosis import diagnose_failure
 from run_records import error_record
+from stage_artifacts import RunSummary, load_organization, load_summary, save_summary
 
 
 class HostedPlannerModel:
@@ -43,7 +44,8 @@ def _run_query(question, client, output_dir, *, acceptance_case=None,
     if any(output_dir.iterdir()):
         raise ValueError('Use an empty output directory to preserve previous run evidence')
     start = perf_counter()
-    summary = {'question': question, 'status': 'running', 'stages': {}, 'output_dir': str(output_dir.resolve())}
+    summary = {'schema_version': RunSummary.CURRENT, 'question': question, 'status': 'running', 'stages': {},
+               'output_dir': str(output_dir.resolve())}
     summary['run_id'] = run_id
     if research_clarification is not None:
         (output_dir/'research_clarification.json').write_text(research_clarification.model_dump_json(indent=2),encoding='utf-8')
@@ -54,7 +56,7 @@ def _run_query(question, client, output_dir, *, acceptance_case=None,
         summary['scope_basis'] = human_confirmed_context.approval_basis
     def save():
         summary['elapsed_seconds'] = round(perf_counter() - start, 3)
-        (output_dir/'summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
+        save_summary(summary, output_dir/'summary.json')
     save()
     model = HostedPlannerModel(client, output_dir)
     planner = NaturalLanguageResearchPlanner(agent=DirectJsonPlanAgent(model), patch_agent=DirectJsonPatchAgent(model),
@@ -127,27 +129,28 @@ def run_query(question, client, output_dir, *, acceptance_case=None,
             summary['diagnosis'] = {'status': 'diagnosis_failed', 'error': error_record(exc)}
         # Persist the original workflow status even when diagnosis itself fails.
         try:
-            (output_dir/'summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
-        except OSError:
-            pass  # Do not replace the original exception with an output-write error.
+            save_summary(summary, output_dir/'summary.json')
+        except (OSError, ValueError):
+            if exception is None:
+                raise
+            # Do not replace the original exception with an output-write error.
 
     try:
         summary = _run_query(question, client, output_dir, acceptance_case=acceptance_case,
                              human_confirmed_context=human_confirmed_context,
                              research_clarification=research_clarification)
     except Exception as exc:
-        path = output_dir/'summary.json'
         try:
-            summary = json.loads(path.read_text(encoding='utf-8'))
+            summary = load_summary(output_dir/'summary.json').document()
         except (OSError, ValueError):
             summary = None
         if summary is not None:
             # Preserve the already-saved native-material entry after an Organizer exception.
             try:
-                saved_organization = json.loads((output_dir/'organization.json').read_text(encoding='utf-8'))
+                saved_organization = load_organization(output_dir/'organization.json').document()
             except (OSError, ValueError):
                 saved_organization = {}
-            if (saved_organization.get('source_run_id') == summary.get('run_id')
+            if (saved_organization.get('source_run_id') == summary['run_id']
                     and saved_organization.get('material_delivery')):
                 summary.setdefault('delivery', {}).update(
                     organization_file=str((output_dir/'organization.json').resolve()),

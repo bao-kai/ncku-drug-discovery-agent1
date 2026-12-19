@@ -499,7 +499,8 @@ def main() -> None:
     if args.command == "organize-evidence":
         if Path(args.execution).resolve() == Path(args.output).resolve():
             raise ValueError("Execution and organization report must use different files")
-        execution = json.loads(Path(args.execution).read_text(encoding="utf-8"))
+        from stage_artifacts import load_execution
+        execution = load_execution(args.execution).document()
         _organize_execution_with_nim(execution, args.output, args.execution)
         return
     if args.command == "execute-plan":

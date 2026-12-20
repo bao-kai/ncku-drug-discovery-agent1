@@ -266,6 +266,7 @@ def save_organization(document, path):
 # --- Run summary: agent1_workflow._run_query, patched by run_query on error ---
 
 class PlannerStage(_Model):
+    NULLABLE = frozenset()  # null only in prior summaries; current = planner report total_duration_seconds (float)
     status: str
     execution_checked: bool
     calls: int
@@ -273,13 +274,16 @@ class PlannerStage(_Model):
 
 
 class ExecutionStage(_Model):
+    REQUIRED = frozenset({'uniprot_calls'})  # absent before UniProt identity lookups (2026-11-25)
+    NULLABLE = frozenset()
     status: str
     calls: int
-    uniprot_calls: int | None = None  # absent before UniProt identity lookups (2026-11-25)
+    uniprot_calls: int | None = None
     elapsed_seconds: Number
 
 
 class OrganizationStage(_Model):
+    NULLABLE = frozenset()
     status: str
     groups: int
     elapsed_seconds: Number
@@ -436,22 +440,36 @@ def _saved(path):
     return str(Path(path).resolve()) if path and Path(path).is_file() else None
 
 
+def _is_followup(path, declared):
+    """Follow-up execution by any declaration: organization followup.execution_file, the writer's file name
+    (finish_followup: `*.followup.execution.json`) or an appended call's followup_round. Saved data: no original
+    execution carries either mark."""
+    if _same_file(path, declared) or str(path).endswith('.followup.execution.json'):
+        return True
+    if not _saved(path):
+        return False
+    try:
+        data = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return False
+    calls = data.get('calls') if isinstance(data, dict) else None
+    return isinstance(calls, list) and any(isinstance(c, dict) and c.get('followup_round') is not None for c in calls)
+
+
 def load_linked_run(summary_path) -> LinkedRun:
-    """Only the base execution (summary's, else the organization's non-follow-up source) stands unverified; any other
-    effective execution must extend the saved base -> hiding a file never skips a check."""
+    """One base rule: the base = the original execution every non-follow-up declaration names (summary
+    delivery.execution_file, organization source_execution_file, prior initial_source_execution_file); a follow-up
+    is never a base. Any other effective execution must extend the saved base -> no edited or hidden pointer
+    makes a follow-up its own base or skips the check."""
     path = Path(summary_path).resolve()
     summary = load_summary(path)
     run_id, question = summary.run_id, summary.question  # question: None only in unversioned summaries
     _bound(summary.research_clarification, run_id, question, 'summary research clarification')
     saved = summary.document().get('delivery') or {}
-    original = saved.get('execution_file')
     organization_path = _saved(saved.get('organization_file') or path.with_name('organization.json'))
     organization = load_organization(organization_path) if organization_path else None
-    if organization is not None:
-        if organization.source_run_id != run_id:
-            raise ValueError('Linked run organization belongs to a different run')
-        if None not in (organization.research_question, question) and organization.research_question != question:
-            raise ValueError('Linked run organization question differs from the summary question')
+    if organization is not None and organization.source_run_id != run_id:
+        raise ValueError('Linked run organization belongs to a different run')
     # Every saved delivery is checked, not only the one forwarded.
     deliveries = [d for d in (saved.get('material_delivery'),
                               organization.document().get('material_delivery') if organization else None) if d]
@@ -460,22 +478,28 @@ def load_linked_run(summary_path) -> LinkedRun:
     material_delivery = deliveries[0] if deliveries else {}
     followup = (organization.followup or {}) if organization else {}
     followup_execution = followup.get('execution_file')
-    base = original
+    named = organization.source_execution_file if organization else None
+    if named and organization.source_version == organization.CURRENT and _is_followup(named, followup_execution):
+        raise ValueError('Linked run organization names a follow-up as its source execution')
+    # Prior organizers named the follow-up as their source and kept the original as initial_source_execution_file.
+    declared = [p for p in (saved.get('execution_file'), named,
+                            organization.initial_source_execution_file if organization else None)
+                if p and not _is_followup(p, followup_execution)]
+    if any(not _same_file(p, declared[0]) for p in declared):
+        raise ValueError('Linked run declarations name different original executions')
+    base = declared[0] if declared else None
     if organization is not None:
-        named = organization.source_execution_file
-        # Prior organizers named the follow-up execution as their source; current ones name the original.
-        sources = [original] + ([followup_execution] if organization.source_version != organization.CURRENT else [])
-        if named and original and not any(_same_file(named, s) for s in sources):
-            raise ValueError('Linked run organization names a different source execution')
-        if base is None and named and not _same_file(named, followup_execution):
-            base = named
         execution_path = followup_execution or base  # the organization's latest execution, not a delivery's
     else:
         execution_path = material_delivery.get('execution_file') or base
+    # A null delivery link only for an organization run without a saved execution (organize_execution without path).
+    unlinked = organization is not None and named is None and not followup_execution
     for d in deliveries:
-        if d.get('execution_file') is not None and not _same_file(d['execution_file'], execution_path):
+        link = d.get('execution_file')
+        if (link is None and not unlinked) or (link is not None and not _same_file(link, execution_path)):
             raise ValueError('Linked run material delivery execution file is not the effective execution')
     execution, unchanged = {}, False
+    asked = question
     if _saved(execution_path):
         execution_path = _saved(execution_path)
         execution = load_execution(execution_path).document()
@@ -493,12 +517,16 @@ def load_linked_run(summary_path) -> LinkedRun:
             raise ValueError('Linked run human-confirmed scope differs between summary and execution')
         if not _same_file(execution_path, base):
             if not _saved(base):
-                raise ValueError('Linked run execution is not the summary execution and its base execution is not '
+                raise ValueError('Linked run execution is not the base execution and no distinct base execution is '
                                  'saved: a follow-up execution needs its verifiable original')
             prior = load_execution(base).document()
             if not _extends(prior, execution):
                 raise ValueError('Linked run follow-up execution does not preserve the original execution values')
             unchanged = same_json(execution, prior)
+    # Summary question, else (unversioned summary) the execution's.
+    if organization is not None and None not in (organization.research_question, asked) \
+            and organization.research_question != asked:
+        raise ValueError('Linked run organization question differs from the run question')
     if organization is None:
         preparation_path = material_delivery.get('preparation_file')
     elif followup_execution:

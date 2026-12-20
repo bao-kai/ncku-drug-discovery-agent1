@@ -168,7 +168,7 @@ def _edit_first_call(data):
 
 
 @pytest.mark.parametrize('hide,error', [
-    ('base', 'base execution is not saved'),
+    ('base', 'no distinct base execution is saved'),
     ('organization', 'does not preserve the original'),
     ('summary_delivery', 'does not preserve the original'),
 ])
@@ -188,8 +188,76 @@ def test_followup_needs_a_verifiable_base_whatever_is_hidden(followup_run, hide,
 def test_followup_base_alone_hidden_is_rejected(followup_run):
     path, _ = followup_run
     (path / 'execution.json').unlink()
-    with pytest.raises(ValueError, match='base execution is not saved'):
+    with pytest.raises(ValueError, match='no distinct base execution is saved'):
         load_linked_run(path / 'summary.json')
+
+
+def _legacy_self_sourced(path, initial):
+    """Prior organizer shape (6 saved runs): source_execution_file = the follow-up, original kept as initial_*."""
+    def change(d):
+        d.pop('schema_version')
+        d['source_execution_file'] = d['followup']['execution_file']
+        if initial:
+            d['initial_source_execution_file'] = str((path / 'execution.json').resolve())
+    _edit(path / 'organization.json', change)
+
+
+@pytest.mark.parametrize('initial,error', [
+    (True, 'does not preserve the original'),  # the distinct base the prior organizer declared
+    (False, 'no distinct base execution is saved'),  # only follow-up declarations left
+])
+def test_a_followup_is_never_its_own_base(followup_run, initial, error):
+    path, report = followup_run
+    _legacy_self_sourced(path, initial)
+    assert Path(load_linked_run(path / 'summary.json').execution_path) == \
+        (path / 'organization.followup.execution.json').resolve()  # the intact legacy shape still loads
+    _edit(report['followup']['execution_file'], _edit_first_call)
+    _edit(path / 'summary.json', lambda d: d['delivery'].update(execution_file=report['followup']['execution_file']))
+    with pytest.raises(ValueError, match=error):
+        load_linked_run(path / 'summary.json')
+
+
+def test_a_followup_named_by_its_writer_is_never_a_base_without_organization(followup_run):
+    path, report = followup_run
+    (path / 'organization.json').unlink()
+    _edit(report['followup']['execution_file'], _edit_first_call)
+    _edit(path / 'summary.json', lambda d: d['delivery'].update(execution_file=report['followup']['execution_file']))
+    with pytest.raises(ValueError, match='no distinct base execution is saved'):
+        load_linked_run(path / 'summary.json')
+
+
+@pytest.mark.parametrize('target', ['summary', 'organization'])
+def test_a_saved_followup_cannot_be_unlinked_by_a_null_delivery_execution(followup_run, target):
+    path, _ = followup_run
+    if target == 'summary':
+        _edit(path / 'summary.json', lambda d: d['delivery']['material_delivery'].update(execution_file=None))
+    else:
+        _edit(path / 'organization.json', lambda d: d['material_delivery'].update(execution_file=None))
+    with pytest.raises(ValueError, match='not the effective execution'):
+        load_linked_run(path / 'summary.json')
+
+
+def test_unversioned_summary_without_question_uses_the_execution_question(followup_run):
+    path, _ = followup_run
+    _edit(path / 'summary.json', lambda d: (d.pop('schema_version'), d.pop('question')))
+    _edit(path / 'organization.json', lambda d: d.update(research_question='Another question?'))
+    with pytest.raises(ValueError, match='organization question differs from the run question'):
+        load_linked_run(path / 'summary.json')
+
+
+@pytest.mark.parametrize('stage,key', [
+    (dict(planner=dict(status='plan_ready', execution_checked=True, calls=1, elapsed_seconds=None)), 'elapsed_seconds'),
+    (dict(execution=dict(status='completed', calls=1, uniprot_calls=None, elapsed_seconds=0.5)), 'uniprot_calls'),
+])
+def test_current_summary_stage_values_are_not_null(followup_run, tmp_path, stage, key):
+    path, _ = followup_run
+    _edit(path / 'summary.json', lambda d: d.update(stages=stage))
+    with pytest.raises(ValueError, match=rf"null \['{key}'\]"):
+        load_summary(path / 'summary.json')
+    with pytest.raises(ValueError, match=rf"null \['{key}'\]"):
+        save_summary(_raw(path / 'summary.json'), tmp_path / 'new_summary.json')
+    _edit(path / 'summary.json', lambda d: d.pop('schema_version'))  # prior summaries keep their nulls
+    assert load_summary(path / 'summary.json').source_version == '0'
 
 
 def test_interrupted_zero_call_followup_keeps_the_original_pair(monkeypatch, tmp_path):

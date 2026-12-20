@@ -382,3 +382,29 @@ def test_second_readback_round_remains_pending_not_automatically_executed(materi
     client=NIM(asks);report=runner(client).run_saved(material_run,tmp_path/'flow')
     assert report['status']=='incomplete' and report['pending_readbacks']
     assert len(client.requests)==3 and len(report['readback_outcomes'])==1
+
+
+_AGENT2_MESSAGES = '''
+import json, sys
+from agent2_evidence import Extraction, Synthesis
+from agent2_nim import NimAgent2Adapter
+from agent2_scope import scope_catalog
+identity = dict(mention='CLDN18.2', binding=dict(status='verified', parent_gene_id='ENSG1', parent_gene='CLDN18',
+    original_mention='CLDN18.2', source_matches=[dict(scope='source_verified_isoform_parent',
+                                                      isoform=dict(ids=['P56856-1', 'P56856-2', 'Q00000-3']))]))
+catalog, _ = scope_catalog({}, [identity])
+adapter = NimAgent2Adapter(None, counter=len)
+requests = [adapter.request(stage, dict(subject_catalog=catalog), schema)
+            for stage, schema in (('extract', Extraction), ('synthesize', Synthesis))]
+sys.stdout.buffer.write(json.dumps([r['messages'] for r in requests], ensure_ascii=False).encode('utf-8'))
+'''
+
+
+def test_agent2_messages_do_not_depend_on_the_hash_seed():
+    import os
+    import subprocess
+    import sys
+    root = Path(__file__).parents[1]
+    outputs = {subprocess.run([sys.executable, '-c', _AGENT2_MESSAGES], cwd=root, capture_output=True, check=True,
+                              env={**os.environ, 'PYTHONHASHSEED': str(seed)}).stdout for seed in range(4)}
+    assert len(outputs) == 1 and b'P56856-2' in outputs.pop()

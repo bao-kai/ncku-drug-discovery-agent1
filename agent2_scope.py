@@ -28,7 +28,7 @@ def scope_catalog(materials,identities):
         isoforms={iso for match in binding.get('source_matches',[])
                   if match.get('scope')=='source_verified_isoform_parent'
                   for iso in (match.get('isoform') or {}).get('ids',[])}
-        for iso in isoforms:add(iso,'isoform',parent_gene_id=parent)
+        for iso in sorted(isoforms):add(iso,'isoform',parent_gene_id=parent)  # set order would follow PYTHONHASHSEED into both prompts
         if len(isoforms)==1:
             add(binding.get('original_mention') or item.get('mention'),'isoform',next(iter(isoforms)),parent_gene_id=parent)
     return catalog,record_subjects

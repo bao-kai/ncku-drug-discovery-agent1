@@ -242,11 +242,18 @@ class Agent2EvidenceWorkflow:
         self.identities=[dict(mention=u.get('mention'),binding={k:v for k,v in u.get('binding',{}).items()
             if k in ('original_mention','status','parent_gene','parent_gene_id','scope')}) for u in self.view['context'].get('identities',[])]
         out=Path(output_dir);out.mkdir(parents=True,exist_ok=True)
-        # Dir identity = what Agent 2 reads (verified view + run context) + what it sends (model/extraction/synthesis
-        # contracts); source file bytes and code files stay out: an edit that leaves both unchanged keeps the dir resumable.
+        self.record_map={f'R{i+1:06d}':sid for i,sid in enumerate(self.view['materials'])}
+        alias_materials={rid:self.view['materials'][sid] for rid,sid in self.record_map.items()}
+        self.subject_catalog,self.record_subjects=scope_catalog(alias_materials,self.context.get('identities',[]))
+        references={rid:self.view['references'][sid] for rid,sid in self.record_map.items()}
+        # Dir identity = what Agent 2 reads (verified view + run context) + what it sends: model contract and the full
+        # extraction/synthesis requests (instruction text, schema, derived inputs: subject catalog, identities, question
+        # context) with no records. Source file bytes and code files stay out: an edit that leaves all of these unchanged
+        # keeps the dir resumable.
         identity=dict(source_run_id=reader.run_id,question=self.view['original_question'],scope=self.view['scope'],
             material_view=digest(dict(view=self.view,context=self.context)),model_contract=self.adapter.contract,
-            extraction_contract=digest(self.adapter.request('extract',{},Extraction)),synthesis_contract=Synthesis.model_json_schema())
+            extraction_contract=digest(self.adapter.request('extract',self._payload(),Extraction)),
+            synthesis_contract=digest(self.adapter.request('synthesize',self._payload(),Synthesis)))
         fingerprint=digest(identity)
         source_files={k:self.view['material_delivery'].get(k) for k in ('preparation_file','execution_file')}
         source_files.update(summary_file=str(reader.summary_path),organization_file=reader.organization_path)
@@ -259,10 +266,6 @@ class Agent2EvidenceWorkflow:
         for folder in ('cards','synthesis','model_calls'):(self.run_dir/folder).mkdir()
         save(self.run_dir/'material_context.json',self.context)
         cache=out/'completed_cards';cache.mkdir(exist_ok=True)
-        self.record_map={f'R{i+1:06d}':sid for i,sid in enumerate(self.view['materials'])}
-        alias_materials={rid:self.view['materials'][sid] for rid,sid in self.record_map.items()}
-        self.subject_catalog,self.record_subjects=scope_catalog(alias_materials,self.context.get('identities',[]))
-        references={rid:self.view['references'][sid] for rid,sid in self.record_map.items()}
         plan=[];all_units={};cache_keys={};reused=[]
         for rid,material in alias_materials.items():
             card,texts=native_card(rid,material,references[rid]);key=digest([fingerprint,rid,card,texts]);cache_keys[rid]=key

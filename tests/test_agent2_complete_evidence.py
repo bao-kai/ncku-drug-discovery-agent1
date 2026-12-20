@@ -408,3 +408,24 @@ def test_agent2_messages_do_not_depend_on_the_hash_seed():
     outputs = {subprocess.run([sys.executable, '-c', _AGENT2_MESSAGES], cwd=root, capture_output=True, check=True,
                               env={**os.environ, 'PYTHONHASHSEED': str(seed)}).stdout for seed in range(4)}
     assert len(outputs) == 1 and b'P56856-2' in outputs.pop()
+
+
+@pytest.mark.parametrize('change',['subject_catalog','synthesis_instructions'])
+def test_output_dir_identity_binds_derived_inputs_and_prompt_text(material_run,tmp_path,monkeypatch,change):
+    import agent2_workflow
+    reader=Agent2MaterialReader(material_run);out=tmp_path/'flow'
+    runner(NIM()).run(reader,out)
+    if change=='subject_catalog':  # derived input only: view, context and instruction text unchanged
+        real=agent2_workflow.scope_catalog
+        def catalog(materials,identities):
+            subjects,record_subjects=real(materials,identities)
+            return {**subjects,'EXTRA':dict(id='EXTRA',kind='gene')},record_subjects
+        monkeypatch.setattr(agent2_workflow,'scope_catalog',catalog)
+    else:  # synthesis instruction text only: schema and inputs unchanged
+        real=NimAgent2Adapter.request
+        def request(self,stage,payload,schema):
+            result=real(self,stage,payload,schema)
+            if stage=='synthesize':result['messages'][0]['content']+=' Changed instruction.'
+            return result
+        monkeypatch.setattr(NimAgent2Adapter,'request',request)
+    with pytest.raises(ValueError,match='incompatible'):runner(NIM()).run(Agent2MaterialReader(material_run),out)

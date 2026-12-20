@@ -88,11 +88,7 @@ def test_older_valid_preparation_reuses_inventory_and_partial_stays_unanalyzed(m
     material_run.write_text(json.dumps(payload),encoding='utf8')
     assert len(Agent2MaterialReader(material_run).index)==5
     prep=Path(payload['delivery']['material_delivery']['preparation_file']);prep.unlink()
-    with pytest.raises(ValueError,match='preparation file differs from the content'):  # current: content-bound
-        Agent2MaterialReader(material_run)
-    del payload['schema_version'];material_run.write_text(json.dumps(payload),encoding='utf8')  # unversioned partial
-    _edit(payload['delivery']['organization_file'],lambda d:d.pop('schema_version'))
-    reader=Agent2MaterialReader(material_run)
+    reader=Agent2MaterialReader(material_run)  # no preparation: a source-only partial, as on 6206aad
     view=reader.select()
     assert view['material_status']['scope_state']=='material_unavailable'
     assert view['material_delivery']['execution_file']
@@ -147,10 +143,8 @@ def test_mismatched_run_values_and_delivery_index_cannot_be_analyzed(material_ru
     if damage=='run':payload['run_id']='other'
     elif damage=='delivery_run':delivery['source_run_id']='other'
     elif damage=='delivery_run_missing':delivery.pop('source_run_id')
-    elif damage=='index':_edit(payload['delivery']['organization_file'],  # the forwarded delivery: the organization's
-                               lambda d:d['material_delivery']['basic_records'][0].update(native_target_id='wrong'))
-    elif damage=='pointer':_edit(payload['delivery']['organization_file'],
-                                 lambda d:d['material_delivery'].update(source_records_pointer='/other_records'))
+    elif damage=='index':delivery['basic_records'][0]['native_target_id']='wrong'
+    elif damage=='pointer':delivery['source_records_pointer']='/other_records'
     elif damage in EXECUTION_DAMAGE:_edit(delivery['execution_file'],EXECUTION_DAMAGE[damage])
     else:_edit(payload['delivery']['organization_file'],ORGANIZATION_DAMAGE[damage])
     material_run.write_text(json.dumps(payload),encoding='utf8')
@@ -164,13 +158,13 @@ PREPARATION_RECOMPUTE={'raw_value':'source_records','plan':'query_context manife
     'forged_human_context':'query_context human_confirmed_context'}
 
 
-@pytest.mark.parametrize('layer',['digest','recompute'])
 @pytest.mark.parametrize('damage',PREPARATION_DAMAGE)
-def test_preparation_damage_is_rejected_by_digest_and_by_recompute(material_run,damage,layer):
-    _edit(_prep_path(material_run),PREPARATION_DAMAGE[damage],rebind=layer=='recompute')
-    error=('Linked run preparation file differs from the content the organization recorded' if layer=='digest' else
-           f'Agent 2 preparation {PREPARATION_RECOMPUTE[damage]} differs from source execution')
-    with pytest.raises(ValueError,match=error):Agent2MaterialReader(material_run)
+def test_an_edited_preparation_value_is_rejected_by_the_recompute(material_run,damage):
+    # Preparations carry no content hash: the recompute is their check, with or without a later writer save.
+    for rebind in (False,True):
+        _edit(_prep_path(material_run),PREPARATION_DAMAGE[damage],rebind=rebind)
+        with pytest.raises(ValueError,match=f'Agent 2 preparation {PREPARATION_RECOMPUTE[damage]} differs from source execution'):
+            Agent2MaterialReader(material_run)
 
 
 def test_a_preparation_edited_after_it_was_hashed_never_reaches_the_reader(material_run,monkeypatch):

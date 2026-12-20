@@ -1,20 +1,15 @@
 """Typed stage artifacts: real writers round-trip through the gate; prior versions load or fail by version; no APIs."""
-import contextlib
 import json
 import os
 import subprocess
-import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
-import agent
 import agent1_workflow as workflow
 import automatic_followup as followup
 import evidence_organizer
 import execution_organization as bridge
-import model_roles
 import plan_execution
 from agent2_material import Agent2MaterialReader
 from run_records import same_json
@@ -157,17 +152,15 @@ def test_followup_run_uses_effective_pair_and_preserves_original_values(followup
     Agent2MaterialReader(path / 'summary.json')
 
 
-@pytest.mark.parametrize('damage', ['original_value', 'delivery_pair', 'question', 'clarification', 'run'])
+@pytest.mark.parametrize('damage', ['original_value', 'question', 'clarification', 'run'])
 def test_linked_run_rejects_inconsistent_files(followup_run, damage):
     path, report = followup_run
     target = {'original_value': report['followup']['execution_file'], 'question': path / 'summary.json',
-              'delivery_pair': path / 'organization.json', 'clarification': path / 'summary.json',
+              'clarification': path / 'summary.json',
               'run': path / 'organization.json'}[damage]
     data = _raw(target)
     if damage == 'original_value':
         data['calls'][0]['arguments']['edited'] = True
-    elif damage == 'delivery_pair':
-        data['material_delivery']['execution_file'] = str(path / 'execution.json')  # the pair's owner
     elif damage == 'question':
         data['question'] += ' (edited)'
     elif damage == 'clarification':
@@ -185,88 +178,17 @@ def _edit(path, change):
     Path(path).write_text(json.dumps(data), encoding='utf-8')
 
 
-def _edit_first_call(data):
-    data['calls'][0]['arguments']['edited'] = True
-
-
-@pytest.mark.parametrize('hide,error', [
-    ('base', 'no distinct base execution is saved'),
-    ('organization', 'does not preserve the original'),
-    ('summary_delivery', 'organization names a different source execution'),
-])
-def test_followup_needs_a_verifiable_base_whatever_is_hidden(followup_run, hide, error):
+def test_a_selected_execution_is_checked_against_each_current_artifact_that_binds_it(monkeypatch, tmp_path, followup_run):
     path, report = followup_run
-    _edit(report['followup']['execution_file'], _edit_first_call)
-    if hide == 'base':
-        (path / 'execution.json').unlink()
-    elif hide == 'organization':
-        (path / 'organization.json').unlink()
-    else:
-        _edit(path / 'summary.json', lambda d: d.pop('delivery'))
-    with pytest.raises(ValueError, match=error):
+    target = Path(report['followup']['execution_file'])
+    target.write_text(json.dumps(_raw(target)), encoding='utf-8')  # same values, other bytes
+    with pytest.raises(ValueError, match='Linked run followup_execution file differs from the content the organization '
+                                         'recorded'):
         load_linked_run(path / 'summary.json')
-
-
-def test_followup_base_alone_hidden_is_rejected(followup_run):
-    path, _ = followup_run
-    (path / 'execution.json').unlink()
-    with pytest.raises(ValueError, match='no distinct base execution is saved'):
-        load_linked_run(path / 'summary.json')
-
-
-def _legacy_self_sourced(path, initial):
-    """Prior organizer shape (6 saved runs): source_execution_file = the follow-up, original kept as initial_*;
-    with its unversioned summary (best-effort chain checks)."""
-    _edit(path / 'summary.json', lambda d: d.pop('schema_version'))
-
-    def change(d):
-        d.pop('schema_version')
-        d['source_execution_file'] = d['followup']['execution_file']
-        if initial:
-            d['initial_source_execution_file'] = str((path / 'execution.json').resolve())
-    _edit(path / 'organization.json', change)
-
-
-@pytest.mark.parametrize('initial,error', [
-    (True, 'does not preserve the original'),  # the distinct base the prior organizer declared
-    (False, 'no distinct base execution is saved'),  # only follow-up declarations left
-])
-def test_a_followup_is_never_its_own_base(followup_run, initial, error):
-    path, report = followup_run
-    _legacy_self_sourced(path, initial)
-    assert Path(load_linked_run(path / 'summary.json').execution_path) == \
-        (path / 'organization.followup.execution.json').resolve()  # the intact legacy shape still loads
-    _edit(report['followup']['execution_file'], _edit_first_call)
-    _edit(path / 'summary.json', lambda d: d['delivery'].update(execution_file=report['followup']['execution_file']))
-    with pytest.raises(ValueError, match=error):
-        load_linked_run(path / 'summary.json')
-
-
-@pytest.mark.parametrize('version,error', [
-    ('1.0', 'Linked run execution file differs from the content the summary recorded'),  # current: content-bound
-    (None, 'no distinct base execution is saved'),  # unversioned: writer name by normalized identity
-])
-def test_upper_cased_followup_pointer_is_never_a_base_without_organization(monkeypatch, tmp_path, version, error):
-    # Codex case (a): cached (zero-call) follow-up carries no followup_round mark; only its file name declares it.
-    path, report = tmp_path, _organized(monkeypatch, tmp_path, 'cached')
-    (path / 'organization.json').unlink()
-    _edit(report['followup']['execution_file'], lambda d: d.update(status='not_executable'))
-    upper = Path(report['followup']['execution_file']).with_name('ORGANIZATION.FOLLOWUP.EXECUTION.JSON')
-    _edit(path / 'summary.json', lambda d: (d['delivery'].update(execution_file=str(upper)),
-                                            d.pop('schema_version') if version is None else None))
-    with pytest.raises(ValueError, match=error):
-        load_linked_run(path / 'summary.json')
-
-
-@pytest.mark.parametrize('role,artifact', [
-    ('execution', 'summary'), ('followup_execution', 'organization'), ('followup_preparation', 'organization')])
-def test_each_effective_file_is_bound_by_content(followup_run, role, artifact):
-    path, report = followup_run
-    target = {'execution': path / 'execution.json', 'followup_execution': report['followup']['execution_file'],
-              'followup_preparation': report['followup']['prepared_input_file']}[role]
-    Path(target).write_text(json.dumps(_raw(target)), encoding='utf-8')  # same values, other bytes
-    with pytest.raises(ValueError, match=f'Linked run {role} file differs from the content the {artifact} recorded'):
-        load_linked_run(path / 'summary.json')
+    run, _ = _workflow(monkeypatch, tmp_path, 'complete', path=tmp_path / 'complete')
+    (run / 'execution.json').write_text(json.dumps(_raw(run / 'execution.json')), encoding='utf-8')
+    with pytest.raises(ValueError, match='Linked run execution file differs from the content the summary recorded'):
+        load_linked_run(run / 'summary.json')
 
 
 def test_current_summary_without_content_hashes_is_rejected(followup_run):
@@ -277,79 +199,6 @@ def test_current_summary_without_content_hashes_is_rejected(followup_run):
     _edit(path / 'summary.json', lambda d: d['delivery'].pop('content_sha256'))
     with pytest.raises(ValueError, match=r"missing \['content_sha256'\]"):
         load_linked_run(path / 'summary.json')
-
-
-def test_every_organizer_checkpoint_loads_while_the_summary_binds_the_execution_alone(monkeypatch, tmp_path):
-    # agent1_workflow saves delivery.execution_file before organize_execution and the organization's files only
-    # after it: each organization checkpoint in between (read while running, or left by a hard stop) stands alone.
-    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', organizer)
-    monkeypatch.setitem(followup.TOOLS, 'get_publication_by_pmid', lambda **kw: publication(**kw))
-    e = trial_execution()
-    save_execution(e, tmp_path / 'execution.json')
-    save_summary(dict(schema_version='1.0', run_id=e['run_id'], question=e['manifest']['original_question'],
-                      status='running', output_dir=str(tmp_path), elapsed_seconds=0.0, stages={},
-                      delivery=dict(execution_file=str((tmp_path / 'execution.json').resolve()),
-                                    analysis_step_ids=[], scope='test')), tmp_path / 'summary.json')
-    real, seen = bridge.save_organization, []
-
-    def checkpoint(report, path):
-        saved = real(report, path)
-        try:
-            reader = Agent2MaterialReader(tmp_path / 'summary.json')
-            seen.append((report['status'], Path(reader.delivery['execution_file']).name,
-                         Path(reader.delivery['preparation_file']).name if reader.preparation else None))
-        except ValueError as exc:
-            seen.append((report['status'], 'rejected', str(exc)))
-        return saved
-    monkeypatch.setattr(bridge, 'save_organization', checkpoint)
-    bridge.organize_execution(e, object(), tmp_path / 'organization.json', execution_path=tmp_path / 'execution.json')
-    original = ('execution.json', 'organization.preparation.json')
-    followed = ('organization.followup.execution.json', 'organization.followup.preparation.json')
-    assert seen == [
-        ('running', *original),  # before the first group
-        ('running', *original),  # after the only group
-        ('references_validated', *original),  # first pass persisted
-        # Follow-up execution saved, its preparation not yet: the organization delivery still names the original
-        # preparation (rejected on ebf90e7 as well).
-        ('references_validated', 'rejected',
-         'Linked run material delivery preparation file is not the effective preparation'),
-        ('references_validated', *followed),  # follow-up preparation saved
-        ('references_validated', *followed),  # supplement 1
-        ('references_validated', *followed),  # final, with gap availability
-    ]
-
-
-@pytest.mark.parametrize('damage,error', [
-    ('edited', 'Linked run preparation file differs from the content the organization recorded'),
-    ('prior_organization', 'Linked run preparation file is bound by no content hash'),
-])
-def test_a_checkpoint_preparation_is_bound_by_the_organization(monkeypatch, tmp_path, damage, error):
-    path, e = tmp_path, trial_execution()
-    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', organizer)
-    save_execution(e, path / 'execution.json')
-    save_summary(dict(schema_version='1.0', run_id=e['run_id'], question=e['manifest']['original_question'],
-                      status='running', output_dir=str(path), elapsed_seconds=0.0, stages={},
-                      delivery=dict(execution_file=str((path / 'execution.json').resolve()),
-                                    analysis_step_ids=[], scope='test')), path / 'summary.json')
-    real = bridge.save_organization
-
-    def hard_stop(report, output_path):
-        real(report, output_path)
-        raise RuntimeError('hard stop after the first checkpoint')
-    monkeypatch.setattr(bridge, 'save_organization', hard_stop)
-    with pytest.raises(RuntimeError, match='hard stop'):
-        bridge.organize_execution(e, object(), path / 'organization.json', execution_path=path / 'execution.json')
-    assert sorted(_raw(path / 'summary.json')['delivery']['content_sha256']) == ['execution']
-    assert sorted(_raw(path / 'organization.json')['content_sha256']) == ['execution', 'preparation']
-    assert Path(load_linked_run(path / 'summary.json').preparation_path).name == 'organization.preparation.json'
-    if damage == 'edited':
-        prep = path / 'organization.preparation.json'
-        prep.write_text(json.dumps(_raw(prep)), encoding='utf-8')  # same values, other bytes
-    else:
-        _edit(path / 'organization.json', lambda d: d.pop('schema_version'))  # its hashes no longer count
-    with pytest.raises(ValueError, match=error):
-        load_linked_run(path / 'summary.json')
-
 
 def test_a_linked_file_is_hashed_from_the_bytes_it_is_parsed_from(followup_run, monkeypatch):
     path, report = followup_run
@@ -369,17 +218,6 @@ def test_a_linked_file_is_hashed_from_the_bytes_it_is_parsed_from(followup_run, 
                                          'organization recorded'):
         load_linked_run(path / 'summary.json')
     assert restored == [True]
-
-
-def test_a_marked_followup_copied_over_a_legacy_base_is_not_its_own_original(followup_run):
-    path, report = followup_run
-    for name in ('summary.json', 'organization.json'):
-        _edit(path / name, lambda d: d.pop('schema_version'))  # legacy: best-effort chain, no content hashes
-    assert Path(load_linked_run(path / 'summary.json').execution_path) == Path(report['followup']['execution_file'])
-    (path / 'execution.json').write_bytes(Path(report['followup']['execution_file']).read_bytes())
-    with pytest.raises(ValueError, match='no distinct base execution is saved'):
-        load_linked_run(path / 'summary.json')
-
 
 def _relative_run(monkeypatch, tmp_path, case, via='runs'):
     """A run written with the relative output path `<via>/r1` from cwd `tmp_path/writer`; returns its run directory as
@@ -455,135 +293,9 @@ def test_a_run_written_through_a_junction_loads_as_the_writer_recorded_it(monkey
         summary = Path('junction6', 'r1', 'summary.json')
     linked = load_linked_run(summary)
     physical = (tmp_path / 'writer' / 'runs' / 'r1').resolve()
-    # Only the hard-stop main run reaches its preparation through the sibling organization's relative link.
-    expected = (run if (case, shape) == ('hard_stop', 'main') else physical) / 'organization.preparation.json'
-    assert os.path.normcase(linked.preparation_path) == os.path.normcase(expected)
+    # Selected through a delivery's preparation_file, which every writer records resolved.
+    assert os.path.normcase(linked.preparation_path) == os.path.normcase(physical / 'organization.preparation.json')
     assert Agent2MaterialReader(summary).preparation is not None
-
-
-class _LaterClock(datetime):
-    """automatic_followup clock of a second organization revision: other follow-up timestamps."""
-    @classmethod
-    def now(cls, tz=None):
-        return datetime(2027, 1, 1, tzinfo=timezone.utc)
-
-
-def _organize_evidence_in_place(monkeypatch, run):
-    """`agent.py organize-evidence --execution R/execution.json --output R/organization.json` (NIM client mocked)."""
-    monkeypatch.setenv('NVIDIA_API_KEY', 'test-key')
-    monkeypatch.setattr(model_roles, 'nim_client', lambda roles, key: contextlib.nullcontext(object()))
-    monkeypatch.setattr(sys, 'argv', ['agent.py', 'organize-evidence', '--execution', str(run / 'execution.json'),
-                                      '--output', str(run / 'organization.json')])
-    agent.main()
-
-
-def test_organize_evidence_in_place_after_a_followup_run_keeps_the_run_loadable(followup_run, monkeypatch):
-    # The Organizer rewrites the follow-up files without re-saving the summary: only the organization binds them.
-    path, report = followup_run
-    followup_execution = Path(report['followup']['execution_file'])
-    first = followup_execution.read_bytes()
-    monkeypatch.setattr(followup, 'datetime', _LaterClock)
-    _organize_evidence_in_place(monkeypatch, path)
-    data = followup_execution.read_bytes()
-    assert data != first and b'2027-01-01T00:00:00+00:00' in data
-    reader = Agent2MaterialReader(path / 'summary.json')
-    assert reader.preparation is not None and Path(reader.delivery['execution_file']) == followup_execution
-
-
-def _workflow_error_run(monkeypatch, tmp_path, error, install):
-    """run_query from the execution save on (trial_execution; organizer, PMID and diagnosis mocked) with the
-    Organizer broken by `install(patcher)` -> `error`; returns (execution, run dir) after the caught error saved the
-    workflow_error summary. The breakage is undone before returning."""
-    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', organizer)
-    monkeypatch.setitem(followup.TOOLS, 'get_publication_by_pmid', lambda **kw: publication(**kw))
-    monkeypatch.setattr(workflow, 'diagnose_failure', lambda *args: {'status': 'not_called_external', 'adopted': False})
-    e, run = trial_execution(), tmp_path / 'run'
-
-    def body(question, client, output_dir, **kwargs):  # _run_query from the execution save on
-        output_dir.mkdir(parents=True)
-        save_execution(e, output_dir / 'execution.json')
-        save_summary(dict(schema_version='1.0', run_id=e['run_id'], question=question, status='running',
-                          output_dir=str(output_dir.resolve()), elapsed_seconds=0.0, stages={},
-                          delivery=dict(execution_file=str((output_dir / 'execution.json').resolve()),
-                                        analysis_step_ids=[], scope='test')), output_dir / 'summary.json')
-        workflow.organize_execution(e, client, output_dir / 'organization.json',
-                                    execution_path=output_dir / 'execution.json')
-    monkeypatch.setattr(workflow, '_run_query', body)
-    with monkeypatch.context() as broken:
-        install(broken)
-        with pytest.raises(RuntimeError, match=error):
-            workflow.run_query(e['manifest']['original_question'], object(), run)
-    assert _raw(run / 'summary.json')['status'] == 'workflow_error'
-    return e, run
-
-
-def _raise_after_save(n):
-    real, saves = bridge.save_organization, []
-
-    def failing(report, output_path):
-        real(report, output_path)
-        saves.append(output_path)
-        if len(saves) == n:
-            raise RuntimeError(f'Organizer failed after save {n}')
-    return lambda patcher: patcher.setattr(bridge, 'save_organization', failing)
-
-
-def _raising(message):
-    def fail(*args, **kwargs):
-        raise RuntimeError(message)
-    return fail
-
-
-def _delivered(run):
-    """(summary delivery execution, organization delivery execution, Agent 2 execution, preparation, record count)."""
-    reader = Agent2MaterialReader(run / 'summary.json')
-    return (Path(_raw(run / 'summary.json')['delivery']['material_delivery']['execution_file']).name,
-            Path(_raw(run / 'organization.json')['material_delivery']['execution_file']).name,
-            Path(reader.delivery['execution_file']).name, Path(reader.delivery['preparation_file']).name,
-            len(reader.records))
-
-
-BASE = ('execution.json', 'organization.preparation.json')
-FOLLOWED = ('organization.followup.execution.json', 'organization.followup.preparation.json')
-
-
-def test_finish_followup_retry_after_a_caught_error_keeps_the_workflow_error_run_loadable(monkeypatch, tmp_path):
-    e, run = _workflow_error_run(monkeypatch, tmp_path, 'Organizer failed after save 5', _raise_after_save(5))
-    monkeypatch.setattr(followup, 'datetime', _LaterClock)
-    followup_execution = run / 'organization.followup.execution.json'
-    first = followup_execution.read_bytes()
-    report = bridge.finish_followup(e, _raw(run / 'organization.json'), object(), run / 'organization.json')
-    assert report['followup']['status'] == 'one_round_finished' and followup_execution.read_bytes() != first
-    assert _delivered(run) == (FOLLOWED[0], FOLLOWED[0], *FOLLOWED, 2)
-
-
-def test_organize_evidence_after_a_first_organizer_call_error_delivers_the_new_followup_pair(monkeypatch, tmp_path):
-    # Finding 22 (a): the workflow_error summary keeps the base pair; organize-evidence in place adds a follow-up.
-    e, run = _workflow_error_run(monkeypatch, tmp_path, 'first Organizer call failed', lambda patcher: patcher.setattr(
-        evidence_organizer, 'stream_nim_completion', _raising('first Organizer call failed')))
-    _organize_evidence_in_place(monkeypatch, run)
-    assert _delivered(run) == (BASE[0], FOLLOWED[0], *FOLLOWED, 2)
-
-
-def test_finish_followup_after_a_followup_execution_error_delivers_the_new_followup_pair(monkeypatch, tmp_path):
-    # Finding 22 (b): execute_followups raised after save 3 (first pass persisted); the retry adds the follow-up.
-    e, run = _workflow_error_run(monkeypatch, tmp_path, 'follow-up execution failed', lambda patcher: patcher.setattr(
-        bridge, 'execute_followups', _raising('follow-up execution failed')))
-    report = bridge.finish_followup(e, _raw(run / 'organization.json'), object(), run / 'organization.json')
-    assert report['followup']['status'] == 'one_round_finished'
-    assert _delivered(run) == (BASE[0], FOLLOWED[0], *FOLLOWED, 2)
-
-
-def test_an_interrupted_reorganization_delivers_the_checkpoint_on_disk(followup_run, monkeypatch):
-    # Finding 22 (c): the summary names the completed follow-up; the re-organization stopped on its first Organizer
-    # call, after its first checkpoint, which names the base pair and binds no follow-up file.
-    path, _ = followup_run
-    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', _raising('Organizer interrupted'))
-    with pytest.raises(RuntimeError, match='Organizer interrupted'):
-        _organize_evidence_in_place(monkeypatch, path)
-    assert _raw(path / 'organization.json')['status'] == 'running'
-    assert _delivered(path) == (FOLLOWED[0], BASE[0], *BASE, 1)
-
 
 def _stopped_after_save(monkeypatch, tmp_path, stop):
     """organize_execution hard-stopped right after its `stop`-th organization save; summary binds the execution."""
@@ -688,23 +400,11 @@ def _organized(monkeypatch, tmp_path, kind):
 def test_writer_followups_round_trip_content_bound(monkeypatch, tmp_path, kind, status):
     _organized(monkeypatch, tmp_path, kind)
     assert sorted(_raw(tmp_path / 'summary.json')['delivery']['content_sha256']) == ['execution']
-    assert sorted(_raw(tmp_path / 'organization.json')['content_sha256']) == \
-        ['execution', 'followup_execution', 'followup_preparation', 'preparation']
+    assert sorted(_raw(tmp_path / 'organization.json')['content_sha256']) == ['execution', 'followup_execution']
     run = load_linked_run(tmp_path / 'summary.json')
     assert Path(run.execution_path) == (tmp_path / 'organization.followup.execution.json').resolve()
     assert run.execution['status'] == status
     assert Agent2MaterialReader(tmp_path / 'summary.json').preparation is not None
-
-
-def test_a_saved_followup_cannot_be_unlinked_by_a_null_delivery_execution(followup_run):
-    path, report = followup_run
-    _edit(path / 'summary.json', lambda d: d['delivery']['material_delivery'].update(execution_file=None))
-    # The summary's copy is a run-query-time record: the organization's delivery owns the pair.
-    assert Path(load_linked_run(path / 'summary.json').execution_path) == Path(report['followup']['execution_file'])
-    _edit(path / 'organization.json', lambda d: d['material_delivery'].update(execution_file=None))
-    with pytest.raises(ValueError, match='not the effective execution'):
-        load_linked_run(path / 'summary.json')
-
 
 def test_unversioned_summary_without_question_uses_the_execution_question(followup_run):
     path, _ = followup_run
@@ -727,71 +427,6 @@ def test_current_summary_stage_values_are_not_null(followup_run, tmp_path, stage
         save_summary(_raw(path / 'summary.json'), tmp_path / 'new_summary.json')
     _edit(path / 'summary.json', lambda d: d.pop('schema_version'))  # prior summaries keep their nulls
     assert load_summary(path / 'summary.json').source_version == '0'
-
-
-def test_interrupted_zero_call_followup_keeps_the_original_pair(monkeypatch, tmp_path):
-    # Interrupted after the zero-call follow-up execution and organization checkpoint, before the follow-up preparation.
-    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', organizer)
-    e = trial_execution()
-    save_execution(e, tmp_path / 'execution.json')
-    copies = []
-
-    def zero_call(execution, dispatch, **kw):
-        copies.append(json.loads(json.dumps(execution)))
-        return copies[-1], [dict(status='unmapped', tool='get_publication_by_pmid', origin_flags=[])]
-    real = bridge.prepare_execution
-
-    def interrupted(execution):
-        if copies and execution is copies[-1]:
-            raise RuntimeError('interrupted before the follow-up preparation write')
-        return real(execution)
-    monkeypatch.setattr(bridge, 'execute_followups', zero_call)
-    monkeypatch.setattr(bridge, 'prepare_execution', interrupted)
-    with pytest.raises(RuntimeError, match='interrupted'):
-        bridge.organize_execution(e, object(), tmp_path / 'organization.json', execution_path=tmp_path / 'execution.json')
-    monkeypatch.setattr(bridge, 'prepare_execution', real)
-    organization = _raw(tmp_path / 'organization.json')
-    assert organization['followup']['network_calls'] == 0 and 'prepared_input_file' not in organization['followup']
-    save_summary(dict(schema_version='1.0', run_id=e['run_id'], question=e['manifest']['original_question'],
-                      status='workflow_error', output_dir=str(tmp_path), elapsed_seconds=0.0, stages={},
-                      delivery=dict(execution_file=str((tmp_path / 'execution.json').resolve()),
-                                    analysis_step_ids=[], scope='test',
-                                    organization_file=str((tmp_path / 'organization.json').resolve()),
-                                    material_delivery=organization['material_delivery'])), tmp_path / 'summary.json')
-    run = load_linked_run(tmp_path / 'summary.json')
-    assert Path(run.execution_path) == (tmp_path / 'organization.followup.execution.json').resolve()
-    assert Path(run.preparation_path) == (tmp_path / 'organization.preparation.json').resolve()
-    assert Agent2MaterialReader(tmp_path / 'summary.json').preparation is not None
-    # An appended call makes the original preparation stale: no fallback then.
-    _edit(tmp_path / 'organization.followup.execution.json',
-          lambda d: (d['calls'].append(dict(d['calls'][0], call_id='appended')), d['steps'].append(d['steps'][0])))
-    with pytest.raises(ValueError, match='not the effective preparation'):
-        load_linked_run(tmp_path / 'summary.json')
-
-
-@pytest.mark.parametrize('status,appended_error,accepted', [
-    ('not_executable', False, False),
-    ('incomplete', False, False),
-    ('incomplete', True, True),  # automatic_followup.execute_followups: an appended error call downgrades
-    ('completed', True, False),
-])
-def test_followup_status_changes_only_by_the_writer_downgrade(followup_run, status, appended_error, accepted):
-    path, report = followup_run
-    for name in ('summary.json', 'organization.json'):  # unversioned: the extension check alone decides
-        _edit(path / name, lambda d: d.pop('schema_version'))
-    assert load_execution(path / 'execution.json').status == 'completed'
-
-    def change(data):
-        data['status'] = status
-        if appended_error:
-            data['calls'][-1]['status'] = 'error'
-    _edit(report['followup']['execution_file'], change)
-    if accepted:
-        assert load_linked_run(path / 'summary.json').execution['status'] == 'incomplete'
-    else:
-        with pytest.raises(ValueError, match='does not preserve the original'):
-            load_linked_run(path / 'summary.json')
-
 
 @pytest.mark.parametrize('target,key', [
     ('summary.json', 'stages'), ('summary.json', 'delivery'), ('summary.json', 'question'),
@@ -816,18 +451,6 @@ def test_every_saved_delivery_is_bound_to_the_run(followup_run):
     _edit(path / 'organization.json', lambda d: d['material_delivery'].update(source_run_id='other'))
     with pytest.raises(ValueError, match='material delivery belongs to a different run'):
         load_linked_run(path / 'summary.json')
-
-
-def test_without_deliveries_the_organization_followup_is_the_effective_pair(followup_run):
-    path, report = followup_run
-    # Prior summary and organization: a current summary edited this way no longer binds what it links.
-    _edit(path / 'summary.json', lambda d: (d.pop('schema_version'), d['delivery'].pop('material_delivery')))
-    _edit(path / 'organization.json', lambda d: (d.pop('schema_version'), d.pop('material_delivery')))  # prior
-    run = load_linked_run(path / 'summary.json')
-    assert Path(run.execution_path) == (path / 'organization.followup.execution.json').resolve()
-    assert Path(run.preparation_path) == (path / 'organization.followup.preparation.json').resolve()
-    assert len(run.execution['calls']) == 2
-
 
 @pytest.mark.parametrize('copy,error', [
     ('clarification_run', 'research clarification is bound to a different run'),

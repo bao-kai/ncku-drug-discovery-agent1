@@ -130,15 +130,14 @@ def _unchanged(raw, source):
 
 
 class LinkedContent(_Model):
-    """SHA256 of the raw bytes of each file an artifact binds, computed in the save that publishes the link.
-    An artifact binds only files whose writer re-saves that artifact after (re)writing them, so no rewrite leaves a
-    stale hash: summary (run-query writer) = execution; organization (Organizer, re-saved after each of its writes) =
-    all four."""
+    """SHA256 of the raw bytes of each execution an artifact links, computed in the save that publishes the link.
+    An artifact binds only files whose writer re-saves it: summary (run-query writer) = execution; organization
+    (Organizer) = execution, followup_execution. Preparations carry no hash: derived data, never read as content;
+    Agent2MaterialReader recomputes them from the execution (a hash would only add a stale window between the
+    preparation write and the organization save)."""
     NULLABLE = frozenset()
     execution: str | None = None  # summary delivery.execution_file / organization source_execution_file
     followup_execution: str | None = None  # organization followup.execution_file
-    preparation: str | None = None  # organization prepared_input_file
-    followup_preparation: str | None = None  # organization followup.prepared_input_file
 
 
 def _anchored(path, directory):
@@ -309,12 +308,10 @@ class OrganizationReport(_Artifact):
 
     @staticmethod
     def links(document, directory) -> dict:
-        """LinkedContent role -> absolute path (anchored on the report's `directory`) of every execution or
-        preparation the report links."""
-        followup = document.get('followup') or {}
-        links = {'execution': document.get('source_execution_file'), 'preparation': document.get('prepared_input_file'),
-                 'followup_execution': followup.get('execution_file'),
-                 'followup_preparation': followup.get('prepared_input_file')}
+        """LinkedContent role -> absolute path (anchored on the report's `directory`) of every execution the report
+        links."""
+        links = {'execution': document.get('source_execution_file'),
+                 'followup_execution': (document.get('followup') or {}).get('execution_file')}
         return {role: _anchored(p, directory) for role, p in links.items() if p}
 
     @staticmethod
@@ -430,8 +427,8 @@ class RunSummary(_Artifact):
     @staticmethod
     def links(document, directory) -> dict:
         """LinkedContent role -> absolute path (anchored on the summary's `directory`) of the base execution, the only
-        file the summary binds: the Organizer rewrites the preparation and follow-up files (organize-evidence in place,
-        finish_followup retry) without re-saving the summary, so the organization binds those."""
+        file the summary binds: the Organizer rewrites the follow-up execution (organize-evidence in place,
+        finish_followup retry) without re-saving the summary, so the organization binds it."""
         execution = _anchored(((document.get('delivery') or {}).get('execution_file')), directory)
         return {'execution': execution} if execution else {}
 

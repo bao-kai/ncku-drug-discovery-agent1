@@ -11,10 +11,6 @@ from stage_artifacts import load_linked_run
 from local_material import basic_record_inventory, plan_status
 
 
-def _read(path):
-    return json.loads(Path(path).read_text(encoding='utf-8'))
-
-
 # native_material_delivery metadata; other saved delivery fields are unverified and never forwarded.
 _DELIVERY_METADATA = ('producer', 'source_run_id', 'preparation_file', 'execution_file', 'source_records_pointer',
                       'source_context_pointer', 'source_collections_pointer', 'source_record_count', 'scope')
@@ -72,11 +68,11 @@ class Agent2MaterialReader:
         self.group_scopes = {}
         self.plan_material_status = []
         prepared_path = run.preparation_path
-        if not prepared_path or not Path(prepared_path).is_file():
+        if run.preparation is None:
             return  # A source-only partial retains its entry and is not analysis-ready.
         if not self.execution:
             raise ValueError('Native preparation requires its saved source execution')
-        saved = _read(prepared_path)
+        saved = run.preparation  # parsed from the bytes load_linked_run checked: never a second read
         EvidencePreparation.model_validate(saved)  # Shape only; values are compared raw below.
         # Recomputed, not read: same function the Organizer writes with. A saved-copy edit cannot reach Agent 2.
         self.preparation = prepare_execution(self.execution)

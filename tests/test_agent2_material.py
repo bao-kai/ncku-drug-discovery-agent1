@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from agent2_material import Agent2MaterialReader
 from execution_organization import prepare_execution, native_material_delivery
-from stage_artifacts import save_summary
+from stage_artifacts import save_organization, save_summary
 from test_execution_organization import execution
 
 
@@ -17,6 +17,8 @@ def material_run(tmp_path):
 
 
 def persist_material_run(e,tmp_path):
+    for name in ('summary.json','organization.json'):  # a new run: its writers bind afresh, never over another run
+        (tmp_path/name).unlink(missing_ok=True)
     p=prepare_execution(e)
     raw=tmp_path/'execution.json';prep=tmp_path/'organization.preparation.json'
     raw.write_text(json.dumps(e),encoding='utf8');prep.write_text(p.model_dump_json(),encoding='utf8')
@@ -28,7 +30,7 @@ def persist_material_run(e,tmp_path):
                       execution_coverage=pj['query_context']['execution_coverage'],limitations=pj['limitations'],
                       material_delivery=delivery,target_selection_results=[],target_identity_inventory=[],
                       assessed_filters=[],plan_material_status=[],material_requirements={})
-    org=tmp_path/'organization.json';org.write_text(json.dumps(organization),encoding='utf8')
+    org=tmp_path/'organization.json';save_organization(organization,org)
     summary=tmp_path/'summary.json';save_summary(dict(schema_version='1.0',run_id=e['run_id'],
         question=e['manifest']['original_question'],status='incomplete',output_dir=str(tmp_path),elapsed_seconds=0.0,
         stages={},delivery=dict(execution_file=str(raw),analysis_step_ids=[],scope='Source inventory and references',
@@ -89,21 +91,25 @@ def test_older_valid_preparation_reuses_inventory_and_partial_stays_unanalyzed(m
     with pytest.raises(ValueError,match='preparation file differs from the content'):  # current: content-bound
         Agent2MaterialReader(material_run)
     del payload['schema_version'];material_run.write_text(json.dumps(payload),encoding='utf8')  # unversioned partial
+    _edit(payload['delivery']['organization_file'],lambda d:d.pop('schema_version'))
     reader=Agent2MaterialReader(material_run)
     view=reader.select()
     assert view['material_status']['scope_state']=='material_unavailable'
     assert view['material_delivery']['execution_file']
 
 
-def _edit(path,change):
+def _edit(path,change,rebind=True):
     path=Path(path);data=json.loads(path.read_text(encoding='utf8'));change(data)
     path.write_text(json.dumps(data),encoding='utf8')
-    # Re-bind the current summary to the edited file: these tests target the reader's recompute check, which must
-    # hold on its own; content binding itself is tested in test_stage_artifacts.py.
-    summary=path.with_name('summary.json')
-    if path!=summary and summary.is_file():
-        raw=json.loads(summary.read_text(encoding='utf8'))
-        if raw.get('schema_version')=='1.0':save_summary(raw,summary)
+    if rebind and path.name not in ('summary.json','organization.json'):_rebind(path.with_name('summary.json'))
+
+
+def _rebind(summary):
+    """Deliberate fresh writer saves that bind the edited linked file: these tests target the reader's recompute check,
+    which must hold on its own. Content binding: test_preparation_damage_is_rejected_by_digest_and_by_recompute."""
+    for path,save in ((summary.with_name('organization.json'),save_organization),(summary,save_summary)):
+        raw=json.loads(path.read_text(encoding='utf8'))
+        if raw.get('schema_version')=='1.0':path.unlink();save(raw,path)  # no prior save: nothing bound yet
 
 
 def _record(data,field):
@@ -135,7 +141,7 @@ ORGANIZATION_DAMAGE={
 
 
 @pytest.mark.parametrize('damage',['run','delivery_run','delivery_run_missing','index','pointer',
-                                   *PREPARATION_DAMAGE,*EXECUTION_DAMAGE,*ORGANIZATION_DAMAGE])
+                                   *EXECUTION_DAMAGE,*ORGANIZATION_DAMAGE])
 def test_mismatched_run_values_and_delivery_index_cannot_be_analyzed(material_run,damage):
     payload=json.loads(material_run.read_text(encoding='utf8'));delivery=payload['delivery']['material_delivery']
     if damage=='run':payload['run_id']='other'
@@ -143,11 +149,39 @@ def test_mismatched_run_values_and_delivery_index_cannot_be_analyzed(material_ru
     elif damage=='delivery_run_missing':delivery.pop('source_run_id')
     elif damage=='index':delivery['basic_records'][0]['native_target_id']='wrong'
     elif damage=='pointer':delivery['source_records_pointer']='/other_records'
-    elif damage in PREPARATION_DAMAGE:_edit(delivery['preparation_file'],PREPARATION_DAMAGE[damage])
     elif damage in EXECUTION_DAMAGE:_edit(delivery['execution_file'],EXECUTION_DAMAGE[damage])
     else:_edit(payload['delivery']['organization_file'],ORGANIZATION_DAMAGE[damage])
     material_run.write_text(json.dumps(payload),encoding='utf8')
     with pytest.raises(ValueError):Agent2MaterialReader(material_run)
+
+
+# Recompute layer: the field _verify_saved_copy names once summary and organization deliberately re-bind the damage.
+PREPARATION_RECOMPUTE={'raw_value':'source_records','plan':'query_context manifest','score_0_to_false':'source_records',
+    'score_0_to_float':'source_records','score_0_to_negative_float':'source_records',
+    'tractability_false_to_0':'source_records','forged_clarification':'query_context research_clarification',
+    'forged_human_context':'query_context human_confirmed_context'}
+
+
+@pytest.mark.parametrize('layer',['digest','recompute'])
+@pytest.mark.parametrize('damage',PREPARATION_DAMAGE)
+def test_preparation_damage_is_rejected_by_digest_and_by_recompute(material_run,damage,layer):
+    _edit(_prep_path(material_run),PREPARATION_DAMAGE[damage],rebind=layer=='recompute')
+    error=('Linked run preparation file differs from the content the summary recorded' if layer=='digest' else
+           f'Agent 2 preparation {PREPARATION_RECOMPUTE[damage]} differs from source execution')
+    with pytest.raises(ValueError,match=error):Agent2MaterialReader(material_run)
+
+
+def test_a_preparation_edited_after_it_was_hashed_never_reaches_the_reader(material_run,monkeypatch):
+    prep=Path(_prep_path(material_run)).resolve();edited=[];real=Path.read_bytes
+    def read_then_edit(self):
+        data=real(self)
+        if not edited and self.resolve()==prep:
+            damaged=json.loads(data);PREPARATION_DAMAGE['raw_value'](damaged)
+            prep.write_text(json.dumps(damaged),encoding='utf8');edited.append(True)
+        return data
+    monkeypatch.setattr(Path,'read_bytes',read_then_edit)
+    assert Agent2MaterialReader(material_run).preparation is not None  # the hashed bytes, not the later edit
+    assert edited==[True]
 
 
 @pytest.fixture
@@ -301,6 +335,8 @@ def test_missing_coverage_index_is_a_clear_rejection(filter_run):
 def test_organization_delivery_fallback_forwards_metadata_only(filter_run):
     payload=json.loads(filter_run.read_text(encoding='utf8'));delivery=payload['delivery'].pop('material_delivery')
     filter_run.write_text(json.dumps(payload),encoding='utf8')
+    _rebind(filter_run)  # the summary's writer saved it so: execution bound here, preparation by the organization
+    assert sorted(json.loads(filter_run.read_text(encoding='utf8'))['delivery']['content_sha256'])==['execution']
     view=Agent2MaterialReader(filter_run).select()
     assert set(view['material_delivery'])==set(delivery)-{'basic_records','basic_record_group_scopes'}
     assert [r['reference_id'] for r in view['context']['python_results']]==['python:assessed_filter:0']

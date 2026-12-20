@@ -161,13 +161,13 @@ def test_followup_run_uses_effective_pair_and_preserves_original_values(followup
 def test_linked_run_rejects_inconsistent_files(followup_run, damage):
     path, report = followup_run
     target = {'original_value': report['followup']['execution_file'], 'question': path / 'summary.json',
-              'delivery_pair': path / 'summary.json', 'clarification': path / 'summary.json',
+              'delivery_pair': path / 'organization.json', 'clarification': path / 'summary.json',
               'run': path / 'organization.json'}[damage]
     data = _raw(target)
     if damage == 'original_value':
         data['calls'][0]['arguments']['edited'] = True
     elif damage == 'delivery_pair':
-        data['delivery']['material_delivery']['execution_file'] = str(path / 'execution.json')
+        data['material_delivery']['execution_file'] = str(path / 'execution.json')  # the pair's owner
     elif damage == 'question':
         data['question'] += ' (edited)'
     elif damage == 'clarification':
@@ -468,34 +468,36 @@ class _LaterClock(datetime):
         return datetime(2027, 1, 1, tzinfo=timezone.utc)
 
 
+def _organize_evidence_in_place(monkeypatch, run):
+    """`agent.py organize-evidence --execution R/execution.json --output R/organization.json` (NIM client mocked)."""
+    monkeypatch.setenv('NVIDIA_API_KEY', 'test-key')
+    monkeypatch.setattr(model_roles, 'nim_client', lambda roles, key: contextlib.nullcontext(object()))
+    monkeypatch.setattr(sys, 'argv', ['agent.py', 'organize-evidence', '--execution', str(run / 'execution.json'),
+                                      '--output', str(run / 'organization.json')])
+    agent.main()
+
+
 def test_organize_evidence_in_place_after_a_followup_run_keeps_the_run_loadable(followup_run, monkeypatch):
     # The Organizer rewrites the follow-up files without re-saving the summary: only the organization binds them.
     path, report = followup_run
     followup_execution = Path(report['followup']['execution_file'])
     first = followup_execution.read_bytes()
     monkeypatch.setattr(followup, 'datetime', _LaterClock)
-    monkeypatch.setenv('NVIDIA_API_KEY', 'test-key')
-    monkeypatch.setattr(model_roles, 'nim_client', lambda roles, key: contextlib.nullcontext(object()))
-    monkeypatch.setattr(sys, 'argv', ['agent.py', 'organize-evidence', '--execution', str(path / 'execution.json'),
-                                      '--output', str(path / 'organization.json')])
-    agent.main()
+    _organize_evidence_in_place(monkeypatch, path)
     data = followup_execution.read_bytes()
     assert data != first and b'2027-01-01T00:00:00+00:00' in data
     reader = Agent2MaterialReader(path / 'summary.json')
     assert reader.preparation is not None and Path(reader.delivery['execution_file']) == followup_execution
 
 
-def test_finish_followup_retry_after_a_caught_error_keeps_the_workflow_error_run_loadable(monkeypatch, tmp_path):
+def _workflow_error_run(monkeypatch, tmp_path, error, install):
+    """run_query from the execution save on (trial_execution; organizer, PMID and diagnosis mocked) with the
+    Organizer broken by `install(patcher)` -> `error`; returns (execution, run dir) after the caught error saved the
+    workflow_error summary. The breakage is undone before returning."""
     monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', organizer)
     monkeypatch.setitem(followup.TOOLS, 'get_publication_by_pmid', lambda **kw: publication(**kw))
     monkeypatch.setattr(workflow, 'diagnose_failure', lambda *args: {'status': 'not_called_external', 'adopted': False})
-    e, run, real, saves = trial_execution(), tmp_path / 'run', bridge.save_organization, []
-
-    def failing(report, output_path):
-        real(report, output_path)
-        saves.append(output_path)
-        if len(saves) == 5:  # follow-up execution and preparation written
-            raise RuntimeError('Organizer failed after save 5')
+    e, run = trial_execution(), tmp_path / 'run'
 
     def body(question, client, output_dir, **kwargs):  # _run_query from the execution save on
         output_dir.mkdir(parents=True)
@@ -506,22 +508,81 @@ def test_finish_followup_retry_after_a_caught_error_keeps_the_workflow_error_run
                                         analysis_step_ids=[], scope='test')), output_dir / 'summary.json')
         workflow.organize_execution(e, client, output_dir / 'organization.json',
                                     execution_path=output_dir / 'execution.json')
-    monkeypatch.setattr(bridge, 'save_organization', failing)
     monkeypatch.setattr(workflow, '_run_query', body)
-    with pytest.raises(RuntimeError, match='Organizer failed after save 5'):
-        workflow.run_query(e['manifest']['original_question'], object(), run)
-    summary = _raw(run / 'summary.json')
-    assert summary['status'] == 'workflow_error'
-    assert Path(summary['delivery']['material_delivery']['execution_file']).name == 'organization.followup.execution.json'
-    monkeypatch.setattr(bridge, 'save_organization', real)
+    with monkeypatch.context() as broken:
+        install(broken)
+        with pytest.raises(RuntimeError, match=error):
+            workflow.run_query(e['manifest']['original_question'], object(), run)
+    assert _raw(run / 'summary.json')['status'] == 'workflow_error'
+    return e, run
+
+
+def _raise_after_save(n):
+    real, saves = bridge.save_organization, []
+
+    def failing(report, output_path):
+        real(report, output_path)
+        saves.append(output_path)
+        if len(saves) == n:
+            raise RuntimeError(f'Organizer failed after save {n}')
+    return lambda patcher: patcher.setattr(bridge, 'save_organization', failing)
+
+
+def _raising(message):
+    def fail(*args, **kwargs):
+        raise RuntimeError(message)
+    return fail
+
+
+def _delivered(run):
+    """(summary delivery execution, organization delivery execution, Agent 2 execution, preparation, record count)."""
+    reader = Agent2MaterialReader(run / 'summary.json')
+    return (Path(_raw(run / 'summary.json')['delivery']['material_delivery']['execution_file']).name,
+            Path(_raw(run / 'organization.json')['material_delivery']['execution_file']).name,
+            Path(reader.delivery['execution_file']).name, Path(reader.delivery['preparation_file']).name,
+            len(reader.records))
+
+
+BASE = ('execution.json', 'organization.preparation.json')
+FOLLOWED = ('organization.followup.execution.json', 'organization.followup.preparation.json')
+
+
+def test_finish_followup_retry_after_a_caught_error_keeps_the_workflow_error_run_loadable(monkeypatch, tmp_path):
+    e, run = _workflow_error_run(monkeypatch, tmp_path, 'Organizer failed after save 5', _raise_after_save(5))
     monkeypatch.setattr(followup, 'datetime', _LaterClock)
     followup_execution = run / 'organization.followup.execution.json'
     first = followup_execution.read_bytes()
     report = bridge.finish_followup(e, _raw(run / 'organization.json'), object(), run / 'organization.json')
     assert report['followup']['status'] == 'one_round_finished' and followup_execution.read_bytes() != first
-    reader = Agent2MaterialReader(run / 'summary.json')
-    assert reader.preparation is not None
-    assert Path(reader.delivery['preparation_file']).name == 'organization.followup.preparation.json'
+    assert _delivered(run) == (FOLLOWED[0], FOLLOWED[0], *FOLLOWED, 2)
+
+
+def test_organize_evidence_after_a_first_organizer_call_error_delivers_the_new_followup_pair(monkeypatch, tmp_path):
+    # Finding 22 (a): the workflow_error summary keeps the base pair; organize-evidence in place adds a follow-up.
+    e, run = _workflow_error_run(monkeypatch, tmp_path, 'first Organizer call failed', lambda patcher: patcher.setattr(
+        evidence_organizer, 'stream_nim_completion', _raising('first Organizer call failed')))
+    _organize_evidence_in_place(monkeypatch, run)
+    assert _delivered(run) == (BASE[0], FOLLOWED[0], *FOLLOWED, 2)
+
+
+def test_finish_followup_after_a_followup_execution_error_delivers_the_new_followup_pair(monkeypatch, tmp_path):
+    # Finding 22 (b): execute_followups raised after save 3 (first pass persisted); the retry adds the follow-up.
+    e, run = _workflow_error_run(monkeypatch, tmp_path, 'follow-up execution failed', lambda patcher: patcher.setattr(
+        bridge, 'execute_followups', _raising('follow-up execution failed')))
+    report = bridge.finish_followup(e, _raw(run / 'organization.json'), object(), run / 'organization.json')
+    assert report['followup']['status'] == 'one_round_finished'
+    assert _delivered(run) == (BASE[0], FOLLOWED[0], *FOLLOWED, 2)
+
+
+def test_an_interrupted_reorganization_delivers_the_checkpoint_on_disk(followup_run, monkeypatch):
+    # Finding 22 (c): the summary names the completed follow-up; the re-organization stopped on its first Organizer
+    # call, after its first checkpoint, which names the base pair and binds no follow-up file.
+    path, _ = followup_run
+    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', _raising('Organizer interrupted'))
+    with pytest.raises(RuntimeError, match='Organizer interrupted'):
+        _organize_evidence_in_place(monkeypatch, path)
+    assert _raw(path / 'organization.json')['status'] == 'running'
+    assert _delivered(path) == (FOLLOWED[0], BASE[0], *BASE, 1)
 
 
 def _stopped_after_save(monkeypatch, tmp_path, stop):
@@ -635,13 +696,12 @@ def test_writer_followups_round_trip_content_bound(monkeypatch, tmp_path, kind, 
     assert Agent2MaterialReader(tmp_path / 'summary.json').preparation is not None
 
 
-@pytest.mark.parametrize('target', ['summary', 'organization'])
-def test_a_saved_followup_cannot_be_unlinked_by_a_null_delivery_execution(followup_run, target):
-    path, _ = followup_run
-    if target == 'summary':
-        _edit(path / 'summary.json', lambda d: d['delivery']['material_delivery'].update(execution_file=None))
-    else:
-        _edit(path / 'organization.json', lambda d: d['material_delivery'].update(execution_file=None))
+def test_a_saved_followup_cannot_be_unlinked_by_a_null_delivery_execution(followup_run):
+    path, report = followup_run
+    _edit(path / 'summary.json', lambda d: d['delivery']['material_delivery'].update(execution_file=None))
+    # The summary's copy is a run-query-time record: the organization's delivery owns the pair.
+    assert Path(load_linked_run(path / 'summary.json').execution_path) == Path(report['followup']['execution_file'])
+    _edit(path / 'organization.json', lambda d: d['material_delivery'].update(execution_file=None))
     with pytest.raises(ValueError, match='not the effective execution'):
         load_linked_run(path / 'summary.json')
 

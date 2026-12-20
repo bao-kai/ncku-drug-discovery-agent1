@@ -617,12 +617,15 @@ def load_linked_run(summary_path) -> LinkedRun:
     at_organization = lambda p: _anchored(p, organization_dir)
     if organization is not None and organization.source_run_id != run_id:
         raise ValueError('Linked run organization belongs to a different run')
-    # Every saved delivery is checked, not only the one forwarded.
-    deliveries = [(d, at) for d, at in ((saved.get('material_delivery'), at_summary),
-                  (organization.document().get('material_delivery') if organization else None, at_organization)) if d]
+    # Every saved delivery names this run. The organization's delivery owns the effective pair (each Organizer write
+    # re-saves it); the summary's copy is a run-query-time record (a retry or organize-evidence in place changes the
+    # pair without re-saving the summary), forwarded and checked only when the organization has no delivery.
+    deliveries = [(d, at) for d, at in ((organization.document().get('material_delivery') if organization else None,
+                                         at_organization), (saved.get('material_delivery'), at_summary)) if d]
     if any(d.get('source_run_id') != run_id for d, _ in deliveries):
         raise ValueError('Linked run material delivery belongs to a different run')
-    material_delivery, at_material = deliveries[0] if deliveries else ({}, at_summary)
+    owner = deliveries[:1]
+    material_delivery, at_material = owner[0] if owner else ({}, at_summary)
     followup = (organization.followup or {}) if organization else {}
     followup_execution = at_organization(followup.get('execution_file'))
     named = at_organization(organization.source_execution_file) if organization else None
@@ -645,7 +648,7 @@ def load_linked_run(summary_path) -> LinkedRun:
         execution_path = at_material(material_delivery.get('execution_file')) or base
     # A null delivery link only for an organization run without a saved execution (organize_execution without path).
     unlinked = organization is not None and named is None and not followup_execution
-    for d, at in deliveries:
+    for d, at in owner:
         link = at(d.get('execution_file'))
         if (link is None and not unlinked) or (link is not None and not _same_file(link, execution_path)):
             raise ValueError('Linked run material delivery execution file is not the effective execution')
@@ -688,7 +691,7 @@ def load_linked_run(summary_path) -> LinkedRun:
     else:
         preparation_path = (at_organization(organization.prepared_input_file)
                             or at_material(material_delivery.get('preparation_file')))
-    for d, at in deliveries:
+    for d, at in owner:
         if d.get('preparation_file') is not None and not _same_file(at(d['preparation_file']), preparation_path):
             raise ValueError('Linked run material delivery preparation file is not the effective preparation')
     preparation = files.json(preparation_path) if _saved(preparation_path) else None

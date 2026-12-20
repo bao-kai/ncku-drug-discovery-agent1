@@ -147,8 +147,10 @@ def test_mismatched_run_values_and_delivery_index_cannot_be_analyzed(material_ru
     if damage=='run':payload['run_id']='other'
     elif damage=='delivery_run':delivery['source_run_id']='other'
     elif damage=='delivery_run_missing':delivery.pop('source_run_id')
-    elif damage=='index':delivery['basic_records'][0]['native_target_id']='wrong'
-    elif damage=='pointer':delivery['source_records_pointer']='/other_records'
+    elif damage=='index':_edit(payload['delivery']['organization_file'],  # the forwarded delivery: the organization's
+                               lambda d:d['material_delivery']['basic_records'][0].update(native_target_id='wrong'))
+    elif damage=='pointer':_edit(payload['delivery']['organization_file'],
+                                 lambda d:d['material_delivery'].update(source_records_pointer='/other_records'))
     elif damage in EXECUTION_DAMAGE:_edit(delivery['execution_file'],EXECUTION_DAMAGE[damage])
     else:_edit(payload['delivery']['organization_file'],ORGANIZATION_DAMAGE[damage])
     material_run.write_text(json.dumps(payload),encoding='utf8')

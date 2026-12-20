@@ -2,7 +2,7 @@
 
 中文交接與決策理由見 [專案交接](docs/PROJECT_HANDOFF_ZH.md)，包含未採用方案、六題驗收界線與待決事項。
 
-## Current state (summary; checked 2026-12-20 against `main` b21cf37)
+## Current state (summary; checked 2026-12-20 against `main` 861c5a1 + the architecture-review quick fixes below)
 
 This section is rewritten in place, not appended; the dated sections below are the change log, newest first. All docs, current vs dated: [docs/README.md](docs/README.md).
 
@@ -31,7 +31,7 @@ This section is rewritten in place, not appended; the dated sections below are t
 
 **Known blockers and limits:**
 
-- Agent 1 Organizer: two saved Q6 literature packets (2026-12-17) failed before generation on hosted Lightning. The service rejected `propertyNames`, still used by `organizer_wire.py`. No subsequent successful hosted verification recorded here.
+- Agent 1 Organizer: hosted Lightning rejects the organizer `response_format` before generation (`Grammar error: Unimplemented keys: ["propertyNames"]`): two saved Q6 literature packets (2026-12-17) and the 2026-12-20 live check below (`outputs/arch-quick-fixes-live/q3`). `organizer_wire.py` emits `propertyNames` for its reference-set objects since bf5c25c (2026-12-18); the last saved successful organization (2026-11-29) sent a schema without it. No successful hosted organization since.
 - Agent 2 complete-evidence workflow: offline mock coverage and limited live attempts. Q5 (2026-12-15) stopped at invalid JSON before citation validation. No full live-model or biomedical acceptance.
 - Saved run `outputs/gtc_human_confirmed_q2_20261109/q2_initial` is rejected by the Agent 2 reader (its preparation omits `native_target_scopes`); readable again only after re-running organization on it, a live organizer call.
 - `agent1-planned`: no per-source collection policy yet ([DECISIONS_REQUIRED](docs/DECISIONS_REQUIRED.md)).
@@ -42,10 +42,23 @@ This section is rewritten in place, not appended; the dated sections below are t
 **Open maintainer decisions** (`G<n>`: item of the maintainer's improvement plan, also tagged in the dated section titles below; `A<n>`: module group of the G1 inventory, which is not tracked in this repository):
 
 - Legacy-module retirement inventory (G1): groups A1-A3, A5, A7-A12 parked; A4 kept; A6 done (2026-12-19, batch few-shot comparison removed).
-- Typed stage artifacts between pipeline stages (G4): implemented 2026-12-20 on branch `t3/typed-stage-artifacts-3` (`stage_artifacts.py`), awaiting review and landing.
+- Architecture review 2 (2026-12-20, dated entry below): run-directory layout (write-once files + run manifest vs in-place rewrites), interrupt-matrix oracle (spec-derived vs frozen 6206aad), Agent 2 CLI, which legacy commands retire (G1).
 - Move shared handler logic of `plan_execution.PlanExecutor` into the operation registry (follow-up to G2).
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
+
+## 2026-12-20 Architecture review 2 quick fixes
+
+- Atomic writes: every stage artifact, preparation (initial, follow-up, supplement) and Agent 2 file goes through `run_records.write_text` (same-dir `.pending` + `os.replace`, bytes as before); a stop mid-write leaves the previous file whole. The interrupt flows count a write when its target holds the new content.
+- Organizer input deterministic: `local_material.model_records` projected record fields in set order, so `model_inputs` bytes followed `PYTHONHASHSEED`; fields now keep the source record's order. New runs' organizer request bytes differ from saved runs'; the Agent 2 reader's recompute never compares `model_inputs`, so saved runs read as before.
+- Agent 2 output-dir identity = digest of the verified view + run context it reads, question, scope and its model/extraction/synthesis contracts; hashes of 8 code files and of source file bytes dropped ([AGENT2_COMPLETE_EVIDENCE](docs/AGENT2_COMPLETE_EVIDENCE.md)). Dirs made earlier: outputs stay readable; resuming one is refused before any write or model call (write to a new dir).
+- `agent.py` imports each command's modules in its handler: legacy generations (LangChain, agent1/agent2, v1 planners) load only when their command runs (maintainer decision: keep all commands, lazy imports).
+
+Evidence: full suite 1018 passed offline; cross-seed preparation digests equal for all 241 saved executions (seeds 0/1) and the fixture (0-5); Agent 2 view digests equal across seeds 0-2 on 24 saved runs; `outputs/` load census unchanged (summary 95/21, execution 244/1, organization 258/0, Agent 2 report 48/0). Live check (one hosted organizer call, saved execution of `q3_basic_records_network_live_20261129` copied to `outputs/arch-quick-fixes-live/q3`): rejected by the service (`propertyNames`, see Known blockers); the organization still saves as `1.0`, loads, and the Agent 2 reader loads the run.
+
+## 2026-12-20 Architecture review 2 (at 861c5a1)
+
+Whole-project review after G4 landed (typed stage artifacts; content hashes removed, integrity = run binding + recompute); local agent notes, not tracked. Findings fixed above: non-atomic artifact writes, hash-seed-dependent organizer input, Agent 2 dir identity hashing code files, eager legacy imports in the CLI. Open, for the maintainer: derived data in three homes (summary/organization/preparation) and the pair rule that chooses between them; the interrupt matrix as a frozen 6206aad oracle; one model serving two artifact versions; v1 code on the current import path (G1); status/architecture doc drift.
 
 ## 2026-12-20 Typed stage artifacts and the linked-run handoff (G4)
 

@@ -12,6 +12,7 @@ Describe the code on `main`; a change to the interface updates the owning doc.
 
 | Doc | Owns |
 | --- | --- |
+| [PROJECT_HANDOFF_ZH](PROJECT_HANDOFF_ZH.md) | Chinese cross-agent handoff, decision rationale, rejected alternatives and evidence limits |
 | [AGENT1_HANDOFF](AGENT1_HANDOFF.md) | Agent 1 purpose, status by maturity, non-negotiable boundaries, contributor workflow |
 | [ARCHITECTURE](ARCHITECTURE.md) | Layers, main files and status; evidence-stage import layers; execution policy |
 | [USER_GUIDE](USER_GUIDE.md) | Install, setup, common commands, reading results |

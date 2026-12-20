@@ -1,5 +1,7 @@
 # Project Framework and Coordination Status
 
+中文交接與決策理由見 [專案交接](docs/PROJECT_HANDOFF_ZH.md)，包含未採用方案、六題驗收界線與待決事項。
+
 ## Current state (summary; checked 2026-12-20 against `main` b21cf37)
 
 This section is rewritten in place, not appended; the dated sections below are the change log, newest first. All docs, current vs dated: [docs/README.md](docs/README.md).
@@ -29,7 +31,8 @@ This section is rewritten in place, not appended; the dated sections below are t
 
 **Known blockers and limits:**
 
-- Agent 2 complete-evidence workflow: offline mock validation only; no live-model or biomedical acceptance.
+- Agent 1 Organizer: two saved Q6 literature packets (2026-12-17) failed before generation on hosted Lightning. The service rejected `propertyNames`, still used by `organizer_wire.py`. No subsequent successful hosted verification recorded here.
+- Agent 2 complete-evidence workflow: offline mock coverage and limited live attempts. Q5 (2026-12-15) stopped at invalid JSON before citation validation. No full live-model or biomedical acceptance.
 - Saved run `outputs/gtc_human_confirmed_q2_20261109/q2_initial` is rejected by the Agent 2 reader (its preparation omits `native_target_scopes`); readable again only after re-running organization on it, a live organizer call.
 - `agent1-planned`: no per-source collection policy yet ([DECISIONS_REQUIRED](docs/DECISIONS_REQUIRED.md)).
 - 19 saved `summary.json` files without `run_id` (pre-handoff generation) are not linked runs: rejected with `ArtifactVersionError` (before: `KeyError`).

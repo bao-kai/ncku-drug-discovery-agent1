@@ -98,8 +98,15 @@ def model_records(records, units):
             parent=native
             for key in keys[:-1]:parent=parent.setdefault(key,{})
             parent[keys[-1]]=deepcopy(value)
-        item['raw_record']=native;result.append(item)
+        item['raw_record']=_source_order(native,record['raw_record']);result.append(item)
     return result
+
+
+def _source_order(view, raw):
+    """Keys of a projected view in the source record's order: `paths` is a set -> its iteration order follows
+    PYTHONHASHSEED and would leak into organizer request bytes."""
+    if not isinstance(view,dict) or not isinstance(raw,dict):return view
+    return {k:_source_order(view[k],raw[k]) for k in raw if k in view}
 
 
 def coverage_for_group(preparation,group):

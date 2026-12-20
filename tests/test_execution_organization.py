@@ -1,5 +1,9 @@
 from copy import deepcopy
 import json
+import os
+from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -152,3 +156,25 @@ def test_prepared_file_cannot_overwrite_original_execution(tmp_path, suffix):
     with pytest.raises(ValueError, match='must not overwrite'):
         bridge.organize_execution(execution(), object(), tmp_path / 'organization.json', execution_path=original)
     assert original.read_text(encoding='utf-8') == 'original'
+
+
+_PREPARE = '''
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from execution_organization import prepare_execution
+import json
+preparation = prepare_execution(json.loads(Path(sys.argv[1]).read_text(encoding='utf-8')))
+preparation.generated_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+sys.stdout.buffer.write(preparation.model_dump_json(indent=2).encode('utf-8'))
+'''
+
+
+def test_preparation_bytes_do_not_depend_on_the_hash_seed():
+    """Organizer request bytes (model_inputs) are a pure function of the execution, in every process."""
+    root = Path(__file__).parents[1]
+    fixture = root / 'tests' / 'fixtures' / 'gtc_coverage_native.json'
+    outputs = {subprocess.run([sys.executable, '-c', _PREPARE, str(fixture)], cwd=root, capture_output=True, check=True,
+                              env={**os.environ, 'PYTHONHASHSEED': str(seed)}).stdout for seed in range(4)}
+    assert len(outputs) == 1
+    assert b'"model_inputs"' in outputs.pop()

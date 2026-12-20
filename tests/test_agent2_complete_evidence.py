@@ -429,3 +429,39 @@ def test_output_dir_identity_binds_derived_inputs_and_prompt_text(material_run,t
             return result
         monkeypatch.setattr(NimAgent2Adapter,'request',request)
     with pytest.raises(ValueError,match='incompatible'):runner(NIM()).run(Agent2MaterialReader(material_run),out)
+
+
+def _main_scheme_dir(reader,adapter,done,directory,question=None):
+    """Dir as 78bfc52's Agent2EvidenceWorkflow.run left it when stopped before synthesis: manifest with code-file hashes,
+    completed cards keyed by its input_hash, an interrupted run_001. Cards transplanted from a completed run `done`."""
+    import hashlib
+    from agent2_nim import digest
+    view=reader.select()
+    files={k:view['material_delivery'].get(k) for k in ('preparation_file','execution_file')}
+    files.update(summary_file=str(reader.summary_path),organization_file=reader.organization_path)
+    manifest=dict(source_run_id=reader.run_id,question=question or view['original_question'],scope=view['scope'],
+        sources={k:dict(path=p,sha256=hashlib.sha256(Path(p).read_bytes()).hexdigest()) for k,p in files.items() if p and Path(p).is_file()},
+        model_contract=adapter.contract,extraction_contract=digest(adapter.request('extract',{},Extraction)),
+        synthesis_contract=Synthesis.model_json_schema(),implementation_hashes={'agent2_workflow.py':'0'*64})
+    old=digest(manifest)
+    (directory/'completed_cards').mkdir(parents=True);(directory/'run_001'/'cards').mkdir(parents=True)
+    (directory/'manifest.json').write_text(json.dumps(dict(input_hash=old,**manifest)),encoding='utf-8')
+    done_cards={c['card']['record_id']:c for c in (json.loads(p.read_text(encoding='utf-8')) for p in (done/'completed_cards').glob('*.json'))}
+    for i,sid in enumerate(view['materials']):
+        rid=f'R{i+1:06d}';card,texts=native_card(rid,view['materials'][sid],view['references'][sid])
+        key=digest([old,rid,card,texts])
+        (directory/'completed_cards'/f'{key[:16]}.json').write_text(json.dumps(dict(done_cards[rid],cache_key=key)),encoding='utf-8')
+    return old
+
+
+def test_a_dir_interrupted_under_the_code_file_hash_scheme_resumes_with_its_cards(material_run,tmp_path):
+    reader=Agent2MaterialReader(material_run);runner(NIM()).run(reader,tmp_path/'done')
+    old=_main_scheme_dir(reader,runner(NIM()).adapter,tmp_path/'done',tmp_path/'main')
+    client=NIM();report=runner(client).run(Agent2MaterialReader(material_run),tmp_path/'main')
+    assert report['status']=='completed_selected_scope' and len(report['reused_cards'])==5
+    assert all('text_units' not in json.loads(r['messages'][1]['content']) for r in client.requests)
+    assert json.loads((tmp_path/'main/manifest.json').read_text(encoding='utf-8'))['migrated_from']==old
+    assert len(runner(NIM()).run(Agent2MaterialReader(material_run),tmp_path/'main')['reused_cards'])==5  # after migration
+    # What that scheme refused stays refused: here a different question.
+    _main_scheme_dir(reader,runner(NIM()).adapter,tmp_path/'done',tmp_path/'other',question='different question')
+    with pytest.raises(ValueError,match='incompatible'):runner(NIM()).run(Agent2MaterialReader(material_run),tmp_path/'other')

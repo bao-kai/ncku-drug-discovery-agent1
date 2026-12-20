@@ -1,0 +1,56 @@
+{
+  "schema_version": "1.0",
+  "run_id": "run-test",
+  "status": "completed",
+  "manifest": {
+    "original_question": "What source material was collected for KRAS? Retrieve PMID 456."
+  },
+  "calls": [
+    {
+      "call_id": "trials",
+      "step_id": "trials",
+      "source": "clinicaltrials_gov",
+      "tool": "test",
+      "arguments": {
+        "variables": {
+          "efoId": "D",
+          "ensemblId": "T"
+        }
+      },
+      "source_url": "https://example.org/trials",
+      "status": "success",
+      "finished_at": "2026-11-08T00:00:00+00:00",
+      "raw_response": {
+        "records": [
+          {
+            "protocolSection": {
+              "identificationModule": {
+                "nctId": "NCT00000001"
+              },
+              "statusModule": {
+                "overallStatus": "COMPLETED"
+              },
+              "referencesModule": {
+                "references": [
+                  {
+                    "pmid": "456",
+                    "citation": "A citation without an abstract"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "total_count": 1,
+        "truncated": false
+      }
+    }
+  ],
+  "steps": [
+    {
+      "step_id": "trials",
+      "status": "success",
+      "operation": "search_trials"
+    }
+  ]
+}

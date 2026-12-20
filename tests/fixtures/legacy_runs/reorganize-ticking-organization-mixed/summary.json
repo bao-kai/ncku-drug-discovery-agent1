@@ -1,0 +1,147 @@
+{
+  "schema_version": "1.0",
+  "question": "What source material was collected for KRAS? Retrieve PMID 456.",
+  "status": "references_validated",
+  "stages": {
+    "planner": {
+      "status": "accepted",
+      "execution_checked": true,
+      "calls": 0,
+      "elapsed_seconds": 0.0
+    },
+    "execution": {
+      "status": "completed",
+      "calls": 1,
+      "uniprot_calls": 0,
+      "elapsed_seconds": 0.001
+    },
+    "organization": {
+      "status": "references_validated",
+      "groups": 1,
+      "elapsed_seconds": 0.048,
+      "followup": {
+        "round_limit": 1,
+        "requests": [
+          {
+            "request_id": "9554e534-17c4-525a-8293-4f4db31c6ea6",
+            "tool": "get_publication_by_pmid",
+            "arguments": {
+              "pmid": "456"
+            },
+            "source": "europe_pmc",
+            "material": "Publication metadata and abstract",
+            "origins": [
+              {
+                "call_id": "trials",
+                "json_pointer": "/records/0/protocolSection/referencesModule/references/0/pmid"
+              },
+              {
+                "reference_scope": "manifest",
+                "json_pointer": "/original_question"
+              }
+            ],
+            "source_run_id": "run-test",
+            "status": "success",
+            "existing_call_id": null,
+            "requirement_basis": "explicit_question_locator",
+            "origin_flags": [
+              {
+                "group_id": "292b8845-e20c-58e8-a630-0980e433401c",
+                "flag_index": 0,
+                "flag_source": "planned_material_gaps",
+                "missing_material": "Publication metadata and abstract"
+              }
+            ],
+            "result_call_id": "followup_9554e534-17c4-525a-8293-4f4db31c6ea6:call",
+            "result_snapshot_ids": [
+              "36994c30-12da-5452-bf2c-55dae529663a"
+            ]
+          }
+        ],
+        "mode": "append_only",
+        "reorganized_groups": [],
+        "failed_supplements": [],
+        "network_calls": 1,
+        "execution_file": "{RUN}/organization.followup.execution.json",
+        "source_integrity": {
+          "status": "passed",
+          "checked_records": 2
+        },
+        "prepared_input_file": "{RUN}/organization.followup.preparation.json",
+        "status": "one_round_finished",
+        "remaining_flags": [
+          {
+            "group_id": "292b8845-e20c-58e8-a630-0980e433401c",
+            "flag_index": 0,
+            "flag": {
+              "question_id": "Q1",
+              "evidence_ids": [
+                "E1"
+              ],
+              "missing_material": "Abstract for the cited PMID 456",
+              "followup_request_id": "9554e534-17c4-525a-8293-4f4db31c6ea6",
+              "subject_ref": "NCT00000001"
+            },
+            "disposition": "not_assessed"
+          }
+        ]
+      }
+    }
+  },
+  "output_dir": "{RUN}",
+  "run_id": "run-test",
+  "elapsed_seconds": 0.051,
+  "delivery": {
+    "execution_file": "{RUN}/execution.json",
+    "analysis_step_ids": [],
+    "scope": "Source inventory and references, not clinical efficacy or expert scientific approval",
+    "organization_file": "{RUN}/organization.json",
+    "material_delivery": {
+      "producer": "python",
+      "source_run_id": "run-test",
+      "basic_records": [
+        {
+          "snapshot_id": "06c2661e-ed70-5a6e-9bbf-ac43c60554fb",
+          "source": "clinicaltrials_gov",
+          "record_pointer": "/source_records/0",
+          "fields_pointer": "/source_records/0/raw_record",
+          "call_id": "trials",
+          "native_pointer": "/records/0",
+          "plan_step_ids": [],
+          "operations": [],
+          "requirement_basis": "unknown",
+          "native_target_id": null,
+          "group_ids": [
+            "292b8845-e20c-58e8-a630-0980e433401c"
+          ]
+        },
+        {
+          "snapshot_id": "36994c30-12da-5452-bf2c-55dae529663a",
+          "source": "europe_pmc",
+          "record_pointer": "/source_records/1",
+          "fields_pointer": "/source_records/1/raw_record",
+          "call_id": "followup_9554e534-17c4-525a-8293-4f4db31c6ea6:call",
+          "native_pointer": "/raw_record",
+          "plan_step_ids": [],
+          "operations": [],
+          "requirement_basis": "explicit_manifest_locator",
+          "native_target_id": null,
+          "group_ids": [
+            "898ca20a-5123-554a-940a-d42f1cfa78e8"
+          ]
+        }
+      ],
+      "basic_record_group_scopes": {
+        "292b8845-e20c-58e8-a630-0980e433401c": null,
+        "898ca20a-5123-554a-940a-d42f1cfa78e8": null
+      },
+      "preparation_file": "{RUN}/organization.followup.preparation.json",
+      "source_records_pointer": "/source_records",
+      "source_context_pointer": "/query_context",
+      "source_collections_pointer": "/source_collections",
+      "source_record_count": 2,
+      "execution_file": "{RUN}/organization.followup.execution.json",
+      "scope": "All saved Plan execution and authorized follow-up material; Organizer selections do not filter this delivery. Native subject, filter, background and collection states retain their recorded scope; no scientific acceptance is implied."
+    }
+  }
+}

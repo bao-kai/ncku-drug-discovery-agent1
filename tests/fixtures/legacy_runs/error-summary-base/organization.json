@@ -1,0 +1,125 @@
+{
+  "schema_version": "1.0",
+  "source_run_id": "run-test",
+  "status": "running",
+  "source_execution_file": "{RUN}/execution.json",
+  "research_question": "What source material was collected for KRAS? Retrieve PMID 456.",
+  "prepared_input_file": "{RUN}/organization.preparation.json",
+  "source_integrity": {
+    "status": "passed",
+    "checked_records": 1
+  },
+  "execution_status": "completed",
+  "groups": [],
+  "source_collections": [
+    {
+      "datasource_id": "trials",
+      "source": "clinicaltrials_gov",
+      "total_evidence_count": 1,
+      "fetched_evidence_count": 1,
+      "truncated": false,
+      "collection_warnings": []
+    }
+  ],
+  "execution_calls": [
+    {
+      "call_id": "trials",
+      "step_id": "trials",
+      "source": "clinicaltrials_gov",
+      "tool": "test",
+      "arguments": {
+        "variables": {
+          "efoId": "D",
+          "ensemblId": "T"
+        }
+      },
+      "source_url": "https://example.org/trials",
+      "status": "success"
+    }
+  ],
+  "execution_coverage": [
+    {
+      "coverage_id": "652c3c00-4b73-5570-9fe9-d2c9febd0f6e",
+      "subject_ref": "call:trials",
+      "source": "clinicaltrials_gov",
+      "material_kind": "test",
+      "state": "collected",
+      "call_id": "trials",
+      "json_pointer": "/records",
+      "source_url": "https://example.org/trials",
+      "snapshot_ids": [
+        "06c2661e-ed70-5a6e-9bbf-ac43c60554fb"
+      ],
+      "group_ids": [
+        "292b8845-e20c-58e8-a630-0980e433401c"
+      ],
+      "returned_count": 1,
+      "total_count": 1,
+      "record_pointers": [
+        "/records/0"
+      ],
+      "scope": "Native returned collection only; field completeness and scientific sufficiency are unverified.",
+      "field_options": [
+        {
+          "field_id": "8f766cbf-d86a-5cc4-80e7-36b0a4dab1bb",
+          "json_pointer": "/protocolSection/identificationModule",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "059ab1e4-1a3d-5fa4-bf2e-b37484a8a5b5",
+          "json_pointer": "/protocolSection/referencesModule",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "46fa553e-c4c3-576e-bce3-75804497d86d",
+          "json_pointer": "/protocolSection/statusModule",
+          "contract": "native_record_inventory_for_this_material"
+        }
+      ]
+    }
+  ],
+  "limitations": [
+    "Open Targets records sharing a native target ID are grouped together; other sources retain their call scope. Gaps remain group-local candidates, not global retrieval instructions.",
+    "The original execution retains identity/mapping calls and every raw response. Native records here retain call ID and JSON Pointer.",
+    "Source material and collection status do not establish scientific sufficiency, safety, efficacy or negative findings.",
+    "No evidence pruning. Only source-grounded selected requests can run in one supplemental round; other gaps remain unresolved."
+  ],
+  "material_delivery": {
+    "producer": "python",
+    "source_run_id": "run-test",
+    "basic_records": [
+      {
+        "snapshot_id": "06c2661e-ed70-5a6e-9bbf-ac43c60554fb",
+        "source": "clinicaltrials_gov",
+        "record_pointer": "/source_records/0",
+        "fields_pointer": "/source_records/0/raw_record",
+        "call_id": "trials",
+        "native_pointer": "/records/0",
+        "plan_step_ids": [],
+        "operations": [],
+        "requirement_basis": "unknown",
+        "native_target_id": null,
+        "group_ids": [
+          "292b8845-e20c-58e8-a630-0980e433401c"
+        ]
+      }
+    ],
+    "basic_record_group_scopes": {
+      "292b8845-e20c-58e8-a630-0980e433401c": null
+    },
+    "preparation_file": "{RUN}/organization.preparation.json",
+    "source_records_pointer": "/source_records",
+    "source_context_pointer": "/query_context",
+    "source_collections_pointer": "/source_collections",
+    "source_record_count": 1,
+    "execution_file": "{RUN}/execution.json",
+    "scope": "All saved Plan execution and authorized follow-up material; Organizer selections do not filter this delivery. Native subject, filter, background and collection states retain their recorded scope; no scientific acceptance is implied."
+  },
+  "target_selection_results": [],
+  "target_identity_inventory": [],
+  "assessed_filters": [],
+  "plan_material_status": [],
+  "material_requirements": {
+    "292b8845-e20c-58e8-a630-0980e433401c": []
+  }
+}

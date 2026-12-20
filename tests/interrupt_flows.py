@@ -3,7 +3,7 @@
 Imports nothing from stage_artifacts at module level, so the same code runs against 6206aad (writer 'main') and HEAD
 (writer 'head'). The real agent1_workflow._run_query runs every flow; planner, executor, Organizer, PMID tool, diagnosis
 and NIM client are mocked; no network. A file write = Path.write_text (6206aad's writers) or the Path.replace of a
-`.pending` file that completes run_records.write_text (HEAD's atomic writers): a hard stop after the k-th write of a
+`~` temp file that completes run_records.write_text (HEAD's atomic writers; literal prefix: 6206aad lacks TEMP_PREFIX): a hard stop after the k-th write of a
 flow's last phase is a BaseException raised from it, which no `except Exception` path catches.
 """
 import contextlib
@@ -121,7 +121,7 @@ def _after_each_write(stack, callback):
 
     def replace(self, target):
         result = real_replace(self, target)
-        if self.name.endswith('.pending'):
+        if self.name.startswith('~'):
             callback(Path(target))
         return result
     stack.enter_context(mock.patch.object(Path, 'write_text', write_text))

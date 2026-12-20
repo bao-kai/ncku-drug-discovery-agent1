@@ -12,7 +12,7 @@ import evidence_organizer
 import execution_organization as bridge
 import plan_execution
 from agent2_material import Agent2MaterialReader
-from run_records import same_json
+from run_records import TEMP_PREFIX, same_json
 from stage_artifacts import (
     ArtifactVersionError, check_execution, load_agent2_report, load_execution, load_linked_run, load_organization,
     load_summary, save_execution, save_organization, save_summary,
@@ -496,8 +496,18 @@ def test_writers_cannot_save_unversioned_or_coerced_documents(tmp_path):
 
 
 def _torn_write(monkeypatch, name):
-    """The first write to `name` (or its atomic `<name>.<random>.pending`) stops the process after half the text."""
-    real = Path.open
+    """The first write to `name` stops the process after half the text: a plain write is torn in place; an atomic write
+    (anonymous temp, see run_records.write_text) is torn in its temp, which stops before replacing `name`."""
+    real, real_replace = Path.open, Path.replace
+
+    def replace(self, target):
+        if self.name.startswith(TEMP_PREFIX) and Path(target).name == name:
+            monkeypatch.setattr(Path, 'replace', real_replace)
+            data = self.read_bytes()
+            self.write_bytes(data[:len(data) // 2])
+            raise _HardStop
+        return real_replace(self, target)
+    monkeypatch.setattr(Path, 'replace', replace)
 
     class Torn:
         def __init__(self, f):
@@ -515,7 +525,7 @@ def _torn_write(monkeypatch, name):
             raise _HardStop
 
     def opened(self, mode='r', *args, **kwargs):
-        if 'w' in mode and (self.name == name or self.name.startswith(name + '.') and self.name.endswith('.pending')):
+        if 'w' in mode and self.name == name:
             monkeypatch.setattr(Path, 'open', real)
             return Torn(real(self, mode, *args, **kwargs))
         return real(self, mode, *args, **kwargs)
@@ -580,3 +590,21 @@ def test_interleaved_atomic_writes_of_one_path_each_publish_whole_json(monkeypat
     write_text(target, json.dumps({'writer': 1}))
     assert json.loads(target.read_text(encoding='utf-8')) == {'writer': 1}  # last replace wins, never mixed
     assert [p.name for p in tmp_path.iterdir()] == ['org.json']
+
+
+def test_an_atomic_write_reaches_every_path_the_plain_write_reaches(tmp_path):
+    """Temp name never longer than the target name -> a path at the plain write's length limit stays writable."""
+    from run_records import write_text
+    name = 'report.json'  # shortest artifact name (11 chars), still longer than the 9-char temp
+    longest = None
+    for length in range(len(str(tmp_path)) + 2 + len(name), 1024):  # longest target the plain write can create here
+        target = tmp_path / ('d' * (length - len(str(tmp_path)) - 2 - len(name))) / name
+        try:
+            target.parent.mkdir(exist_ok=True)
+            target.write_text('{}', encoding='utf-8')
+        except OSError:
+            break
+        longest = target
+    assert longest is not None
+    write_text(longest, '{"atomic": true}')
+    assert json.loads(longest.read_text(encoding='utf-8')) == {'atomic': True}

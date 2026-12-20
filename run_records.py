@@ -30,13 +30,17 @@ def same_json(a, b):
     return a == b
 
 
+TEMP_PREFIX = '~'  # write_text temp names: '~' + mkstemp's 8 random chars = 9 chars
+
+
 def write_text(path, text, encoding='utf-8'):
-    """Atomic Path.write_text: unique same-dir `<name>.<random>.pending` + os.replace -> a stop mid-write leaves the
-    previous file whole. Temp created exclusively (mkstemp) per write: a fixed name would clobber a real `<name>.pending`
-    file and let two writers of one path interleave into one temp. Removed on an error; a killed process leaves it.
-    Text mode as Path.write_text (platform newline translation) -> same bytes as the plain write."""
+    """Atomic Path.write_text: unique same-dir temp + os.replace -> a stop mid-write leaves the previous file whole.
+    Temp created exclusively (mkstemp) per write: a fixed name would clobber a real sibling file and let two writers of
+    one path interleave into one temp. Name = TEMP_PREFIX + 8 random chars, independent of the target name: never longer
+    than an artifact name -> any path the plain write could open (Windows MAX_PATH) stays writable.
+    Removed on an error; a killed process leaves it. Text mode as Path.write_text -> same bytes as the plain write."""
     path = Path(path)
-    descriptor, name = tempfile.mkstemp(prefix=path.name + '.', suffix='.pending', dir=path.parent)
+    descriptor, name = tempfile.mkstemp(prefix=TEMP_PREFIX, dir=path.parent)
     os.close(descriptor)
     temporary = Path(name)
     try:

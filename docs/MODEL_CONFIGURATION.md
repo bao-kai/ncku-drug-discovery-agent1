@@ -44,7 +44,7 @@ restores the original claim list and source-form separation. Raw response text
 and normalized `selection_output` are stored separately; source verification
 re-decodes the raw text against the prepared catalog instead of trusting cached
 normalization. Duplicate raw JSON keys are rejected before they can be lost.
-Hosted NIM's grammar (llguidance) rejects `propertyNames` and `not`, so the wire constrains each selection object's shape only; its allowed keys are a plain enum def (`organizer_wire.KEY_DOMAINS`) that Python enforces after decoding.
+Hosted NIM's grammar (llguidance) rejects `propertyNames` and `not`, so small fixed vocabularies (content types, coverage options: `organizer_wire.ENUMERATED_SETS`) list each allowed key under `properties` with `additionalProperties: false`, while evidence-ID sets constrain shape only and name their key domain in a plain enum def (`organizer_wire.KEY_DOMAINS`). Python checks every set after decoding.
 The final product claims/source format is unchanged; annotations, gaps and
 original empty-response/source validation retain their contracts.
 

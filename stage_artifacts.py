@@ -110,12 +110,18 @@ def _sha256(data: bytes):
     return hashlib.sha256(data).hexdigest()
 
 
-def _save(cls, document, path, encoding='utf-8'):
+def _encoded(cls, document, path):
+    """(document, JSON text) of a document checked as the current version."""
     document = document.document() if isinstance(document, BaseModel) else document
     if not isinstance(document, dict) or not same_json(document.get('schema_version'), cls.CURRENT):
         raise ArtifactVersionError(f'{path}: a new {cls.KIND} must be written as schema_version {cls.CURRENT!r}')
     cls.model_validate(document, context={'current': True})
-    Path(path).write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding=encoding)
+    return document, json.dumps(document, ensure_ascii=False, indent=2)
+
+
+def _save(cls, document, path, encoding='utf-8'):
+    document, text = _encoded(cls, document, path)
+    Path(path).write_text(text, encoding=encoding)
     return document
 
 
@@ -133,32 +139,64 @@ class LinkedContent(_Model):
     followup_preparation: str | None = None  # organization followup.prepared_input_file
 
 
-def _bound_files(cls, path):
-    """File identity -> hash the current artifact saved at `path` recorded; {} when none is saved there."""
+def _anchored(path, directory):
+    """Absolute path of a link an artifact saved in `directory` names; never resolved against this process's cwd.
+    Writers link files of their own run directory; a relative link (organize_execution with a relative output path,
+    before 2026-12-20) was relative to the writer's cwd: it names the file of that name in `directory` when its
+    parent parts are the directory's tail, else `directory / path`."""
+    if path is None:
+        return None
+    path = Path(path)
+    if path.is_absolute():
+        return str(path)
+    parts = [p for p in Path(os.path.normpath(path)).parent.parts if p != os.pardir]  # normpath: '..' only leading
+    tail = Path(directory).parts[len(Path(directory).parts) - len(parts):] if parts else ()
+    if [os.path.normcase(p) for p in parts] == [os.path.normcase(p) for p in tail]:
+        return str(Path(directory) / path.name)
+    return str(Path(directory) / path)
+
+
+def _bound_files(cls, document, path):
+    """File identity -> hash the current artifact saved at `path` recorded for the same run; {} when none, or when
+    the saved artifact belongs to another run (a new run in that output path starts a new binding)."""
     if not Path(path).is_file():
         return {}
     prior = _load(cls, path)
-    if prior.source_version != cls.CURRENT:
+    if prior.source_version != cls.CURRENT or cls.run_of(prior.document()) != cls.run_of(document):
         return {}
-    document = prior.document()
-    recorded = (cls.content_holder(document) or {}).get('content_sha256') or {}
-    return {_identity(p): recorded[role] for role, p in cls.links(document).items() if role in recorded}
+    saved = prior.document()
+    recorded = (cls.content_holder(saved) or {}).get('content_sha256') or {}
+    return {_identity(p): recorded[role] for role, p in cls.links(saved, Path(path).resolve().parent).items()
+            if role in recorded}
 
 
 def _save_bound(cls, document, path):
     """Binds the document's linked files by content in the save that publishes the links; writers never compute
-    hashes. A file the artifact saved at `path` already bound must still hold those bytes: only a new link gets a new
-    hash, an unexplained edit of a bound file fails the save instead of being re-bound."""
+    hashes. A file the artifact saved at `path` already bound must still hold those bytes, or the bytes its writer
+    rewrote through write_bound (recorded in the document): an edit outside the writers fails the save instead of
+    being re-bound. Every hash is computed before the write."""
     document = document.document() if isinstance(document, BaseModel) else document
     holder = cls.content_holder(document) if isinstance(document, dict) else None
     if holder is not None:
-        bound, hashes = _bound_files(cls, path), {}
-        for role, p in cls.links(document).items():
+        bound, attested, hashes = _bound_files(cls, document, path), holder.get('content_sha256') or {}, {}
+        for role, p in cls.links(document, Path(path).resolve().parent).items():
             hashes[role] = _sha256(Path(p).read_bytes())
-            if bound.get(_identity(p), hashes[role]) != hashes[role]:
+            if _identity(p) in bound and hashes[role] not in (bound[_identity(p)], attested.get(role)):
                 raise ValueError(f'{path}: {cls.KIND} {role} file {p} changed since this artifact bound it')
         holder['content_sha256'] = hashes
     return _save(cls, document, path)
+
+
+def write_bound(owner, role, path, data: str):
+    """The organization writer's only way to (re)write a file it links: writes `data` (UTF-8) and records its hash
+    for `role` in `owner`, so the next save_organization accepts this rewrite (finish_followup retry) while an edit
+    made outside the writer still fails. `owner` is checked as a current organization report first: nothing is
+    written for a report that cannot be saved."""
+    current_organization(owner)
+    encoded = data.encode('utf-8')
+    Path(path).write_bytes(encoded)
+    owner.setdefault('content_sha256', {})[role] = _sha256(encoded)
+    return path
 
 
 # --- Execution report: PlanExecutor.run, automatic_followup.execute_followups (augmented copy) ---
@@ -239,8 +277,13 @@ def load_execution(path) -> ExecutionReport:
     return _load(ExecutionReport, path)
 
 
-def save_execution(document, path):
-    return _save(ExecutionReport, document, path)
+def save_execution(document, path, *, owner=None, role=None):
+    """`owner`, `role`: the organization report that links this execution (follow-up) records its hash (write_bound)."""
+    if owner is None:
+        return _save(ExecutionReport, document, path)
+    document, text = _encoded(ExecutionReport, document, path)
+    write_bound(owner, role, path, text)
+    return document
 
 
 # --- Organization report: execution_organization.organize_execution / finish_followup ---
@@ -303,17 +346,41 @@ class OrganizationReport(_Artifact):
     content_sha256: LinkedContent | None = None  # each checkpoint binds the files it links (save_organization)
 
     @staticmethod
-    def links(document) -> dict:
-        """LinkedContent role -> path of every execution or preparation the report links."""
+    def links(document, directory) -> dict:
+        """LinkedContent role -> absolute path (anchored on the report's `directory`) of every execution or
+        preparation the report links."""
         followup = document.get('followup') or {}
         links = {'execution': document.get('source_execution_file'), 'preparation': document.get('prepared_input_file'),
                  'followup_execution': followup.get('execution_file'),
                  'followup_preparation': followup.get('prepared_input_file')}
-        return {role: p for role, p in links.items() if p}
+        return {role: _anchored(p, directory) for role, p in links.items() if p}
 
     @staticmethod
     def content_holder(document):
         return document
+
+    @staticmethod
+    def run_of(document):
+        return document.get('source_run_id')
+
+
+def current_organization(report):
+    """In-memory gate before an organization writer writes anything: a current report must validate; an unversioned
+    report (a checkpoint saved before 1.0, reloaded for a finish_followup retry) that validates as 1.0 is upgraded
+    in place, any other -> ArtifactVersionError naming the version."""
+    current = OrganizationReport.CURRENT
+    found = report.get('schema_version', UNVERSIONED)  # only an absent key is the prior version
+    if 'schema_version' in report and not same_json(found, current):
+        raise ArtifactVersionError(f'organization report schema_version {found!r} cannot be written (current '
+                                   f'{current!r})')
+    try:  # content_sha256: filled by the next save_organization
+        OrganizationReport.model_validate(dict(report, schema_version=current, content_sha256=report.get(
+            'content_sha256', {})), context={'current': True})
+    except ValidationError as exc:
+        raise ArtifactVersionError(f'organization report schema_version {found!r} cannot be written as {current!r} '
+                                   f'(prior: {UNVERSIONED} = key absent): {exc}') from exc
+    report['schema_version'] = current
+    return report
 
 
 def load_organization(path) -> OrganizationReport:
@@ -403,19 +470,25 @@ class RunSummary(_Artifact):
     diagnosis: dict[str, Any] | None = None
 
     @staticmethod
-    def links(document) -> dict:
-        """LinkedContent role -> path of the delivery: base execution, follow-up execution, preparation."""
+    def links(document, directory) -> dict:
+        """LinkedContent role -> absolute path (anchored on the summary's `directory`) of the delivery's base
+        execution, follow-up execution and preparation."""
         delivery = document.get('delivery') or {}
         material = delivery.get('material_delivery') or {}
-        links = {'execution': delivery.get('execution_file')}
-        if material.get('execution_file') and not _same_file(material['execution_file'], links['execution']):
-            links['followup_execution'] = material['execution_file']
-        links['preparation'] = material.get('preparation_file')
+        links = {'execution': _anchored(delivery.get('execution_file'), directory)}
+        followup = _anchored(material.get('execution_file'), directory)
+        if followup and not _same_file(followup, links['execution']):
+            links['followup_execution'] = followup
+        links['preparation'] = _anchored(material.get('preparation_file'), directory)
         return {role: p for role, p in links.items() if p}
 
     @staticmethod
     def content_holder(document):
         return document['delivery'] if isinstance(document.get('delivery'), dict) else None
+
+    @staticmethod
+    def run_of(document):
+        return document.get('run_id')
 
 
 def load_summary(path) -> RunSummary:
@@ -576,28 +649,32 @@ def load_linked_run(summary_path) -> LinkedRun:
     run_id, question = summary.run_id, summary.question  # question: None only in unversioned summaries
     _bound(summary.research_clarification, run_id, question, 'summary research clarification')
     saved = summary.document().get('delivery') or {}
-    organization_path = _saved(saved.get('organization_file') or path.with_name('organization.json'))
+    # Every path is anchored on the directory of the artifact that names it, never on this process's cwd.
+    at_summary = lambda p: _anchored(p, path.parent)
+    organization_path = _saved(at_summary(saved.get('organization_file')) or path.with_name('organization.json'))
     organization = files.load(OrganizationReport, organization_path) if organization_path else None
+    organization_dir = Path(organization_path).parent if organization_path else None
+    at_organization = lambda p: _anchored(p, organization_dir)
     if organization is not None and organization.source_run_id != run_id:
         raise ValueError('Linked run organization belongs to a different run')
     # Every saved delivery is checked, not only the one forwarded.
-    deliveries = [d for d in (saved.get('material_delivery'),
-                              organization.document().get('material_delivery') if organization else None) if d]
-    if any(d.get('source_run_id') != run_id for d in deliveries):
+    deliveries = [(d, at) for d, at in ((saved.get('material_delivery'), at_summary),
+                  (organization.document().get('material_delivery') if organization else None, at_organization)) if d]
+    if any(d.get('source_run_id') != run_id for d, _ in deliveries):
         raise ValueError('Linked run material delivery belongs to a different run')
-    material_delivery = deliveries[0] if deliveries else {}
+    material_delivery, at_material = deliveries[0] if deliveries else ({}, at_summary)
     followup = (organization.followup or {}) if organization else {}
-    followup_execution = followup.get('execution_file')
-    named = organization.source_execution_file if organization else None
+    followup_execution = at_organization(followup.get('execution_file'))
+    named = at_organization(organization.source_execution_file) if organization else None
     current = summary.source_version == summary.CURRENT
     if current:  # content-bound below: the summary's own execution is the base, nothing inferred
-        base = saved.get('execution_file')
+        base = at_summary(saved.get('execution_file'))
         if named and not _same_file(named, base):
             raise ValueError('Linked run organization names a different source execution')
     else:
         # Prior organizers named the follow-up as their source and kept the original as initial_source_execution_file.
-        declared = [p for p in (saved.get('execution_file'), named,
-                                organization.initial_source_execution_file if organization else None)
+        declared = [p for p in (at_summary(saved.get('execution_file')), named,
+                                at_organization(organization.initial_source_execution_file) if organization else None)
                     if p and not _is_followup(p, followup_execution, files)]
         if any(not _same_file(p, declared[0]) for p in declared):
             raise ValueError('Linked run declarations name different original executions')
@@ -605,11 +682,11 @@ def load_linked_run(summary_path) -> LinkedRun:
     if organization is not None:
         execution_path = followup_execution or base  # the organization's latest execution, not a delivery's
     else:
-        execution_path = material_delivery.get('execution_file') or base
+        execution_path = at_material(material_delivery.get('execution_file')) or base
     # A null delivery link only for an organization run without a saved execution (organize_execution without path).
     unlinked = organization is not None and named is None and not followup_execution
-    for d in deliveries:
-        link = d.get('execution_file')
+    for d, at in deliveries:
+        link = at(d.get('execution_file'))
         if (link is None and not unlinked) or (link is not None and not _same_file(link, execution_path)):
             raise ValueError('Linked run material delivery execution file is not the effective execution')
     execution, unchanged = {}, False
@@ -642,24 +719,27 @@ def load_linked_run(summary_path) -> LinkedRun:
             and organization.research_question != asked:
         raise ValueError('Linked run organization question differs from the run question')
     if organization is None:
-        preparation_path = material_delivery.get('preparation_file')
+        preparation_path = at_material(material_delivery.get('preparation_file'))
     elif followup_execution:
-        preparation_path = followup.get('prepared_input_file')
+        preparation_path = at_organization(followup.get('prepared_input_file'))
         if preparation_path is None and unchanged:
             # Interrupted before the follow-up preparation write, no call appended: the original pair still holds.
-            preparation_path = organization.prepared_input_file
+            preparation_path = at_organization(organization.prepared_input_file)
     else:
-        preparation_path = organization.prepared_input_file or material_delivery.get('preparation_file')
-    for d in deliveries:
-        if d.get('preparation_file') is not None and not _same_file(d['preparation_file'], preparation_path):
+        preparation_path = (at_organization(organization.prepared_input_file)
+                            or at_material(material_delivery.get('preparation_file')))
+    for d, at in deliveries:
+        if d.get('preparation_file') is not None and not _same_file(at(d['preparation_file']), preparation_path):
             raise ValueError('Linked run material delivery preparation file is not the effective preparation')
     preparation = files.json(preparation_path) if _saved(preparation_path) else None
     bound = set()
-    for label, artifact in (('summary', summary), ('organization', organization)):
+    for label, artifact, directory in (('summary', summary, path.parent),
+                                       ('organization', organization, organization_dir)):
         if artifact is None or artifact.source_version != artifact.CURRENT:
             continue  # prior versions carry no content hashes
         document = artifact.document()
-        links, recorded = artifact.links(document), (artifact.content_holder(document) or {}).get('content_sha256') or {}
+        links = artifact.links(document, directory)
+        recorded = (artifact.content_holder(document) or {}).get('content_sha256') or {}
         if set(recorded) != set(links):
             raise ValueError(f'Linked run {label} content hashes {sorted(recorded)} do not bind its linked files '
                              f'{sorted(links)}')

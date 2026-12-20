@@ -32,10 +32,10 @@ def _round_trip(loader, path):
     return model
 
 
-def _workflow(monkeypatch, tmp_path, case):
+def _workflow(monkeypatch, tmp_path, case, path=None):
     payload = runtime_payload()
     payload['plan_steps'][2]['sources'] = ['open_targets']
-    path = tmp_path / 'run'
+    path = tmp_path / 'run' if path is None else path
     seen = []
 
     def planner(*args):
@@ -383,6 +383,122 @@ def test_a_marked_followup_copied_over_a_legacy_base_is_not_its_own_original(fol
     (path / 'execution.json').write_bytes(Path(report['followup']['execution_file']).read_bytes())
     with pytest.raises(ValueError, match='no distinct base execution is saved'):
         load_linked_run(path / 'summary.json')
+
+
+def _relative_run(monkeypatch, tmp_path, case):
+    """A run written with the relative output path `runs/r1` from cwd `tmp_path/writer`; returns its run directory."""
+    (tmp_path / 'writer').mkdir()
+    monkeypatch.chdir(tmp_path / 'writer')
+    run = Path('runs/r1')
+    if case == 'followup':
+        monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', organizer)
+        monkeypatch.setitem(followup.TOOLS, 'get_publication_by_pmid', lambda **kw: publication(**kw))
+        e = trial_execution()
+        run.mkdir(parents=True)
+        save_execution(e, run / 'execution.json')
+        report = bridge.organize_execution(e, object(), run / 'organization.json', execution_path=run / 'execution.json')
+        save_summary(dict(schema_version='1.0', run_id=e['run_id'], question=e['manifest']['original_question'],
+                          status=report['status'], output_dir=str(run.resolve()), elapsed_seconds=0.0, stages={},
+                          delivery=dict(execution_file=str((run / 'execution.json').resolve()),
+                                        analysis_step_ids=[], scope='test',
+                                        organization_file=str((run / 'organization.json').resolve()),
+                                        material_delivery=report['material_delivery'])), run / 'summary.json')
+    else:
+        _workflow(monkeypatch, tmp_path, case, path=run)
+    return (tmp_path / 'writer' / run).resolve()
+
+
+def _main_shaped(run):
+    """As main (6206aad) saved it: unversioned, no hashes, organization prepared_input_file relative to the writer."""
+    _edit(run / 'summary.json', lambda d: (d.pop('schema_version'), d['delivery'].pop('content_sha256')))
+    _edit(run / 'organization.json', lambda d: (d.pop('schema_version'), d.pop('content_sha256'),
+                                                d.update(prepared_input_file='runs/r1/organization.preparation.json')))
+
+
+@pytest.mark.parametrize('shape', ['current', 'main'])
+@pytest.mark.parametrize('reader_cwd', ['other', 'run'])
+@pytest.mark.parametrize('case,preparation', [
+    ('complete', 'organization.preparation.json'),
+    ('failed', 'organization.preparation.json'),  # Organizer interrupted after its first checkpoint
+    ('followup', 'organization.followup.preparation.json'),
+])
+def test_a_run_written_with_a_relative_output_path_loads_from_any_cwd(monkeypatch, tmp_path, case, preparation,
+                                                                     reader_cwd, shape):
+    run = _relative_run(monkeypatch, tmp_path, case)
+    if shape == 'main':
+        _main_shaped(run)
+    (tmp_path / 'other').mkdir()
+    monkeypatch.chdir(tmp_path / 'other' if reader_cwd == 'other' else run)  # 'run': runs/r1/... would nest
+    linked = load_linked_run(run / 'summary.json')
+    assert Path(linked.preparation_path) == run / preparation
+    assert Agent2MaterialReader(run / 'summary.json').preparation is not None
+
+
+def _stopped_after_save(monkeypatch, tmp_path, stop):
+    """organize_execution hard-stopped right after its `stop`-th organization save; summary binds the execution."""
+    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', organizer)
+    monkeypatch.setitem(followup.TOOLS, 'get_publication_by_pmid', lambda **kw: publication(**kw))
+    e = trial_execution()
+    save_execution(e, tmp_path / 'execution.json')
+    save_summary(dict(schema_version='1.0', run_id=e['run_id'], question=e['manifest']['original_question'],
+                      status='running', output_dir=str(tmp_path), elapsed_seconds=0.0, stages={},
+                      delivery=dict(execution_file=str((tmp_path / 'execution.json').resolve()),
+                                    analysis_step_ids=[], scope='test')), tmp_path / 'summary.json')
+    real, saves = bridge.save_organization, []
+
+    def counted(report, path):
+        real(report, path)
+        saves.append(path)
+        if len(saves) == stop:
+            raise RuntimeError('hard stop')
+    monkeypatch.setattr(bridge, 'save_organization', counted)
+    with pytest.raises(RuntimeError, match='hard stop'):
+        bridge.organize_execution(e, object(), tmp_path / 'organization.json', execution_path=tmp_path / 'execution.json')
+    monkeypatch.setattr(bridge, 'save_organization', real)
+    return e
+
+
+@pytest.mark.parametrize('shape', ['current', 'main'])
+def test_finish_followup_retry_after_the_followup_preparation_checkpoint(monkeypatch, tmp_path, shape):
+    e = _stopped_after_save(monkeypatch, tmp_path, 5)  # save 5: follow-up preparation written
+    if shape == 'main':
+        _edit(tmp_path / 'organization.json', lambda d: (d.pop('schema_version'), d.pop('content_sha256')))
+    report = bridge.finish_followup(e, _raw(tmp_path / 'organization.json'), object(), tmp_path / 'organization.json')
+    assert report['schema_version'] == '1.0' and report['followup']['status'] == 'one_round_finished'
+    assert _raw(tmp_path / 'organization.json')['schema_version'] == '1.0'  # a main checkpoint is upgraded
+    reader = Agent2MaterialReader(tmp_path / 'summary.json')
+    assert (Path(reader.delivery['execution_file']).name, Path(reader.delivery['preparation_file']).name) == \
+        ('organization.followup.execution.json', 'organization.followup.preparation.json')
+
+
+def test_a_prior_organization_the_current_model_rejects_is_refused_before_any_write(monkeypatch, tmp_path):
+    e = _stopped_after_save(monkeypatch, tmp_path, 5)
+    _edit(tmp_path / 'organization.json', lambda d: (d.pop('schema_version'), d.pop('content_sha256'),
+                                                     d.update(initial_groups=[])))  # older organizer shape
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
+    with pytest.raises(ArtifactVersionError, match=r"(?s)organization report schema_version '0' cannot be written as "
+                                                   r"'1.0'.*prior-generation keys \['initial_groups'\]"):
+        bridge.finish_followup(e, _raw(tmp_path / 'organization.json'), object(), tmp_path / 'organization.json')
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()} == before
+
+
+def test_a_second_run_organized_into_the_same_output_path_binds_afresh(monkeypatch, tmp_path):
+    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', organizer)
+    monkeypatch.setitem(followup.TOOLS, 'get_publication_by_pmid', lambda **kw: publication(**kw))
+    for run_id in ('first-run', 'second-run'):
+        e = dict(trial_execution(), run_id=run_id)
+        save_execution(e, tmp_path / 'execution.json')
+        report = bridge.organize_execution(e, object(), tmp_path / 'organization.json',
+                                           execution_path=tmp_path / 'execution.json')
+    assert _raw(tmp_path / 'organization.json')['source_run_id'] == 'second-run'
+    (tmp_path / 'summary.json').unlink(missing_ok=True)
+    save_summary(dict(schema_version='1.0', run_id='second-run', question=e['manifest']['original_question'],
+                      status=report['status'], output_dir=str(tmp_path), elapsed_seconds=0.0, stages={},
+                      delivery=dict(execution_file=str((tmp_path / 'execution.json').resolve()),
+                                    analysis_step_ids=[], scope='test',
+                                    organization_file=str((tmp_path / 'organization.json').resolve()),
+                                    material_delivery=report['material_delivery'])), tmp_path / 'summary.json')
+    assert Agent2MaterialReader(tmp_path / 'summary.json').run_id == 'second-run'
 
 
 def _organized(monkeypatch, tmp_path, kind):

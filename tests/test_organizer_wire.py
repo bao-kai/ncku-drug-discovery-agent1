@@ -4,7 +4,7 @@ import re
 import pytest
 from evidence_preparation import prepare_evidence, selection_input
 from evidence_organizer import assemble_organizer_selection
-from organizer_wire import prepare_selection_request, decode_selected_references
+from organizer_wire import ENUMERATED_SETS, prepare_selection_request, decode_selected_references
 from test_lossless_evidence_packet import prepared as compact_prepared
 
 
@@ -109,7 +109,7 @@ def test_wire_omits_grammar_keywords_hosted_nim_rejects_and_python_enforces_doma
         ({**good,'claims':{'Q1':{'E-unknown':True}}},"ClaimReferenceSet keys outside ClaimKey: ['E-unknown']"),
         ({**good,'review_flags':{'Q1':{'need':[dict(evidence_ids={locator:True})]}}},'GapReferenceSet keys outside GapKey'),
         ({**good,'content_annotations':[dict(annotation,evidence_ids={metadata:True})]},'NativeReferenceSet keys outside NativeKey'),
-        ({**good,'content_annotations':[dict(annotation,content_types={'invented':True})]},'ContentTypeSet keys outside ContentTypeKey')]:
+        ({**good,'content_annotations':[dict(annotation,content_types={'invented':True})]},'ContentTypeSet keys outside ContentTypeSet.properties')]:
         with pytest.raises(ValueError,match='Invalid finite selection: '+re.escape(message)):
             decode_selected_references(json.dumps(bad),wire)
 
@@ -124,3 +124,24 @@ def test_unknown_key_reaching_production_path_is_invalid_response_not_success():
     assert 'propertyNames' not in json.dumps(client.chat.completions.create.call_args.kwargs['response_format'])
     assert result['status']=='invalid_response'
     assert "keys outside ClaimKey: ['E-unknown']" in result['error']['message']
+
+
+def test_small_fixed_vocabularies_are_grammar_enumerated_and_still_python_checked():
+    _,_,prepared,_,_,wire=fixture()
+    source=prepared.response_schema['$defs']
+    expected={'ContentTypeSet':source['OrganizerAnnotation']['properties']['content_types']['items']['enum'],
+              'CoverageReferenceSet':next(x for x in source['OrganizerGap']['properties']['coverage_refs']['anyOf']
+                                          if x.get('type')=='array')['items']['enum']}
+    assert set(expected)==set(ENUMERATED_SETS)
+    for name,keys in expected.items():
+        definition=wire['$defs'][name]
+        assert keys and list(definition['properties'])==keys
+        assert all(value=={'const':True} for value in definition['properties'].values())
+        assert definition['additionalProperties'] is False and definition['type']=='object'
+    assert wire['$defs']['ContentTypeSet']['minProperties']==1 and 'minProperties' not in wire['$defs']['CoverageReferenceSet']
+    assert not keywords(wire)&{'propertyNames','not','allOf'}
+    gap=dict(evidence_ids={},coverage_refs={'not-an-option':True})
+    with pytest.raises(ValueError,match=re.escape("CoverageReferenceSet keys outside CoverageReferenceSet.properties: ['not-an-option']")):
+        decode_selected_references(json.dumps({'claims':{},'review_flags':{'Q1':{'need':[gap]}}}),wire)
+    gap['coverage_refs']={expected['CoverageReferenceSet'][0]:True}
+    assert decode_selected_references(json.dumps({'claims':{},'review_flags':{'Q1':{'need':[gap]}}}),wire)['review_flags'][0]['coverage_refs']==expected['CoverageReferenceSet'][:1]

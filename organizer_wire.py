@@ -22,16 +22,18 @@ INSTRUCTION = (
     "not arrays. coverage_refs may remain null or omitted. Empty claims/review_flags are {}. "
     "content_annotations remains an array of distinct interpretations. Keep exact reason text and all "
     "legitimate contexts; do not paraphrase a repeated material need to enumerate it again. "
-    "The allowed keys of each selection object are the values of the $defs entry its description names; "
+    "The allowed keys of each selection object are its listed properties, or else the values of the $defs entry "
+    "its description names; "
     "any other key makes the whole response invalid."
 )
 
-# Selection object -> $defs entry holding its key domain.
-# Hosted NIM grammar (llguidance) rejects propertyNames and not ("Unimplemented keys") -> the wire constrains only the
-# set shape; the domain travels as a plain enum def no grammar keyword references, and decode_selected_references
-# enforces it (model proposes, Python verifies). Do not add propertyNames/not back to the wire.
-KEY_DOMAINS = {'ClaimReferenceSet': 'ClaimKey', 'GapReferenceSet': 'GapKey', 'CoverageReferenceSet': 'CoverageKey',
-               'NativeReferenceSet': 'NativeKey', 'ContentTypeSet': 'ContentTypeKey'}
+# Hosted NIM grammar (llguidance) rejects propertyNames and not ("Unimplemented keys"); do not add them back.
+# Small fixed vocabularies (content types: 4; coverage options: <=63 per saved Q6 packet) -> each allowed key listed
+# under properties + additionalProperties false, so the grammar forbids other keys (2026-12-20 live: E2 as content type).
+ENUMERATED_SETS = ('ContentTypeSet', 'CoverageReferenceSet')
+# Evidence-ID sets (up to ~1700 IDs, listed x3) -> shape only on the wire; key domain is a plain enum def no grammar
+# keyword references, named by the set's description. decode_selected_references checks every set either way.
+KEY_DOMAINS = {'ClaimReferenceSet': 'ClaimKey', 'GapReferenceSet': 'GapKey', 'NativeReferenceSet': 'NativeKey'}
 
 
 def _keys(definitions, definition):
@@ -57,10 +59,14 @@ def prepare_selection_request(messages, schema):
     evidence_ids = definitions["EvidenceId"]["enum"]
     def finite(name,key_schema,minimum=0):
         # Resolve against the source defs before NativeEvidenceId/GapEvidenceId leave the wire.
-        keys=_keys(definitions,key_schema);domain=KEY_DOMAINS[name]
-        definitions[domain]={'$ref':'#/$defs/EvidenceId'} if keys==evidence_ids else {'type':'string','enum':keys}
-        definitions[name]={'type':'object','description':'Keys: values of $defs/'+domain+'.',
-            'additionalProperties':{'const':True} if keys else False,**({'minProperties':minimum} if minimum else {})}
+        keys=_keys(definitions,key_schema);minimum={'minProperties':minimum} if minimum else {}
+        if name in ENUMERATED_SETS:
+            definitions[name]={'type':'object','properties':{key:{'const':True} for key in keys},'additionalProperties':False,**minimum}
+        else:
+            domain=KEY_DOMAINS[name]
+            definitions[domain]={'$ref':'#/$defs/EvidenceId'} if keys==evidence_ids else {'type':'string','enum':keys}
+            definitions[name]={'type':'object','description':'Keys: values of $defs/'+domain+'.',
+                'additionalProperties':{'const':True} if keys else False,**minimum}
         return {'$ref':'#/$defs/'+name}
     claim_set=finite('ClaimReferenceSet',{'$ref':'#/$defs/EvidenceId'},1)
     schema["properties"]["claims"] = {
@@ -106,8 +112,9 @@ def decode_selected_references(text, schema):
     """Reject duplicate keys before parsing loses them, then restore original links."""
     raw = parse_organized_group_json(text, object_pairs_hook=_unique)
     def selected(value,name,minimum=0):
-        # The grammar no longer sees the key domain (KEY_DOMAINS) -> this is its only enforcement.
-        domain=KEY_DOMAINS[name];allowed=_keys(schema['$defs'],schema['$defs'][domain])
+        # Only enforcement for KEY_DOMAINS sets; ENUMERATED_SETS are also grammar-constrained.
+        if name in ENUMERATED_SETS:domain=name+'.properties';allowed=list(schema['$defs'][name]['properties'])
+        else:domain=KEY_DOMAINS[name];allowed=_keys(schema['$defs'],schema['$defs'][domain])
         if not isinstance(value,dict):raise ValueError(f'Invalid finite selection: {name} must be an object')
         unknown=[key for key in value if key not in allowed]
         if unknown:raise ValueError(f'Invalid finite selection: {name} keys outside {domain}: {unknown}')

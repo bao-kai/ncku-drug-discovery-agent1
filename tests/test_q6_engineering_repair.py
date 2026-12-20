@@ -76,7 +76,7 @@ def test_gap_locators_come_from_subject_without_losing_cross_study_claims_or_con
     locators={eid for s in subjects.values() for eid in s['source_evidence_ids']}
     contexts=[eid for eid,u in units.items() if u['json_pointer']=='/protocolSection/descriptionModule']
     assert len(locators)==2 and len(contexts)==2
-    assert set(wire['$defs']['GapEvidenceId']['allOf'][1]['not']['enum'])==locators
+    assert set(wire['$defs']['EvidenceId']['enum'])-set(wire['$defs']['GapKey']['enum'])==locators
     raw=dict(claims={'Q1':{eid:True for eid in locators}},review_flags={'Q1':{'Specific trial material':[
         dict(subject_ref='NCT00000001',evidence_ids={eid:True for eid in contexts})]}})
     decoded=decode_selected_references(json.dumps(raw),wire)
@@ -96,7 +96,7 @@ def test_no_native_study_subject_keeps_original_gap_context_choices():
     e=execution();e['calls']=[e['calls'][4]];p=prepare_execution(e);g=p.groups[0]
     prepared,units=selection_input(p,g,p.research_question)
     _,wire=prepare_selection_request(prepared.messages,prepared.response_schema)
-    assert 'GapEvidenceId' not in wire['$defs']
+    assert wire['$defs']['GapKey']=={'$ref':'#/$defs/EvidenceId'}
     raw=dict(claims={},review_flags={'Q1':{'Specific source detail':[dict(evidence_ids={next(iter(units)):True})]}})
     out=assemble_organizer_selection(decode_selected_references(json.dumps(raw),wire),p,g,units)
     assert out['review_flags'][0]['subject_ref'] is None

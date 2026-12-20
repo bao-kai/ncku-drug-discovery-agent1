@@ -65,7 +65,7 @@ Python 驗證原 run、來源紀錄、pointer、scope 與原生值，建立完�
 
 ## 回查與限制
 
-輸出保留 manifest、完整基本卡、逐筆／逐段狀態、各層綜合、來源 references、實際 request、raw response/partial、usage 原值與去敏錯誤。輸出目錄身分（`manifest.json` `input_hash`）= Agent 2 實際讀取的素材（驗證後 view + run context 的 digest）、問題、scope、模型契約，以及實際送出的抽取／綜合 request（指令全文、schema 與衍生輸入：subject catalog、identities、question context）；來源檔位元組與程式檔不計入，故不改變上述內容的程式修改或檔案重寫不使目錄失效。身分相同的目錄可續跑，已完成卡依完整 cache key、內容 hash 與原文位置再核對後重用；身分不同則在任何寫入或模型呼叫前拒絕，需改寫入新目錄。以舊方案（程式檔雜湊，78bfc52 以前）建立的目錄：若除程式檔雜湊外舊方案本會續跑（同 run、問題、scope、來源檔位元組與契約），manifest 改寫為新身分並記錄 `migrated_from`，以舊 key 存的卡經同樣核對後重用；否則拒絕。舊目錄的 `report.json` 等皆仍可讀。歷史執行目錄不覆寫。
+輸出保留 manifest、完整基本卡、逐筆／逐段狀態、各層綜合、來源 references、實際 request、raw response/partial、usage 原值與去敏錯誤。輸出目錄身分（`manifest.json` `input_hash`）= Agent 2 實際讀取的素材（驗證後 view + run context 的 digest）、問題、scope、模型契約，以及實際送出的抽取／綜合 request（指令全文、schema 與衍生輸入：subject catalog、identities、question context）；來源檔位元組與程式檔不計入，故不改變上述內容的程式修改或檔案重寫不使目錄失效。身分相同的目錄可續跑，已完成卡依完整 cache key、內容 hash 與原文位置再核對後重用；身分不同則在任何寫入或模型呼叫前拒絕，需改寫入新目錄。以舊方案（程式檔雜湊，78bfc52 以前）建立的目錄：若除程式檔雜湊外舊方案本會續跑（同 run、問題、scope、來源檔位元組與契約），且目錄內保存的每個抽取 `request.json`（系統指令、模型參數、共用 payload：subject catalog、identities、question context 等，批次文字單元除外）與目前程式會送出的相同（程式檔雜湊無法證明未知版本的行為，保存的 request 可以；有抽取卡卻無 request 亦拒絕），manifest 改寫為新身分並記錄 `migrated_from`，以舊 key 存的卡經同樣核對後重用；否則拒絕。舊目錄的 `report.json` 等皆仍可讀。歷史執行目錄不覆寫。
 
 DOI/PMID/NCT 只建立可確認的同來源識別碼關聯；保留每份報告與版本，不合併、不刪列，也不據此宣稱獨立研究數。父基因背景不變為異構型證據，未綁定仍未綁定。
 

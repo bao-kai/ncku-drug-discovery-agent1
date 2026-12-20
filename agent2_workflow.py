@@ -7,7 +7,7 @@ import json
 from agent2_nim import NimAgent2Adapter,CapacityError,Agent2ModelError,digest,save
 from agent2_evidence import (Extraction,Synthesis,native_card,source_links,validate_extraction,exact_findings,fact_index,fact_items)
 from evidence_models import resolve_json_pointer
-from run_records import error_record
+from run_records import error_record,same_json
 from schemas import Agent2RequestDraft,EvidenceRequest
 from stage_artifacts import Agent2Report,save_agent2_report
 from agent2_scope import scope_catalog,validate_claims,citation_links
@@ -230,17 +230,31 @@ class Agent2EvidenceWorkflow:
         self.readback_outcomes=outcomes
         return nodes
 
-    def _main_scheme_hash(self,saved,reader,source_files):
-        """input_hash of a dir written by the code-file-hash scheme (78bfc52 and before) when that scheme would resume it,
-        code-file hashes aside: same run, question, scope, source file bytes and contracts as it computed them. None else.
-        Its cards stay keyed by that hash; each is re-verified against the current card and original text on reuse."""
+    def _main_scheme_hash(self,saved,reader,source_files,out):
+        """input_hash of a dir written by the code-file-hash scheme (78bfc52 and before) when its cards provably came from
+        the extraction requests this code sends now; None else (refused, as that scheme refuses another build).
+        Needs: same run, question, scope, source file bytes and contracts as that scheme computed them, and every saved
+        extraction request (system text, model, parameters, every shared payload key: subject catalog, identities, question
+        context, ...) equal to the current one apart from its batch text units. The saved code-file hashes prove nothing
+        about an unknown build; the saved requests do. Cards stay keyed by the old hash and are re-verified on reuse."""
         if 'implementation_hashes' not in saved:return None
         sources={k:dict(path=p,sha256=hashlib.sha256(Path(p).read_bytes()).hexdigest())
                  for k,p in source_files.items() if p and Path(p).is_file()}
         main=dict(source_run_id=reader.run_id,question=self.view['original_question'],scope=self.view['scope'],sources=sources,
             model_contract=self.adapter.contract,extraction_contract=digest(self.adapter.request('extract',{},Extraction)),
             synthesis_contract=Synthesis.model_json_schema(),implementation_hashes=saved['implementation_hashes'])
-        return saved['input_hash'] if digest(main)==saved['input_hash'] else None
+        if digest(main)!=saved['input_hash']:return None
+        current=self.adapter.request('extract',self._payload(),Extraction)
+        shared=json.loads(current['messages'][1]['content'])
+        def sent_now(request):
+            payload=json.loads(request['messages'][1]['content'])
+            return (same_json(request['messages'][0],current['messages'][0])
+                    and same_json({k:v for k,v in request.items() if k!='messages'},{k:v for k,v in current.items() if k!='messages'})
+                    and all(k in payload and same_json(payload[k],v) for k,v in shared.items()))
+        requests=[json.loads(f.read_text(encoding='utf8')) for f in out.glob('run_*/model_calls/*_extract/request.json')]
+        extracted=any(json.loads(f.read_text(encoding='utf8')).get('unit_states') for f in (out/'completed_cards').glob('*.json'))
+        if (extracted and not requests) or not all(sent_now(r) for r in requests):return None
+        return saved['input_hash']
 
     def run(self,reader,output_dir,**scope):
         self.next_field=1
@@ -274,7 +288,7 @@ class Agent2EvidenceWorkflow:
         saved=json.loads(manifest_path.read_text(encoding='utf8')) if manifest_path.exists() else None
         legacy=saved.get('migrated_from') if saved and saved['input_hash']==fingerprint else None
         if saved and saved['input_hash']!=fingerprint:
-            legacy=self._main_scheme_hash(saved,reader,source_files)
+            legacy=self._main_scheme_hash(saved,reader,source_files,out)
             if legacy is None:
                 raise ValueError('Output directory belongs to an incompatible material view/question/scope/model contract; '
                                  'write this run to a new output directory')

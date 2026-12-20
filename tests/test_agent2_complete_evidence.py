@@ -431,9 +431,10 @@ def test_output_dir_identity_binds_derived_inputs_and_prompt_text(material_run,t
     with pytest.raises(ValueError,match='incompatible'):runner(NIM()).run(Agent2MaterialReader(material_run),out)
 
 
-def _main_scheme_dir(reader,adapter,done,directory,question=None):
+def _main_scheme_dir(reader,adapter,done,directory,question=None,sent=lambda payload:None):
     """Dir as 78bfc52's Agent2EvidenceWorkflow.run left it when stopped before synthesis: manifest with code-file hashes,
-    completed cards keyed by its input_hash, an interrupted run_001. Cards transplanted from a completed run `done`."""
+    completed cards keyed by its input_hash, an interrupted run_001 with the extraction requests it sent. Cards and
+    requests transplanted from a completed run `done`; `sent` edits each request payload (what that build sent)."""
     import hashlib
     from agent2_nim import digest
     view=reader.select()
@@ -445,6 +446,11 @@ def _main_scheme_dir(reader,adapter,done,directory,question=None):
         synthesis_contract=Synthesis.model_json_schema(),implementation_hashes={'agent2_workflow.py':'0'*64})
     old=digest(manifest)
     (directory/'completed_cards').mkdir(parents=True);(directory/'run_001'/'cards').mkdir(parents=True)
+    for request_file in (done/'run_001'/'model_calls').glob('*_extract/request.json'):
+        request=json.loads(request_file.read_text(encoding='utf-8'));payload=json.loads(request['messages'][1]['content'])
+        sent(payload);request['messages'][1]['content']=json.dumps(payload,ensure_ascii=False,separators=(',',':'))
+        target=directory/'run_001'/'model_calls'/request_file.parent.name;target.mkdir(parents=True)
+        (target/'request.json').write_text(json.dumps(request,ensure_ascii=False,indent=2),encoding='utf-8')
     (directory/'manifest.json').write_text(json.dumps(dict(input_hash=old,**manifest)),encoding='utf-8')
     done_cards={c['card']['record_id']:c for c in (json.loads(p.read_text(encoding='utf-8')) for p in (done/'completed_cards').glob('*.json'))}
     for i,sid in enumerate(view['materials']):
@@ -465,3 +471,11 @@ def test_a_dir_interrupted_under_the_code_file_hash_scheme_resumes_with_its_card
     # What that scheme refused stays refused: here a different question.
     _main_scheme_dir(reader,runner(NIM()).adapter,tmp_path/'done',tmp_path/'other',question='different question')
     with pytest.raises(ValueError,match='incompatible'):runner(NIM()).run(Agent2MaterialReader(material_run),tmp_path/'other')
+    # A build whose extraction sent another subject catalog (same source files, contracts and code-file hash claims):
+    # its cards are not provably from today's requests -> refused before any write, as 78bfc52 refuses another build.
+    assert [*(tmp_path/'done/run_001/model_calls').glob('*_extract/request.json')]
+    def fewer_subjects(payload):payload['subject_catalog'].pop(next(iter(payload['subject_catalog'])))
+    _main_scheme_dir(reader,runner(NIM()).adapter,tmp_path/'done',tmp_path/'build',sent=fewer_subjects)
+    client=NIM()
+    with pytest.raises(ValueError,match='incompatible'):runner(client).run(Agent2MaterialReader(material_run),tmp_path/'build')
+    assert not client.requests and not (tmp_path/'build/run_002').exists()

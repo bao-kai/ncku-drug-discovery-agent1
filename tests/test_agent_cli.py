@@ -1,4 +1,8 @@
 import json
+import os
+from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -53,3 +57,26 @@ def test_agent2_loader_rejects_wrong_producer(tmp_path):
     )
     with pytest.raises(Agent1EvidenceInputError):
         load_agent1_evidence(str(path))
+
+
+LEGACY = {'langchain', 'langgraph', 'agent1', 'agent2', 'evidence_synthesizer', 'evidence_pipeline', 'expert_review',
+          'model_factory', 'natural_language_planner', 'planner_acceptance', 'research_planner', 'staged_planner',
+          'query_opentargets', 'tools', 'schemas'}
+_HELP = """
+import sys
+import agent
+sys.argv = ['agent.py', '--help']
+try:
+    agent.main()
+except SystemExit:
+    pass
+print('LOADED:' + ' '.join(sorted(m for m in sys.modules if m.split('.')[0] in %r)))
+"""
+
+
+def test_help_imports_no_legacy_generation():
+    """Legacy modules load only when their command runs (manager decision D1=c)."""
+    result = subprocess.run([sys.executable, '-c', _HELP % LEGACY], cwd=Path(__file__).parents[1], capture_output=True,
+                            text=True, check=True, env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
+    assert 'run-query' in result.stdout
+    assert result.stdout.splitlines()[-1] == 'LOADED:'

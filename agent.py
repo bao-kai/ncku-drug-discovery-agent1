@@ -1,4 +1,9 @@
-"""CLI entry point for the preserved assistant and new evidence pipeline."""
+"""CLI entry point for the preserved assistant and new evidence pipeline.
+
+Each command imports its own modules inside its handler -> a legacy generation (LangChain, agent1/agent2, v1 planners)
+loads only when its command runs, and a broken legacy import cannot break run-query / organize-evidence.
+Annotations are strings (`from __future__ import annotations`), so the types they name need no import here.
+"""
 
 from __future__ import annotations
 
@@ -9,41 +14,10 @@ from pathlib import Path
 
 from pydantic import ValidationError
 from dotenv import load_dotenv
-from langchain.agents import create_agent
-from langchain_core.tools import tool
 from rich.console import Console
 from rich.markdown import Markdown
 from uuid import uuid4
 from datetime import datetime, timezone
-
-from agent1 import (
-    BioinformaticsEvidenceAgent,
-    package_agent1_output,
-    package_discovery_output,
-)
-from agent2 import TargetEvidenceInterpreterAgent
-from evidence_synthesizer import EvidenceSynthesizerSubAgent
-from evidence_pipeline import pipeline_as_json
-from expert_review import build_expert_review_view
-from model_factory import get_chat_model
-from natural_language_planner import (
-    NaturalLanguagePlannerError,
-    NaturalLanguageResearchPlanner,
-    PlannerRunReport,
-)
-from planner_acceptance import load_acceptance_cases
-from schemas import (
-    Agent1RunOutput,
-    DiseaseDiscoveryInput,
-    DiseaseTargetEvidence,
-    DiseaseTargetInput,
-    PlannedExecutionOutput,
-    QueryManifestV2,
-)
-from research_planner import Agent1ResearchPlanner, ResearchPlannerError
-from staged_planner import StagedNaturalLanguagePlanner, StagedPlannerReport
-from query_opentargets import EntityResolutionError
-from tools import DISEASE_TARGET_TOOLS, DRUG_PROPERTY_TOOLS
 
 
 load_dotenv()
@@ -77,6 +51,10 @@ database results or present the output as clinical advice.
 
 
 def build_supervisor():
+    from langchain.agents import create_agent
+    from langchain_core.tools import tool
+    from model_factory import get_chat_model
+    from tools import DISEASE_TARGET_TOOLS, DRUG_PROPERTY_TOOLS
     model = get_chat_model()
     disease_agent = create_agent(
         model=model,
@@ -129,6 +107,10 @@ def run_agent1_as_json(
     with_synthesizer: bool = False,
 ) -> str:
     """Run Agent 1 alone and return its stable evidence JSON."""
+    from agent1 import BioinformaticsEvidenceAgent, package_agent1_output
+    from evidence_synthesizer import EvidenceSynthesizerSubAgent
+    from expert_review import build_expert_review_view
+    from schemas import DiseaseTargetInput
     request = DiseaseTargetInput(disease=disease, target=target)
     evidence = BioinformaticsEvidenceAgent().run(
         request, max_evidence_records=max_evidence_records
@@ -146,13 +128,16 @@ def run_agent1_as_json(
 
 def run_target_discovery_as_json(disease: str, top_n: int = 10) -> str:
     """Run deterministic disease-only target discovery without Ollama."""
-    request = DiseaseDiscoveryInput(disease=disease, top_n=top_n)
+    from agent1 import BioinformaticsEvidenceAgent, package_discovery_output
+    from schemas import DiseaseDiscoveryInput
+    request =DiseaseDiscoveryInput(disease=disease, top_n=top_n)
     result = BioinformaticsEvidenceAgent().discover_targets(request)
     return package_discovery_output(result).model_dump_json(indent=2)
 
 
 def load_agent1_evidence(path: str) -> DiseaseTargetEvidence:
     """Strictly validate metadata and evidence from a completed Agent 1 run."""
+    from schemas import Agent1RunOutput
     evidence_path = Path(path)
     if not evidence_path.is_file():
         raise Agent1EvidenceInputError(
@@ -177,7 +162,8 @@ def load_agent1_evidence(path: str) -> DiseaseTargetEvidence:
 
 def run_agent2_as_json(evidence_path: str) -> str:
     """Run Agent 2 alone using evidence previously produced by Agent 1."""
-    evidence = load_agent1_evidence(evidence_path)
+    from agent2 import TargetEvidenceInterpreterAgent
+    evidence =load_agent1_evidence(evidence_path)
     interpretation = TargetEvidenceInterpreterAgent().run(evidence)
     return interpretation.model_dump_json(indent=2)
 
@@ -235,6 +221,7 @@ def run_research_plan_as_json(
     disease_id: str | None = None,
     target_id: str | None = None,
 ) -> str:
+    from research_planner import Agent1ResearchPlanner
     plan = Agent1ResearchPlanner().run(
         disease, target, top_n, disease_id, target_id
     )
@@ -250,6 +237,8 @@ def run_natural_language_plan_with_report(
     resume_source: str | None = None,
 ) -> PlannerRunReport:
     """Create and diagnose a blind QueryManifestV2 run without retrieval."""
+    from natural_language_planner import NaturalLanguageResearchPlanner
+    from planner_acceptance import load_acceptance_cases
     acceptance_case = None
     if acceptance_case_id:
         fixture = Path(__file__).parent / "tests" / "fixtures" / "planner_acceptance_cases.json"
@@ -275,6 +264,7 @@ def run_natural_language_plan_as_json(
     question: str,
     acceptance_case_id: str | None = None,
 ) -> str:
+    from natural_language_planner import NaturalLanguagePlannerError
     report = run_natural_language_plan_with_report(question, acceptance_case_id)
     if report.final_plan is None:
         raise NaturalLanguagePlannerError(
@@ -289,6 +279,8 @@ def run_staged_plan_with_report(
     checkpoint_path: str | Path | None = None,
 ) -> StagedPlannerReport:
     """Run the reversible staged strategy/table-matching experiment."""
+    from planner_acceptance import load_acceptance_cases
+    from staged_planner import StagedNaturalLanguagePlanner
     acceptance_case = None
     if acceptance_case_id:
         fixture = Path(__file__).parent / "tests" / "fixtures" / "planner_acceptance_cases.json"
@@ -314,6 +306,8 @@ def run_planned_agent1_as_json(
     disease_id: str | None = None,
     target_id: str | None = None,
 ) -> str:
+    from research_planner import Agent1ResearchPlanner
+    from schemas import PlannedExecutionOutput
     plan = Agent1ResearchPlanner().run(
         disease, target, top_n, disease_id, target_id
     )
@@ -505,6 +499,7 @@ def main() -> None:
         return
     if args.command == "execute-plan":
         from plan_execution import PlanExecutor
+        from schemas import QueryManifestV2
         if Path(args.plan).resolve() == Path(args.output).resolve():
             raise ValueError("Plan and execution report must use different files")
         plan = QueryManifestV2.model_validate_json(Path(args.plan).read_text(encoding="utf-8"))
@@ -541,6 +536,7 @@ def main() -> None:
             raise SystemExit(1)
         return
     if args.command == "plan-query":
+        from natural_language_planner import PlannerRunReport
         try:
             checkpoint_path = (
                 Path(args.output).with_suffix(".report.json")
@@ -608,6 +604,8 @@ def main() -> None:
             raise SystemExit(1)
         return
     if args.command in {"plan", "agent1-planned"}:
+        from query_opentargets import EntityResolutionError
+        from research_planner import ResearchPlannerError
         try:
             content = (
                 run_research_plan_as_json(
@@ -674,6 +672,7 @@ def main() -> None:
         emit_json(content, args.output)
         return
     if args.command == "evidence":
+        from evidence_pipeline import pipeline_as_json
         emit_json(pipeline_as_json(args.disease, args.target), args.output)
         return
     if args.command == "chat":

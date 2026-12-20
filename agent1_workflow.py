@@ -130,9 +130,11 @@ def run_query(question, client, output_dir, *, acceptance_case=None,
         # Persist the original workflow status even when diagnosis itself fails.
         try:
             save_summary(summary, output_dir/'summary.json')
-        except (OSError, ValueError):
+        except OSError:
+            pass  # best effort, as main: the status checkpoint is saved; never replace the original exception
+        except ValueError:
             if exception is None:
-                raise
+                raise  # summary fails its own model: writer bug
             # Do not replace the original exception with an output-write error.
 
     try:

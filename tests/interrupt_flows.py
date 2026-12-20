@@ -1,17 +1,19 @@
 """Agent 1 writer flows hard-stopped after any file write; shared by test_interrupt_matrix and the 6206aad fixture run.
 
-Imports nothing from stage_artifacts, so the same code runs against 6206aad (writer 'main') and HEAD (writer 'head').
-Every writer of both revisions writes through Path.write_text: a hard stop after the k-th write of a flow's last phase
-is a BaseException raised from it, which no `except Exception` error path catches. Organizer, PMID tool, diagnosis and
-NIM client are mocked; no network.
+Imports nothing from stage_artifacts at module level, so the same code runs against 6206aad (writer 'main') and HEAD
+(writer 'head'). The real agent1_workflow._run_query runs every flow; planner, executor, Organizer, PMID tool, diagnosis
+and NIM client are mocked; no network. Every writer of both revisions writes through Path.write_text: a hard stop after
+the k-th write of a flow's last phase is a BaseException raised from it, which no `except Exception` path catches.
 """
 import contextlib
 import hashlib
 import json
 import os
 import sys
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import agent
@@ -24,11 +26,18 @@ from test_automatic_followup import organizer, publication, trial_execution
 
 # flow -> (setup failure or None, last phase); the setup run's caught error saves a workflow_error summary.
 FLOWS = {
-    'initial': (None, 'run_query'),  # run_query from the execution write on
+    'initial': (None, 'run_query'),  # run_query from its first write (summary) on
     'a': ('first_organizer_call', 'organize_evidence'),  # Organizer fails, then organize-evidence in place
     'b': ('execute_followups', 'finish_followup'),  # follow-up execution raises after save 3, then the retry
     'c': (None, 'organize_evidence'),  # finished follow-up run re-organized in place
     'd': ('after_save_5', 'finish_followup'),  # caught error after the follow-up preparation save, then the retry
+}
+# PMID 456 follow-up tool behaviour, the same on every attempt; 'success' = publication fixture.
+PMID = {
+    'success': lambda **kw: publication(**kw),
+    'timeout': lambda **kw: (_ for _ in ()).throw(TimeoutError('read timed out')),
+    'not_found': lambda pmid: dict(source='europe_pmc', source_url=f'https://example.org/{pmid}', record_id=pmid,
+                                   status='not_found', retrieved_at='2026-11-08T00:00:00+00:00', raw_record=None),
 }
 
 
@@ -53,34 +62,34 @@ def _raising(message):
     return fail
 
 
-def _body(e, writer):
-    """agent1_workflow._run_query from the execution write on, with each revision's own summary/execution writer."""
+def _execution_writer(writer):
     if writer == 'head':
-        from stage_artifacts import save_execution, save_summary
-    else:
-        def save_execution(document, path):
-            Path(path).write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding='utf-8')
-        save_summary = save_execution
+        from stage_artifacts import save_execution
+        return save_execution
 
-    def body(question, client, output_dir, **kwargs):
-        output_dir.mkdir(parents=True)
-        save_execution(e, output_dir / 'execution.json')
-        summary = {'question': question, 'status': 'running', 'stages': {}, 'output_dir': str(output_dir.resolve()),
-                   'run_id': e['run_id'], 'elapsed_seconds': 0.0}
-        if writer == 'head':
-            summary = {'schema_version': '1.0', **summary}
-        summary['delivery'] = {'execution_file': str((output_dir / 'execution.json').resolve()),
-                               'analysis_step_ids': [], 'scope': 'test'}
-        save_summary(summary, output_dir / 'summary.json')
-        result = workflow.organize_execution(e, client, output_dir / 'organization.json',
-                                             execution_path=output_dir / 'execution.json')
-        summary['status'] = result['status']
-        summary['delivery']['organization_file'] = str((output_dir / 'organization.json').resolve())
-        if result.get('material_delivery'):
-            summary['delivery']['material_delivery'] = result['material_delivery']
-        save_summary(summary, output_dir / 'summary.json')
-        return summary
-    return body
+    def save_execution(document, path):  # 6206aad's PlanExecutor save
+        Path(path).write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding='utf-8')
+    return save_execution
+
+
+def _agent1(e, writer):
+    """Patches for the real _run_query: uuid4 -> e's run id; planner = one checkpoint write, then e's Plan accepted
+    (no model call); executor = one save of e (its 'running' checkpoints precede any summary delivery)."""
+    save_execution = _execution_writer(writer)
+    plan = SimpleNamespace(model_dump_json=lambda indent=None: json.dumps(e['manifest'], indent=indent))
+
+    def run_with_report(question, *, checkpoint_path, **kwargs):
+        Path(checkpoint_path).write_text(json.dumps({'status': 'accepted'}), encoding='utf-8')
+        return SimpleNamespace(status='accepted', execution_checked=True, total_duration_seconds=0.0, attempts=[],
+                               final_plan=plan)
+
+    def run(final_plan, output_path, *, run_id, **kwargs):
+        document = dict(deepcopy(e), run_id=run_id)
+        save_execution(document, output_path)
+        return document
+    return [(workflow, 'uuid4', lambda: e['run_id']),
+            (workflow, 'NaturalLanguageResearchPlanner', lambda **kw: SimpleNamespace(run_with_report=run_with_report)),
+            (workflow, 'PlanExecutor', lambda: SimpleNamespace(run=run))]
 
 
 def _setup_failure(stack, failure):
@@ -102,19 +111,22 @@ def _setup_failure(stack, failure):
         stack.enter_context(mock.patch.object(Path, 'write_text', failing))
 
 
-def generate(flow, clock, stop, root, writer):
-    """Writes the run `root/run` of `flow` with follow-up clock 'fixed' or 'ticking'; `stop`: None = last phase runs
-    to completion, k = hard stop right after its k-th file write (0 = not started). Returns the phase's write count."""
+def generate(flow, clock, stop, root, writer, pmid='success'):
+    """Writes the run `root/run` of `flow` with follow-up clock 'fixed' or 'ticking' and PMID tool behaviour `pmid`;
+    `stop`: None = last phase runs to completion, k = hard stop right after its k-th file write (0 = not started).
+    Returns the phase's write count."""
     failure, phase = FLOWS[flow]
     e, run = trial_execution(), Path(root) / 'run'
+    e['steps'] = [dict(s, operation='search_trials') for s in e['steps']]  # as PlanExecutor saves steps
     question = e['manifest']['original_question']
     with contextlib.ExitStack() as stack:
         enter = stack.enter_context
         enter(mock.patch.object(evidence_organizer, 'stream_nim_completion', organizer))
-        enter(mock.patch.dict(followup.TOOLS, {'get_publication_by_pmid': lambda **kw: publication(**kw)}))
+        enter(mock.patch.dict(followup.TOOLS, {'get_publication_by_pmid': PMID[pmid]}))
         enter(mock.patch.object(followup, 'datetime', _clock(clock)))
         enter(mock.patch.object(workflow, 'diagnose_failure', lambda *a: {'status': 'not_called', 'adopted': False}))
-        enter(mock.patch.object(workflow, '_run_query', _body(e, writer)))
+        for target, name, value in _agent1(e, writer):
+            enter(mock.patch.object(target, name, value))
         enter(mock.patch.object(model_roles, 'nim_client', lambda roles, key: contextlib.nullcontext(object())))
         enter(mock.patch.dict(os.environ, {'NVIDIA_API_KEY': 'test-key'}))
         if phase != 'run_query':
@@ -165,14 +177,11 @@ def outcome(summary_path):
 
 
 def as_main_wrote(run):
-    """6206aad's writer output from HEAD's: no schema_version, no content hashes (checked against a real 6206aad run)."""
+    """6206aad's writer output from HEAD's: no schema_version (checked against a real 6206aad run)."""
     for name in ('summary.json', 'organization.json'):
         path = Path(run) / name
         if not path.is_file():
             continue
         data = json.loads(path.read_text(encoding='utf-8'))
         data.pop('schema_version', None)
-        data.pop('content_sha256', None)
-        if isinstance(data.get('delivery'), dict):
-            data['delivery'].pop('content_sha256', None)
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')

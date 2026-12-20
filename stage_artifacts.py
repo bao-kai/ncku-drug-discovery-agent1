@@ -11,7 +11,6 @@ anything else -> ArtifactVersionError naming file, found and supported versions.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from dataclasses import dataclass
@@ -98,16 +97,8 @@ def _validate(cls, raw, source):
     return model
 
 
-def _parse(cls, data: bytes, source):
-    return _validate(cls, json.loads(data.decode('utf-8')), str(source))
-
-
 def _load(cls, path):
-    return _parse(cls, Path(path).read_bytes(), path)
-
-
-def _sha256(data: bytes):
-    return hashlib.sha256(data).hexdigest()
+    return _validate(cls, json.loads(Path(path).read_bytes().decode('utf-8')), str(path))
 
 
 def _encoded(cls, document, path):
@@ -129,17 +120,6 @@ def _unchanged(raw, source):
     return raw
 
 
-class LinkedContent(_Model):
-    """SHA256 of the raw bytes of each execution an artifact links, computed in the save that publishes the link.
-    An artifact binds only files whose writer re-saves it: summary (run-query writer) = execution; organization
-    (Organizer) = execution, followup_execution. Preparations carry no hash: derived data, never read as content;
-    Agent2MaterialReader recomputes them from the execution (a hash would only add a stale window between the
-    preparation write and the organization save)."""
-    NULLABLE = frozenset()
-    execution: str | None = None  # summary delivery.execution_file / organization source_execution_file
-    followup_execution: str | None = None  # organization followup.execution_file
-
-
 def _anchored(path, directory):
     """Absolute path of a link an artifact saved in `directory` names; never resolved against this process's cwd.
     An absolute link stays as recorded (no symlink/junction resolution). The only relative links any writer recorded
@@ -149,20 +129,6 @@ def _anchored(path, directory):
         return None
     path = Path(path)
     return str(path) if path.is_absolute() else str(Path(directory) / path.name)
-
-
-def _save_bound(cls, document, path):
-    """Records the SHA256 of every file the document links, read in the save that publishes the links: each save
-    rebinds the files as they are now (retry, re-organization in place, a second run at the same path).
-    Guards against accidental mismatch at load (stale, partial, other-run file), not forgery: whoever can write the
-    files can rewrite the unkeyed hashes too."""
-    document = document.document() if isinstance(document, BaseModel) else document
-    holder = cls.content_holder(document) if isinstance(document, dict) else None
-    if holder is not None:
-        directory = os.path.dirname(os.path.abspath(path))
-        holder['content_sha256'] = {role: _sha256(Path(p).read_bytes())
-                                    for role, p in cls.links(document, directory).items()}
-    return _save(cls, document, path)
 
 
 # --- Execution report: PlanExecutor.run, automatic_followup.execute_followups (augmented copy) ---
@@ -250,7 +216,8 @@ def save_execution(document, path):
 # --- Organization report: execution_organization.organize_execution / finish_followup ---
 
 class MaterialDelivery(_Model):
-    """execution_organization.native_material_delivery; summary and organization carry the same entry."""
+    """execution_organization.native_material_delivery; summary and organization each carry one (a retry can leave
+    them different; load_linked_run picks as 6206aad did)."""
     producer: Literal['python']
     source_run_id: str
     basic_records: list[dict[str, Any]] | None = None  # absent in deliveries before 2026-11-29 (reader recomputes)
@@ -267,14 +234,14 @@ class MaterialDelivery(_Model):
 
 class OrganizationReport(_Artifact):
     """'1.0' from 2026-12-20; unversioned = prior generations (fields added over time, `initial_*` re-organization
-    keys) -> read through the identity adapter, never written."""
+    keys) -> read through the identity adapter; written only by a retry that continues a legacy run (save_organization)."""
     KIND: ClassVar[str] = 'organization report'
     PRIOR = {None: _unchanged}
     REQUIRED = frozenset({
         'schema_version', 'research_question', 'prepared_input_file', 'source_execution_file', 'source_integrity',
         'execution_status', 'groups', 'source_collections', 'execution_calls', 'execution_coverage', 'limitations',
         'material_delivery', 'target_selection_results', 'target_identity_inventory', 'assessed_filters',
-        'plan_material_status', 'material_requirements', 'content_sha256'})
+        'plan_material_status', 'material_requirements'})
     PRIOR_ONLY = frozenset({'initial_groups', 'initial_prepared_input_file', 'initial_source_execution_file'})
     NULLABLE = frozenset({'source_execution_file'})  # organize_execution without execution_path
     schema_version: Literal['1.0'] | None = None
@@ -304,26 +271,13 @@ class OrganizationReport(_Artifact):
     initial_groups: list[dict[str, Any]] | None = None
     initial_prepared_input_file: str | None = None
     initial_source_execution_file: str | None = None
-    content_sha256: LinkedContent | None = None  # each checkpoint binds the files it links (save_organization)
-
-    @staticmethod
-    def links(document, directory) -> dict:
-        """LinkedContent role -> absolute path (anchored on the report's `directory`) of every execution the report
-        links."""
-        links = {'execution': document.get('source_execution_file'),
-                 'followup_execution': (document.get('followup') or {}).get('execution_file')}
-        return {role: _anchored(p, directory) for role, p in links.items() if p}
-
-    @staticmethod
-    def content_holder(document):
-        return document
 
 
 def upgrade_organization(report):
     """Once, before a finish_followup retry writes anything: an unversioned report (checkpoint saved before 1.0) that
     validates as 1.0 becomes current in place; any other stays legacy for the whole retry (as main wrote it)."""
     if 'schema_version' not in report:
-        candidate = dict(report, schema_version=OrganizationReport.CURRENT, content_sha256={})  # hashes: next save
+        candidate = dict(report, schema_version=OrganizationReport.CURRENT)
         try:
             OrganizationReport.model_validate(candidate, context={'current': True})
         except ValidationError:
@@ -337,15 +291,14 @@ def load_organization(path) -> OrganizationReport:
 
 
 def save_organization(document, path):
-    """Current report: binds the linked files at every checkpoint, so a checkpoint read while the summary still binds
-    the execution alone stands on its own. Unversioned (legacy run continued by a retry, see upgrade_organization):
-    must be a loadable prior shape; written unversioned without hashes, as main did."""
+    """Current report as 1.0. Unversioned (legacy run continued by a retry, see upgrade_organization): must be a
+    loadable prior shape; written unversioned, as main did."""
     document = document.document() if isinstance(document, BaseModel) else document
     if isinstance(document, dict) and 'schema_version' not in document:  # only an absent key is the prior version
         _validate(OrganizationReport, document, str(path))
         Path(path).write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding='utf-8')
         return document
-    return _save_bound(OrganizationReport, document, path)
+    return _save(OrganizationReport, document, path)
 
 
 # --- Run summary: agent1_workflow._run_query, patched by run_query on error ---
@@ -383,8 +336,7 @@ class SummaryStages(_Model):
 
 
 class SummaryDelivery(_Model):
-    # Main's sparse test summary lacks the first three; content binding is new in 1.0.
-    REQUIRED = frozenset({'execution_file', 'analysis_step_ids', 'scope', 'content_sha256'})
+    REQUIRED = frozenset({'execution_file', 'analysis_step_ids', 'scope'})  # main's sparse test summary lacks them
     NULLABLE = frozenset()
     execution_file: str | None = None
     analysis_step_ids: list[str] | None = None
@@ -392,7 +344,6 @@ class SummaryDelivery(_Model):
     organization_file: str | None = None
     material_delivery: MaterialDelivery | None = None
     answer_file: str | None = None
-    content_sha256: LinkedContent | None = None
 
 
 def _prior_summary(raw, source):
@@ -424,26 +375,13 @@ class RunSummary(_Artifact):
     original_error: dict[str, Any] | None = None
     diagnosis: dict[str, Any] | None = None
 
-    @staticmethod
-    def links(document, directory) -> dict:
-        """LinkedContent role -> absolute path (anchored on the summary's `directory`) of the base execution, the only
-        file the summary binds: the Organizer rewrites the follow-up execution (organize-evidence in place,
-        finish_followup retry) without re-saving the summary, so the organization binds it."""
-        execution = _anchored(((document.get('delivery') or {}).get('execution_file')), directory)
-        return {'execution': execution} if execution else {}
-
-    @staticmethod
-    def content_holder(document):
-        return document['delivery'] if isinstance(document.get('delivery'), dict) else None
-
 
 def load_summary(path) -> RunSummary:
     return _load(RunSummary, path)
 
 
 def save_summary(document, path):
-    """Binds the delivery's linked files by content: a delivery rewritten after a follow-up gets its new hashes."""
-    return _save_bound(RunSummary, document, path)
+    return _save(RunSummary, document, path)
 
 
 # --- Agent 2 report: agent2_workflow.Agent2EvidenceWorkflow.run ---
@@ -496,10 +434,10 @@ def save_agent2_report(document, path):
 
 @dataclass(frozen=True)
 class LinkedRun:
-    """summary.json resolved to the (execution, preparation) pair Agent 2 reads; run identity and hashes checked.
+    """summary.json resolved to the (execution, preparation) pair Agent 2 reads; run identity checked.
 
-    Pair = 6206aad's Agent2MaterialReader rule; native values of the preparation are checked by the consumer against
-    a recompute (Agent2MaterialReader); here: versions, run ids, question, question context, content hashes.
+    Pair = 6206aad's Agent2MaterialReader rule. Integrity within a run = run/question binding (here: versions, run ids,
+    question, question context) + the consumer's recompute of the preparation from the execution (Agent2MaterialReader).
     """
     summary_path: Path
     summary: RunSummary
@@ -509,48 +447,7 @@ class LinkedRun:
     execution_path: str | None  # material_delivery.execution_file, else the summary's delivery.execution_file
     execution: dict  # validated document of execution_path; {} when it is not saved
     preparation_path: str | None
-    preparation: dict | None  # raw JSON of preparation_path, parsed from the bytes checked here; None when not saved
-
-
-class _Snapshot:
-    """Each file read once: parsed and hashed from the same bytes, so no edit lands between the two."""
-
-    def __init__(self):
-        self._bytes = {}
-
-    def read(self, path):
-        for seen, data in self._bytes.items():
-            if _same_file(seen, path):
-                return data
-        self._bytes[path] = Path(path).read_bytes()
-        return self._bytes[path]
-
-    def load(self, cls, path):
-        return _parse(cls, self.read(path), path)
-
-    def json(self, path):
-        return json.loads(self.read(path).decode('utf-8'))
-
-    def sha256(self, path):
-        return _sha256(self.read(path))
-
-
-def _identity(path):
-    """Lexical (abspath + normcase), never realpath: a junction/symlink in a path stays as its writer recorded it."""
-    return os.path.normcase(os.path.abspath(path))  # Windows: case- and separator-insensitive
-
-
-def _same_file(a, b):
-    """Every comparison of two linked paths: lexical equality, or the same existing file (os.path.samefile: device +
-    file id), so one file named through a junction and through its target matches without rewriting either path."""
-    if a is None or b is None:
-        return False
-    if _identity(a) == _identity(b):
-        return True
-    try:
-        return os.path.samefile(a, b)
-    except OSError:
-        return False  # a missing file is only its lexical path
+    preparation: dict | None  # raw JSON of preparation_path; None when not saved
 
 
 def _bound(copy, run_id, question, label):
@@ -572,20 +469,16 @@ def load_linked_run(summary_path) -> LinkedRun:
     """The pair 6206aad's Agent2MaterialReader read, in every state a writer leaves (retries and hard stops included):
     delivery = summary material_delivery, else the organization's; execution = its execution_file, else the summary's
     delivery.execution_file; preparation = its preparation_file, else organization prepared_input_file. A preparation
-    that does not match its execution fails the consumer's recompute, as on main.
-    Hashes (accidental mismatch, not forgery: unkeyed): a current artifact's recorded roles must equal its links, and
-    a selected file is checked against every current artifact that binds it; one no current artifact binds (a legacy
-    run, or a file of an earlier revision a summary still names) is read as on main. Each file is read once."""
-    files = _Snapshot()
+    that does not match its execution fails the consumer's recompute, as on main."""
     path = Path(os.path.abspath(summary_path))
-    summary = files.load(RunSummary, path)
+    summary = _load(RunSummary, path)
     run_id, question = summary.run_id, summary.question  # question: None only in unversioned summaries
     _bound(summary.research_clarification, run_id, question, 'summary research clarification')
     saved = summary.document().get('delivery') or {}
     # Every path is anchored on the directory of the artifact that names it, never on this process's cwd.
     at_summary = lambda p: _anchored(p, path.parent)
     organization_path = _saved(at_summary(saved.get('organization_file')) or path.with_name('organization.json'))
-    organization = files.load(OrganizationReport, organization_path) if organization_path else None
+    organization = _load(OrganizationReport, organization_path) if organization_path else None
     at_organization = lambda p: _anchored(p, Path(organization_path).parent if organization_path else path.parent)
     if organization is not None and organization.source_run_id != run_id:
         raise ValueError('Linked run organization belongs to a different run')
@@ -599,7 +492,7 @@ def load_linked_run(summary_path) -> LinkedRun:
     execution_path = _saved(at_material(material_delivery.get('execution_file')) or at_summary(saved.get('execution_file')))
     execution, asked = {}, question
     if execution_path:
-        execution = files.load(ExecutionReport, execution_path).document()
+        execution = _load(ExecutionReport, execution_path).document()
         if execution['run_id'] != run_id:
             raise ValueError('Linked run execution belongs to a different run')
         asked = execution['manifest']['original_question']
@@ -618,21 +511,7 @@ def load_linked_run(summary_path) -> LinkedRun:
         raise ValueError('Linked run organization question differs from the run question')
     preparation_path = _saved(at_material(material_delivery.get('preparation_file'))
                               or (at_organization(organization.prepared_input_file) if organization else None))
-    preparation = files.json(preparation_path) if preparation_path else None
-    selected = [p for p in (execution_path, preparation_path) if p]
-    for label, artifact, directory in (('summary', summary, path.parent),
-                                       ('organization', organization, organization_path and Path(organization_path).parent)):
-        if artifact is None or artifact.source_version != artifact.CURRENT:
-            continue  # prior versions carry no content hashes
-        document = artifact.document()
-        links = artifact.links(document, directory)
-        recorded = (artifact.content_holder(document) or {}).get('content_sha256') or {}
-        if set(recorded) != set(links):
-            raise ValueError(f'Linked run {label} content hashes {sorted(recorded)} do not bind its linked files '
-                             f'{sorted(links)}')
-        for role, p in links.items():
-            if any(_same_file(p, s) for s in selected) and files.sha256(p) != recorded[role]:
-                raise ValueError(f'Linked run {role} file differs from the content the {label} recorded')
+    preparation = json.loads(Path(preparation_path).read_text(encoding='utf-8')) if preparation_path else None
     return LinkedRun(summary_path=path, summary=summary, organization_path=organization_path,
                      organization=organization, material_delivery=material_delivery,
                      execution_path=execution_path, execution=execution, preparation_path=preparation_path,

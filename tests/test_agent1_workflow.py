@@ -58,3 +58,22 @@ def test_unexecutable_natural_language_plan_stops_before_any_source_call(monkeyp
     assert 'execution' not in result['stages']
     assert not (tmp_path/'failed'/'execution.json').exists()
     assert diagnoses == ['blocked_at_planner']
+
+
+def test_blocked_run_returns_its_saved_status_when_the_diagnosis_summary_write_fails(monkeypatch, tmp_path):
+    # As main (6206aad): the diagnosis rewrite of summary.json is best effort; an OSError keeps the saved checkpoint.
+    payload = runtime_payload()
+    payload['plan_steps'][5]['ranking']['secondary_metrics'] = ['tractability_score']
+    monkeypatch.setattr(agent1_workflow, 'stream_nim_completion', lambda *a: {
+        'status': 'response_received', 'finish_reason': 'stop', 'response_text': json.dumps(payload)})
+    monkeypatch.setattr(agent1_workflow, 'diagnose_failure', lambda *a: {'status': 'pending_human_review'})
+    real_save = agent1_workflow.save_summary
+    def deny_diagnosis_write(summary, path):
+        if 'diagnosis' in summary:
+            raise PermissionError(13, 'denied', str(path))
+        return real_save(summary, path)
+    monkeypatch.setattr(agent1_workflow, 'save_summary', deny_diagnosis_write)
+    result = agent1_workflow.run_query(payload['original_question'], object(), tmp_path/'run')
+    assert result['status'] == 'blocked_at_planner'
+    saved = json.loads((tmp_path/'run'/'summary.json').read_text(encoding='utf-8'))
+    assert saved['status'] == 'blocked_at_planner' and 'diagnosis' not in saved

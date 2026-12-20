@@ -130,12 +130,14 @@ def _unchanged(raw, source):
 
 
 class LinkedContent(_Model):
-    """SHA256 of the raw bytes of each file an artifact links, computed in the save that publishes the link.
-    Summary roles: execution, followup_execution, preparation; organization roles: all four."""
+    """SHA256 of the raw bytes of each file an artifact binds, computed in the save that publishes the link.
+    An artifact binds only files whose writer re-saves that artifact after (re)writing them, so no rewrite leaves a
+    stale hash: summary (run-query writer) = execution; organization (Organizer, re-saved after each of its writes) =
+    all four."""
     NULLABLE = frozenset()
     execution: str | None = None  # summary delivery.execution_file / organization source_execution_file
-    followup_execution: str | None = None  # summary material_delivery.execution_file when not the base / followup.*
-    preparation: str | None = None  # summary material_delivery.preparation_file / organization prepared_input_file
+    followup_execution: str | None = None  # organization followup.execution_file
+    preparation: str | None = None  # organization prepared_input_file
     followup_preparation: str | None = None  # organization followup.prepared_input_file
 
 
@@ -427,16 +429,11 @@ class RunSummary(_Artifact):
 
     @staticmethod
     def links(document, directory) -> dict:
-        """LinkedContent role -> absolute path (anchored on the summary's `directory`) of the delivery's base
-        execution, follow-up execution and preparation."""
-        delivery = document.get('delivery') or {}
-        material = delivery.get('material_delivery') or {}
-        links = {'execution': _anchored(delivery.get('execution_file'), directory)}
-        followup = _anchored(material.get('execution_file'), directory)
-        if followup and not _same_file(followup, links['execution']):
-            links['followup_execution'] = followup
-        links['preparation'] = _anchored(material.get('preparation_file'), directory)
-        return {role: p for role, p in links.items() if p}
+        """LinkedContent role -> absolute path (anchored on the summary's `directory`) of the base execution, the only
+        file the summary binds: the Organizer rewrites the preparation and follow-up files (organize-evidence in place,
+        finish_followup retry) without re-saving the summary, so the organization binds those."""
+        execution = _anchored(((document.get('delivery') or {}).get('execution_file')), directory)
+        return {'execution': execution} if execution else {}
 
     @staticmethod
     def content_holder(document):
@@ -525,10 +522,11 @@ class _Snapshot:
         self._bytes = {}
 
     def read(self, path):
-        key = _identity(path)
-        if key not in self._bytes:
-            self._bytes[key] = Path(path).read_bytes()
-        return self._bytes[key]
+        for seen, data in self._bytes.items():
+            if _same_file(seen, path):
+                return data
+        self._bytes[path] = Path(path).read_bytes()
+        return self._bytes[path]
 
     def load(self, cls, path):
         return _parse(cls, self.read(path), path)
@@ -546,7 +544,16 @@ def _identity(path):
 
 
 def _same_file(a, b):
-    return a is not None and b is not None and _identity(a) == _identity(b)
+    """Every comparison of two linked paths: lexical equality, or the same existing file (os.path.samefile: device +
+    file id), so one file named through a junction and through its target matches without rewriting either path."""
+    if a is None or b is None:
+        return False
+    if _identity(a) == _identity(b):
+        return True
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False  # a missing file is only its lexical path
 
 
 def _extends(base, augmented):
@@ -685,7 +692,7 @@ def load_linked_run(summary_path) -> LinkedRun:
         if d.get('preparation_file') is not None and not _same_file(at(d['preparation_file']), preparation_path):
             raise ValueError('Linked run material delivery preparation file is not the effective preparation')
     preparation = files.json(preparation_path) if _saved(preparation_path) else None
-    bound = set()
+    bound = []
     for label, artifact, directory in (('summary', summary, path.parent),
                                        ('organization', organization, organization_dir)):
         if artifact is None or artifact.source_version != artifact.CURRENT:
@@ -699,10 +706,10 @@ def load_linked_run(summary_path) -> LinkedRun:
         for role, p in links.items():
             if not _saved(p) or files.sha256(p) != recorded[role]:
                 raise ValueError(f'Linked run {role} file differs from the content the {label} recorded')
-            bound.add(_identity(p))
+            bound.append(p)
     if current:
         for role, p in (('execution', base), ('effective execution', execution_path), ('preparation', preparation_path)):
-            if p and _identity(p) not in bound:
+            if p and not any(_same_file(p, b) for b in bound):
                 raise ValueError(f'Linked run {role} file is bound by no content hash')
     return LinkedRun(summary_path=path, summary=summary, organization_path=organization_path,
                      organization=organization, material_delivery=material_delivery,

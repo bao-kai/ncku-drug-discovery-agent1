@@ -109,7 +109,7 @@ def _rebind(summary):
     which must hold on its own. Content binding: test_preparation_damage_is_rejected_by_digest_and_by_recompute."""
     for path,save in ((summary.with_name('organization.json'),save_organization),(summary,save_summary)):
         raw=json.loads(path.read_text(encoding='utf8'))
-        if raw.get('schema_version')=='1.0':path.unlink();save(raw,path)  # no prior save: nothing bound yet
+        if raw.get('schema_version')=='1.0':save(raw,path)
 
 
 def _record(data,field):
@@ -166,7 +166,7 @@ PREPARATION_RECOMPUTE={'raw_value':'source_records','plan':'query_context manife
 @pytest.mark.parametrize('damage',PREPARATION_DAMAGE)
 def test_preparation_damage_is_rejected_by_digest_and_by_recompute(material_run,damage,layer):
     _edit(_prep_path(material_run),PREPARATION_DAMAGE[damage],rebind=layer=='recompute')
-    error=('Linked run preparation file differs from the content the summary recorded' if layer=='digest' else
+    error=('Linked run preparation file differs from the content the organization recorded' if layer=='digest' else
            f'Agent 2 preparation {PREPARATION_RECOMPUTE[damage]} differs from source execution')
     with pytest.raises(ValueError,match=error):Agent2MaterialReader(material_run)
 

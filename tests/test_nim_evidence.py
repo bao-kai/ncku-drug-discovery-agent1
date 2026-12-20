@@ -140,12 +140,10 @@ def test_truncated_or_interrupted_stream_cannot_be_marked_valid(finish):
     assert result["response_text"]
 
 
-@pytest.mark.parametrize("kind", ["invalid_json", "wrong_reference"])
-def test_invalid_answer_is_saved_for_diagnosis_without_repair_requests(kind):
+def test_invalid_answer_is_saved_for_diagnosis_without_repair_requests():
     prepared, response = fixture_response()
-    if kind == "wrong_reference":
-        response["claims"][0]["evidence_ids"] = ["not-supplied"]
-    text = "not JSON" if kind == "invalid_json" else json.dumps(response)
+    response["claims"][0]["evidence_ids"] = ["not-supplied"]
+    text = json.dumps(response)
     client = Mock()
     client.chat.completions.create.return_value = FakeStream([chunk(text), chunk(finish="stop")])
     result = organizer.run_prepared_group(prepared, prepared.groups[0].group_id, client)

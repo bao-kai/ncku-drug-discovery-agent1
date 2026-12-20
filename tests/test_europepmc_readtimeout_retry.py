@@ -23,14 +23,6 @@ def response(payload=None,status=200):
     return result
 
 
-def test_successful_page_is_one_attempt(monkeypatch):
-    get=Mock(return_value=response());monkeypatch.setattr(epmc.requests,'get',get)
-    r=epmc.search_publications('PTPN11 AND safety')
-    assert get.call_count==r['http_get_attempt_count']==1
-    assert r['http_attempts'][0]['status']=='success' and r['error'] is None
-    assert r['records']==page()['resultList']['result']
-
-
 def test_readtimeout_then_success_keeps_first_failure_and_same_request(monkeypatch):
     error=requests.ReadTimeout('source read failed Bearer offline-test-secret')
     error.__cause__=TimeoutError('synthetic original cause')
@@ -55,25 +47,6 @@ def test_readtimeout_then_success_keeps_first_failure_and_same_request(monkeypat
     assert first['query_parameters']==last['query_parameters'] and first['url']==last['url']
     assert all(a['elapsed_seconds']>=0 for a in r['http_attempts'])
     assert 'offline-test-secret' not in json.dumps(r)
-
-
-def test_two_readtimeouts_stop_exactly_at_two(monkeypatch):
-    get=Mock(side_effect=[requests.ReadTimeout('first'),requests.ReadTimeout('second')])
-    monkeypatch.setattr(epmc.requests,'get',get)
-    r=epmc.search_publications('PTK2 AND safety')
-    assert get.call_count==r['http_get_attempt_count']==2
-    assert r['status']=='error' and r['records']==[] and r['error']=='ReadTimeout: second'
-    assert [a['error']['causes'][0]['message'] for a in r['http_attempts']]==['first','second']
-
-
-def test_other_errors_do_not_retry(monkeypatch):
-    for failure in [requests.ConnectTimeout('connect'),requests.ConnectionError('connection'),
-                    requests.Timeout('generic timeout'),response(status=500),response(payload={})]:
-        get=Mock(side_effect=failure) if isinstance(failure,Exception) else Mock(return_value=failure)
-        monkeypatch.setattr(epmc.requests,'get',get)
-        r=epmc.search_publications('PTK2 AND safety')
-        assert r['status']=='error' and get.call_count==r['http_get_attempt_count']==1
-        assert r['http_attempts'][0]['error'] is not None
 
 
 def test_successful_prior_cursor_is_not_retrieved_again(monkeypatch):

@@ -86,15 +86,21 @@ def test_each_source_route_two_timeouts_stop_and_keep_both(monkeypatch):
         with capture_http_attempts() as attempts:status,result=invoke(fn)
         assert status=='error' and len(sent)==len(attempts)==2,name
         assert [a['error']['causes'][0]['message'] for a in attempts]==['first','second']
+        if name=='publication_search':
+            assert result['records']==[] and result['error']=='ReadTimeout: second'
 
 
 def test_each_source_route_does_not_add_retries_for_other_failures(monkeypatch):
     for name,fn,payload in routes():
-        for fault in [requests.ConnectTimeout('connect'),requests.Timeout('generic'),
-                      requests.ConnectionError('connection'),reply(payload,status=500),reply('not JSON or XML')]:
+        faults=[requests.ConnectTimeout('connect'),requests.Timeout('generic'),
+                requests.ConnectionError('connection'),reply(payload,status=500),reply('not JSON or XML')]
+        # valid JSON, wrong shape (no resultList): still one attempt
+        if name=='publication_search':faults.append(reply({}))
+        for fault in faults:
             sent=install(monkeypatch,[fault])
             with capture_http_attempts() as attempts:status,result=invoke(fn)
             assert status=='error' and len(sent)==len(attempts)==1,(name,type(fault).__name__)
+            if name=='publication_search':assert result['http_attempts'][0]['error'] is not None
 
 
 def test_uniprot_failed_continuation_does_not_replay_successful_page(monkeypatch):

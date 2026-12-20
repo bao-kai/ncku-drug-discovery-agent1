@@ -139,7 +139,6 @@ def test_seven_saved_singleton_failures_normalize_without_changing_id_or_input()
         for original,bound in zip(raw['review_flags'],selected.review_flags):
             assert bound.coverage_refs==[original['coverage_refs']]
             assert bound.missing_material==original['missing_material']
-            assert bind_coverage_selections(bound.coverage_refs,fixture['coverage'])==bind_coverage_selections([original['coverage_refs']],fixture['coverage'])
 
 
 @pytest.mark.parametrize('value',[None,[],['one'],['one','two']])

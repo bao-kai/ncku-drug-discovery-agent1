@@ -496,7 +496,7 @@ def test_writers_cannot_save_unversioned_or_coerced_documents(tmp_path):
 
 
 def _torn_write(monkeypatch, name):
-    """The first write to `name` (or its atomic `.pending`) stops the process after half the text."""
+    """The first write to `name` (or its atomic `<name>.<random>.pending`) stops the process after half the text."""
     real = Path.open
 
     class Torn:
@@ -515,7 +515,7 @@ def _torn_write(monkeypatch, name):
             raise _HardStop
 
     def opened(self, mode='r', *args, **kwargs):
-        if 'w' in mode and self.name in (name, name + '.pending'):
+        if 'w' in mode and (self.name == name or self.name.startswith(name + '.') and self.name.endswith('.pending')):
             monkeypatch.setattr(Path, 'open', real)
             return Torn(real(self, mode, *args, **kwargs))
         return real(self, mode, *args, **kwargs)
@@ -538,3 +538,45 @@ def test_a_stop_mid_write_leaves_the_previous_artifact_whole(monkeypatch, follow
     assert (path / name).read_bytes() == before
     json.loads(before.decode('utf-8'))
     assert load_linked_run(path / 'summary.json').execution  # the run stays readable
+
+
+def test_an_atomic_write_never_touches_a_sibling_named_like_a_temp(tmp_path):
+    from run_records import write_text
+    source = tmp_path / 'org.json.pending'  # e.g. an execution saved under that name, organized into org.json
+    source.write_text('{"source": true}', encoding='utf-8')
+    write_text(tmp_path / 'org.json', '{"organized": true}')
+    assert source.read_text(encoding='utf-8') == '{"source": true}'
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['org.json', 'org.json.pending']
+
+
+def test_interleaved_atomic_writes_of_one_path_each_publish_whole_json(monkeypatch, tmp_path):
+    from run_records import write_text
+    target, real, nested = tmp_path / 'org.json', Path.open, []
+
+    class Interleaved:
+        def __init__(self, f):
+            self.f = f
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.f.close()
+
+        def write(self, text):
+            self.f.write(text[:len(text) // 2])
+            if not nested:  # a second writer of the same path runs between the first writer's partial writes
+                nested.append(1)
+                write_text(target, json.dumps({'writer': 2}))
+            self.f.write(text[len(text) // 2:])
+
+        def flush(self):
+            self.f.flush()
+
+    def opened(self, mode='r', *args, **kwargs):
+        f = real(self, mode, *args, **kwargs)
+        return Interleaved(f) if 'w' in mode and not nested else f
+    monkeypatch.setattr(Path, 'open', opened)
+    write_text(target, json.dumps({'writer': 1}))
+    assert json.loads(target.read_text(encoding='utf-8')) == {'writer': 1}  # last replace wins, never mixed
+    assert [p.name for p in tmp_path.iterdir()] == ['org.json']

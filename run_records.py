@@ -5,8 +5,10 @@ it imports no repository module.
 """
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
+import tempfile
 
 HEADERS = {'x-request-id', 'request-id', 'nvcf-reqid', 'retry-after', 'content-type', 'date'}
 
@@ -29,14 +31,22 @@ def same_json(a, b):
 
 
 def write_text(path, text, encoding='utf-8'):
-    """Atomic Path.write_text: same-dir `.pending` + os.replace -> a stop mid-write leaves the previous file whole.
+    """Atomic Path.write_text: unique same-dir `<name>.<random>.pending` + os.replace -> a stop mid-write leaves the
+    previous file whole. Temp created exclusively (mkstemp) per write: a fixed name would clobber a real `<name>.pending`
+    file and let two writers of one path interleave into one temp. Removed on an error; a killed process leaves it.
     Text mode as Path.write_text (platform newline translation) -> same bytes as the plain write."""
     path = Path(path)
-    temporary = path.with_name(path.name + '.pending')
-    with temporary.open('w', encoding=encoding) as f:
-        f.write(text)
-        f.flush()
-    temporary.replace(path)
+    descriptor, name = tempfile.mkstemp(prefix=path.name + '.', suffix='.pending', dir=path.parent)
+    os.close(descriptor)
+    temporary = Path(name)
+    try:
+        with temporary.open('w', encoding=encoding) as f:
+            f.write(text)
+            f.flush()
+        temporary.replace(path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def save(path, obj, encoding='utf-8'):

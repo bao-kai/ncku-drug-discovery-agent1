@@ -493,3 +493,48 @@ def test_writers_cannot_save_unversioned_or_coerced_documents(tmp_path):
     with pytest.raises(ValueError):
         check_execution(e)
     assert not (tmp_path / 'summary.json').exists()
+
+
+def _torn_write(monkeypatch, name):
+    """The first write to `name` (or its atomic `.pending`) stops the process after half the text."""
+    real = Path.open
+
+    class Torn:
+        def __init__(self, f):
+            self.f = f
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.f.close()
+
+        def write(self, text):
+            self.f.write(text[:len(text) // 2])
+            self.f.flush()
+            raise _HardStop
+
+    def opened(self, mode='r', *args, **kwargs):
+        if 'w' in mode and self.name in (name, name + '.pending'):
+            monkeypatch.setattr(Path, 'open', real)
+            return Torn(real(self, mode, *args, **kwargs))
+        return real(self, mode, *args, **kwargs)
+    monkeypatch.setattr(Path, 'open', opened)
+
+
+@pytest.mark.parametrize('name', ['organization.preparation.json', 'organization.json',
+                                  'organization.followup.execution.json', 'organization.followup.preparation.json',
+                                  'organization.supplement.1.preparation.json', 'summary.json'])
+def test_a_stop_mid_write_leaves_the_previous_artifact_whole(monkeypatch, followup_run, name):
+    path, _ = followup_run
+    before = (path / name).read_bytes()
+    _torn_write(monkeypatch, name)
+    with pytest.raises(_HardStop):
+        if name == 'summary.json':
+            save_summary(_raw(path / name), path / name)
+        else:
+            bridge.organize_execution(_raw(path / 'execution.json'), object(), path / 'organization.json',
+                                      execution_path=path / 'execution.json')
+    assert (path / name).read_bytes() == before
+    json.loads(before.decode('utf-8'))
+    assert load_linked_run(path / 'summary.json').execution  # the run stays readable

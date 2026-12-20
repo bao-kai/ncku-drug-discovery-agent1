@@ -2,8 +2,9 @@
 
 Imports nothing from stage_artifacts at module level, so the same code runs against 6206aad (writer 'main') and HEAD
 (writer 'head'). The real agent1_workflow._run_query runs every flow; planner, executor, Organizer, PMID tool, diagnosis
-and NIM client are mocked; no network. Every writer of both revisions writes through Path.write_text: a hard stop after
-the k-th write of a flow's last phase is a BaseException raised from it, which no `except Exception` path catches.
+and NIM client are mocked; no network. A file write = Path.write_text (6206aad's writers) or the Path.replace of a
+`.pending` file that completes run_records.write_text (HEAD's atomic writers): a hard stop after the k-th write of a
+flow's last phase is a BaseException raised from it, which no `except Exception` path catches.
 """
 import contextlib
 import hashlib
@@ -98,17 +99,33 @@ def _setup_failure(stack, failure):
                                               _raising('first Organizer call failed')))
     elif failure == 'execute_followups':
         stack.enter_context(mock.patch.object(bridge, 'execute_followups', _raising('follow-up execution failed')))
-    elif failure == 'after_save_5':  # fifth organization.json write (both revisions write it with Path.write_text)
-        real, saves = Path.write_text, []
+    elif failure == 'after_save_5':  # fifth organization.json write
+        saves = []
 
-        def failing(self, *args, **kwargs):
-            result = real(self, *args, **kwargs)
-            if self.name == 'organization.json':
-                saves.append(self)
+        def failing(path):
+            if path.name == 'organization.json':
+                saves.append(path)
                 if len(saves) == 5:
                     raise RuntimeError('Organizer failed after save 5')
-            return result
-        stack.enter_context(mock.patch.object(Path, 'write_text', failing))
+        _after_each_write(stack, failing)
+
+
+def _after_each_write(stack, callback):
+    """callback(path) after each completed file write (module docstring)."""
+    real_write, real_replace = Path.write_text, Path.replace
+
+    def write_text(self, *args, **kwargs):
+        result = real_write(self, *args, **kwargs)
+        callback(self)
+        return result
+
+    def replace(self, target):
+        result = real_replace(self, target)
+        if self.name.endswith('.pending'):
+            callback(Path(target))
+        return result
+    stack.enter_context(mock.patch.object(Path, 'write_text', write_text))
+    stack.enter_context(mock.patch.object(Path, 'replace', replace))
 
 
 def generate(flow, clock, stop, root, writer, pmid='success'):
@@ -138,15 +155,13 @@ def generate(flow, clock, stop, root, writer, pmid='success'):
                     pass  # the caught error saved the workflow_error summary
         if stop == 0:
             return 0
-        real, writes = Path.write_text, []
+        writes = []
 
-        def write_text(self, *args, **kwargs):
-            result = real(self, *args, **kwargs)
-            writes.append(self)
+        def written(path):
+            writes.append(path)
             if len(writes) == stop:
                 raise HardStop
-            return result
-        enter(mock.patch.object(Path, 'write_text', write_text))
+        _after_each_write(stack, written)
         try:
             if phase == 'run_query':
                 workflow.run_query(question, object(), run)

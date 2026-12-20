@@ -6,6 +6,7 @@ it imports no repository module.
 import hashlib
 import json
 import re
+from pathlib import Path
 
 HEADERS = {'x-request-id', 'request-id', 'nvcf-reqid', 'retry-after', 'content-type', 'date'}
 
@@ -27,12 +28,19 @@ def same_json(a, b):
     return a == b
 
 
-def save(path, obj):
+def write_text(path, text, encoding='utf-8'):
+    """Atomic Path.write_text: same-dir `.pending` + os.replace -> a stop mid-write leaves the previous file whole.
+    Text mode as Path.write_text (platform newline translation) -> same bytes as the plain write."""
+    path = Path(path)
     temporary = path.with_name(path.name + '.pending')
-    with temporary.open('w', encoding='utf-8') as f:
-        json.dump(obj, f, ensure_ascii=False, indent=2)
+    with temporary.open('w', encoding=encoding) as f:
+        f.write(text)
         f.flush()
     temporary.replace(path)
+
+
+def save(path, obj, encoding='utf-8'):
+    write_text(path, json.dumps(obj, ensure_ascii=False, indent=2), encoding)
 
 
 def digest(path):

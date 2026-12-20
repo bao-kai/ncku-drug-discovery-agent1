@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 import nim_inference as nim
+import run_records
 import nemotron_tokenizer
 from model_roles import nim_client, role as nim_role
 from strict_json import parse_json_object
@@ -18,7 +19,7 @@ def digest(value):
 
 
 def save(path,value):
-    Path(path).write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding='utf8')
+    run_records.save(Path(path),value)
 
 
 class CapacityError(ValueError):

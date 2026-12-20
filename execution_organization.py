@@ -25,7 +25,7 @@ from local_material import (
     basic_record_inventory, gap_availability_report, local_enabled, plan_followup_report, plan_status,
     python_expression_group, required_fields,
 )
-from run_records import error_record, same_json
+from run_records import error_record, same_json, write_text
 from stage_artifacts import OrganizationReport, check_execution, save_execution, save_organization, upgrade_organization
 
 
@@ -279,7 +279,7 @@ def organize_execution(execution, client, output_path, *, execution_path=None):
         raise ValueError('Organization outputs must not overwrite the source execution')
     output_path.parent.mkdir(parents=True, exist_ok=True)
     preparation = prepare_execution(execution)
-    prepared_path.write_text(preparation.model_dump_json(indent=2), encoding='utf-8')
+    write_text(prepared_path, preparation.model_dump_json(indent=2))
     report = {'schema_version': OrganizationReport.CURRENT, 'source_run_id': execution['run_id'], 'status': 'running',
               'source_execution_file': str(Path(execution_path).resolve()) if execution_path else None,
               'research_question': preparation.research_question,
@@ -393,7 +393,7 @@ def finish_followup(execution, report, client, output_path):
                 if origin not in packet['origin_flags']:
                     packet['origin_flags'].append(deepcopy(origin))
     final_path = Path(output_path).with_suffix('.followup.preparation.json')
-    final_path.write_text(preparation.model_dump_json(indent=2), encoding='utf-8')
+    write_text(final_path, preparation.model_dump_json(indent=2))
     report['followup']['prepared_input_file'] = str(final_path.resolve())
     report['material_delivery']=native_material_delivery(preparation,final_path,augmented_path)
     # The complete source ledger is deliverable even if supplemental organization fails.
@@ -402,7 +402,7 @@ def finish_followup(execution, report, client, output_path):
     for number, packet in enumerate(packets.values(), 1):
         delta = _supplement_preparation(preparation, augmented, packet, original_results)
         path = Path(output_path).with_suffix(f'.supplement.{number}.preparation.json')
-        path.write_text(delta.model_dump_json(indent=2), encoding='utf-8')
+        write_text(path, delta.model_dump_json(indent=2))
         group_id = delta.groups[0].group_id
         try:
             result = run_prepared_group(delta, group_id, client)

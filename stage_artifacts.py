@@ -19,7 +19,7 @@ from typing import Any, Callable, ClassVar, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, PrivateAttr, ValidationError, ValidationInfo, model_validator
 
-from run_records import same_json
+from run_records import same_json, save, write_text
 
 Number = Union[int, float]  # strict union keeps the saved type; strict `float` would turn 2 into 2.0
 UNVERSIONED = '0'  # label of a document written before its artifact carried schema_version
@@ -112,7 +112,7 @@ def _encoded(cls, document, path):
 
 def _save(cls, document, path, encoding='utf-8'):
     document, text = _encoded(cls, document, path)
-    Path(path).write_text(text, encoding=encoding)
+    write_text(path, text, encoding)
     return document
 
 
@@ -296,7 +296,7 @@ def save_organization(document, path):
     document = document.document() if isinstance(document, BaseModel) else document
     if isinstance(document, dict) and 'schema_version' not in document:  # only an absent key is the prior version
         _validate(OrganizationReport, document, str(path))
-        Path(path).write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding='utf-8')
+        save(path, document)
         return document
     return _save(OrganizationReport, document, path)
 

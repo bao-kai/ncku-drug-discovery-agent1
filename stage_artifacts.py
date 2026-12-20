@@ -190,12 +190,13 @@ def _save_bound(cls, document, path):
 def write_bound(owner, role, path, data: str):
     """The organization writer's only way to (re)write a file it links: writes `data` (UTF-8) and records its hash
     for `role` in `owner`, so the next save_organization accepts this rewrite (finish_followup retry) while an edit
-    made outside the writer still fails. `owner` is checked as a current organization report first: nothing is
-    written for a report that cannot be saved."""
-    current_organization(owner)
+    made outside the writer still fails. `owner` is checked first (organization_is_current): nothing is written for a
+    report that cannot be saved; a legacy report records no hash."""
+    current = organization_is_current(owner)
     encoded = data.encode('utf-8')
     Path(path).write_bytes(encoded)
-    owner.setdefault('content_sha256', {})[role] = _sha256(encoded)
+    if current:
+        owner.setdefault('content_sha256', {})[role] = _sha256(encoded)
     return path
 
 
@@ -364,23 +365,34 @@ class OrganizationReport(_Artifact):
         return document.get('source_run_id')
 
 
-def current_organization(report):
-    """In-memory gate before an organization writer writes anything: a current report must validate; an unversioned
-    report (a checkpoint saved before 1.0, reloaded for a finish_followup retry) that validates as 1.0 is upgraded
-    in place, any other -> ArtifactVersionError naming the version."""
-    current = OrganizationReport.CURRENT
-    found = report.get('schema_version', UNVERSIONED)  # only an absent key is the prior version
-    if 'schema_version' in report and not same_json(found, current):
-        raise ArtifactVersionError(f'organization report schema_version {found!r} cannot be written (current '
-                                   f'{current!r})')
-    try:  # content_sha256: filled by the next save_organization
-        OrganizationReport.model_validate(dict(report, schema_version=current, content_sha256=report.get(
-            'content_sha256', {})), context={'current': True})
-    except ValidationError as exc:
-        raise ArtifactVersionError(f'organization report schema_version {found!r} cannot be written as {current!r} '
-                                   f'(prior: {UNVERSIONED} = key absent): {exc}') from exc
-    report['schema_version'] = current
+def _current_candidate(report):
+    return dict(report, schema_version=OrganizationReport.CURRENT, content_sha256=report.get('content_sha256', {}))
+
+
+def upgrade_organization(report):
+    """Before a finish_followup retry writes anything: an unversioned report (checkpoint saved before 1.0) that
+    validates as 1.0 becomes current in place; any other stays legacy for the whole retry (as main wrote it)."""
+    if 'schema_version' not in report:
+        try:
+            OrganizationReport.model_validate(_current_candidate(report), context={'current': True})
+        except ValidationError:
+            return report
+        report['schema_version'] = OrganizationReport.CURRENT
     return report
+
+
+def organization_is_current(report) -> bool:
+    """In-memory check before an organization writer writes anything. True: current report (content-bound; must
+    validate). False: unversioned (legacy run continued by a retry: written unversioned, no hashes, as main did; must
+    be a loadable prior shape). Any other version raises."""
+    if 'schema_version' not in report:  # only an absent key is the prior version
+        _validate(OrganizationReport, report, 'organization report')
+        return False
+    if not same_json(report['schema_version'], OrganizationReport.CURRENT):
+        raise ArtifactVersionError(f'organization report schema_version {report["schema_version"]!r} cannot be '
+                                   f'written (current {OrganizationReport.CURRENT!r})')
+    OrganizationReport.model_validate(_current_candidate(report), context={'current': True})  # hashes: next save
+    return True
 
 
 def load_organization(path) -> OrganizationReport:
@@ -389,8 +401,12 @@ def load_organization(path) -> OrganizationReport:
 
 def save_organization(document, path):
     """Binds the linked files by content at every checkpoint: a checkpoint read while the summary still binds the
-    execution alone stands on its own."""
-    return _save_bound(OrganizationReport, document, path)
+    execution alone stands on its own. A legacy report (organization_is_current False) is written unchanged."""
+    document = document.document() if isinstance(document, BaseModel) else document
+    if organization_is_current(document):
+        return _save_bound(OrganizationReport, document, path)
+    Path(path).write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding='utf-8')
+    return document
 
 
 # --- Run summary: agent1_workflow._run_query, patched by run_query on error ---

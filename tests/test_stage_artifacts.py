@@ -471,15 +471,22 @@ def test_finish_followup_retry_after_the_followup_preparation_checkpoint(monkeyp
         ('organization.followup.execution.json', 'organization.followup.preparation.json')
 
 
-def test_a_prior_organization_the_current_model_rejects_is_refused_before_any_write(monkeypatch, tmp_path):
+@pytest.mark.parametrize('older', [
+    lambda d: d.update(initial_groups=[]),  # prior-generation key
+    lambda d: d.pop('material_delivery'),  # organizer before native material delivery
+])
+def test_a_retry_on_an_older_organization_stays_legacy(monkeypatch, tmp_path, older):
     e = _stopped_after_save(monkeypatch, tmp_path, 5)
-    _edit(tmp_path / 'organization.json', lambda d: (d.pop('schema_version'), d.pop('content_sha256'),
-                                                     d.update(initial_groups=[])))  # older organizer shape
-    before = {p.name: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
-    with pytest.raises(ArtifactVersionError, match=r"(?s)organization report schema_version '0' cannot be written as "
-                                                   r"'1.0'.*prior-generation keys \['initial_groups'\]"):
-        bridge.finish_followup(e, _raw(tmp_path / 'organization.json'), object(), tmp_path / 'organization.json')
-    assert {p.name: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()} == before
+    _edit(tmp_path / 'summary.json', lambda d: (d.pop('schema_version'), d['delivery'].pop('content_sha256')))
+    _edit(tmp_path / 'organization.json', lambda d: (d.pop('schema_version'), d.pop('content_sha256'), older(d)))
+    report = bridge.finish_followup(e, _raw(tmp_path / 'organization.json'), object(), tmp_path / 'organization.json')
+    assert report['followup']['status'] == 'one_round_finished'
+    saved = _raw(tmp_path / 'organization.json')
+    assert 'schema_version' not in saved and 'content_sha256' not in saved  # written as main did
+    assert load_organization(tmp_path / 'organization.json').source_version == '0'
+    run = load_linked_run(tmp_path / 'summary.json')  # legacy best-effort chain
+    assert Path(run.execution_path).name == 'organization.followup.execution.json'
+    assert Agent2MaterialReader(tmp_path / 'summary.json').preparation is not None
 
 
 def test_a_second_run_organized_into_the_same_output_path_binds_afresh(monkeypatch, tmp_path):

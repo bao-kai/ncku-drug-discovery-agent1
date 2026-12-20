@@ -26,7 +26,7 @@ from local_material import (
     python_expression_group, required_fields,
 )
 from run_records import error_record, same_json
-from stage_artifacts import OrganizationReport, check_execution, save_execution, save_organization, write_bound
+from stage_artifacts import OrganizationReport, check_execution, save_execution, save_organization, upgrade_organization, write_bound
 
 
 def _native_rows(call):
@@ -320,6 +320,7 @@ def organize_execution(execution, client, output_path, *, execution_path=None):
 def finish_followup(execution, report, client, output_path):
     """One bounded pass; append verified new-material packets, never replace groups."""
     validate_organization_run(execution, report)
+    upgrade_organization(report)  # a retry on a pre-1.0 checkpoint: current if it validates, else stays legacy
     if report.get('followup', {}).get('status') == 'one_round_finished':
         return report
     original_preparation = prepare_execution(execution)

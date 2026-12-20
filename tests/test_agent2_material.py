@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from agent2_material import Agent2MaterialReader
 from execution_organization import prepare_execution, native_material_delivery
+from stage_artifacts import save_summary
 from test_execution_organization import execution
 
 
@@ -28,10 +29,10 @@ def persist_material_run(e,tmp_path):
                       material_delivery=delivery,target_selection_results=[],target_identity_inventory=[],
                       assessed_filters=[],plan_material_status=[],material_requirements={})
     org=tmp_path/'organization.json';org.write_text(json.dumps(organization),encoding='utf8')
-    summary=tmp_path/'summary.json';summary.write_text(json.dumps(dict(schema_version='1.0',run_id=e['run_id'],
+    summary=tmp_path/'summary.json';save_summary(dict(schema_version='1.0',run_id=e['run_id'],
         question=e['manifest']['original_question'],status='incomplete',output_dir=str(tmp_path),elapsed_seconds=0.0,
         stages={},delivery=dict(execution_file=str(raw),analysis_step_ids=[],scope='Source inventory and references',
-                                organization_file=str(org),material_delivery=delivery))),encoding='utf8')
+                                organization_file=str(org),material_delivery=delivery)),summary)
     return summary
 
 
@@ -85,6 +86,9 @@ def test_older_valid_preparation_reuses_inventory_and_partial_stays_unanalyzed(m
     material_run.write_text(json.dumps(payload),encoding='utf8')
     assert len(Agent2MaterialReader(material_run).index)==5
     prep=Path(payload['delivery']['material_delivery']['preparation_file']);prep.unlink()
+    with pytest.raises(ValueError,match='preparation file differs from the content'):  # current: content-bound
+        Agent2MaterialReader(material_run)
+    del payload['schema_version'];material_run.write_text(json.dumps(payload),encoding='utf8')  # unversioned partial
     reader=Agent2MaterialReader(material_run)
     view=reader.select()
     assert view['material_status']['scope_state']=='material_unavailable'
@@ -94,6 +98,12 @@ def test_older_valid_preparation_reuses_inventory_and_partial_stays_unanalyzed(m
 def _edit(path,change):
     path=Path(path);data=json.loads(path.read_text(encoding='utf8'));change(data)
     path.write_text(json.dumps(data),encoding='utf8')
+    # Re-bind the current summary to the edited file: these tests target the reader's recompute check, which must
+    # hold on its own; content binding itself is tested in test_stage_artifacts.py.
+    summary=path.with_name('summary.json')
+    if path!=summary and summary.is_file():
+        raw=json.loads(summary.read_text(encoding='utf8'))
+        if raw.get('schema_version')=='1.0':save_summary(raw,summary)
 
 
 def _record(data,field):

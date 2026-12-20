@@ -12,13 +12,14 @@ anything else -> ArtifactVersionError naming file, found and supported versions.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, ClassVar, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, PrivateAttr, ValidationError, ValidationInfo, model_validator
 
-from run_records import same_json
+from run_records import digest, same_json
 
 Number = Union[int, float]  # strict union keeps the saved type; strict `float` would turn 2 into 2.0
 UNVERSIONED = '0'  # label of a document written before its artifact carried schema_version
@@ -297,8 +298,17 @@ class SummaryStages(_Model):
     organization: OrganizationStage | None = None
 
 
+class LinkedContent(_Model):
+    """SHA256 of the raw bytes of each file a current summary links; filled by save_summary at every save."""
+    NULLABLE = frozenset()
+    execution: str  # base execution: delivery.execution_file
+    followup_execution: str | None = None  # material_delivery.execution_file when it is not the base
+    preparation: str | None = None  # material_delivery.preparation_file
+
+
 class SummaryDelivery(_Model):
-    REQUIRED = frozenset({'execution_file', 'analysis_step_ids', 'scope'})  # main's sparse test summary lacks them
+    # Main's sparse test summary lacks the first three; content binding is new in 1.0.
+    REQUIRED = frozenset({'execution_file', 'analysis_step_ids', 'scope', 'content_sha256'})
     NULLABLE = frozenset()
     execution_file: str | None = None
     analysis_step_ids: list[str] | None = None
@@ -306,6 +316,7 @@ class SummaryDelivery(_Model):
     organization_file: str | None = None
     material_delivery: MaterialDelivery | None = None
     answer_file: str | None = None
+    content_sha256: LinkedContent | None = None
 
 
 def _prior_summary(raw, source):
@@ -342,7 +353,23 @@ def load_summary(path) -> RunSummary:
     return _load(RunSummary, path)
 
 
+def linked_files(delivery) -> dict:
+    """LinkedContent role -> path of a summary delivery: base execution, follow-up execution, preparation."""
+    material = delivery.get('material_delivery') or {}
+    links = {'execution': delivery.get('execution_file')}
+    if material.get('execution_file') and not _same_file(material['execution_file'], links['execution']):
+        links['followup_execution'] = material['execution_file']
+    links['preparation'] = material.get('preparation_file')
+    return {role: p for role, p in links.items() if p}
+
+
 def save_summary(document, path):
+    """Binds the delivery's linked files by content in the same save (writers never compute hashes themselves):
+    a delivery rewritten after a follow-up gets its new hashes, never stale ones."""
+    document = document.document() if isinstance(document, BaseModel) else document
+    if isinstance(document, dict) and isinstance(document.get('delivery'), dict):
+        document['delivery']['content_sha256'] = {
+            role: digest(Path(p)) for role, p in linked_files(document['delivery']).items()}
     return _save(RunSummary, document, path)
 
 
@@ -411,8 +438,12 @@ class LinkedRun:
     preparation_path: str | None
 
 
+def _identity(path):
+    return os.path.normcase(os.path.realpath(path))  # Windows: case- and separator-insensitive
+
+
 def _same_file(a, b):
-    return a is not None and b is not None and Path(a).resolve() == Path(b).resolve()
+    return a is not None and b is not None and _identity(a) == _identity(b)
 
 
 def _extends(base, augmented):
@@ -441,26 +472,16 @@ def _saved(path):
 
 
 def _is_followup(path, declared):
-    """Follow-up execution by any declaration: organization followup.execution_file, the writer's file name
-    (finish_followup: `*.followup.execution.json`) or an appended call's followup_round. Saved data: no original
-    execution carries either mark."""
-    if _same_file(path, declared) or str(path).endswith('.followup.execution.json'):
-        return True
-    if not _saved(path):
-        return False
-    try:
-        data = json.loads(Path(path).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return False
-    calls = data.get('calls') if isinstance(data, dict) else None
-    return isinstance(calls, list) and any(isinstance(c, dict) and c.get('followup_round') is not None for c in calls)
+    """Legacy runs only: follow-up = the organization's followup.execution_file or the writer's file name
+    (finish_followup: `*.followup.execution.json`), compared by normalized identity."""
+    return _same_file(path, declared) or _identity(path).endswith(os.path.normcase('.followup.execution.json'))
 
 
 def load_linked_run(summary_path) -> LinkedRun:
-    """One base rule: the base = the original execution every non-follow-up declaration names (summary
-    delivery.execution_file, organization source_execution_file, prior initial_source_execution_file); a follow-up
-    is never a base. Any other effective execution must extend the saved base -> no edited or hidden pointer
-    makes a follow-up its own base or skips the check."""
+    """Current summaries: base = delivery.execution_file, and base, follow-up and preparation must match the content
+    hashes the summary recorded -> no edited, renamed or hidden file passes. Unversioned summaries: best-effort chain
+    (base = the original every non-follow-up declaration names) against accidental mismatch, not forgery.
+    Either way any other effective execution must extend the saved base."""
     path = Path(summary_path).resolve()
     summary = load_summary(path)
     run_id, question = summary.run_id, summary.question  # question: None only in unversioned summaries
@@ -479,15 +500,19 @@ def load_linked_run(summary_path) -> LinkedRun:
     followup = (organization.followup or {}) if organization else {}
     followup_execution = followup.get('execution_file')
     named = organization.source_execution_file if organization else None
-    if named and organization.source_version == organization.CURRENT and _is_followup(named, followup_execution):
-        raise ValueError('Linked run organization names a follow-up as its source execution')
-    # Prior organizers named the follow-up as their source and kept the original as initial_source_execution_file.
-    declared = [p for p in (saved.get('execution_file'), named,
-                            organization.initial_source_execution_file if organization else None)
-                if p and not _is_followup(p, followup_execution)]
-    if any(not _same_file(p, declared[0]) for p in declared):
-        raise ValueError('Linked run declarations name different original executions')
-    base = declared[0] if declared else None
+    current = summary.source_version == summary.CURRENT
+    if current:  # content-bound below: the summary's own execution is the base, nothing inferred
+        base = saved.get('execution_file')
+        if named and not _same_file(named, base):
+            raise ValueError('Linked run organization names a different source execution')
+    else:
+        # Prior organizers named the follow-up as their source and kept the original as initial_source_execution_file.
+        declared = [p for p in (saved.get('execution_file'), named,
+                                organization.initial_source_execution_file if organization else None)
+                    if p and not _is_followup(p, followup_execution)]
+        if any(not _same_file(p, declared[0]) for p in declared):
+            raise ValueError('Linked run declarations name different original executions')
+        base = declared[0] if declared else None
     if organization is not None:
         execution_path = followup_execution or base  # the organization's latest execution, not a delivery's
     else:
@@ -539,6 +564,16 @@ def load_linked_run(summary_path) -> LinkedRun:
     for d in deliveries:
         if d.get('preparation_file') is not None and not _same_file(d['preparation_file'], preparation_path):
             raise ValueError('Linked run material delivery preparation file is not the effective preparation')
+    if current:
+        links = {role: p for role, p in (('execution', base), ('preparation', preparation_path),
+                 ('followup_execution', None if _same_file(execution_path, base) else execution_path)) if p}
+        recorded = saved.get('content_sha256') or {}
+        if set(recorded) != set(links):
+            raise ValueError(f'Linked run summary content hashes {sorted(recorded)} do not bind its linked files '
+                             f'{sorted(links)}')
+        for role, p in links.items():
+            if not _saved(p) or digest(Path(p)) != recorded[role]:
+                raise ValueError(f'Linked run {role} file differs from the content the summary recorded')
     return LinkedRun(summary_path=path, summary=summary, organization_path=organization_path,
                      organization=organization, material_delivery=material_delivery,
                      execution_path=execution_path, execution=execution, preparation_path=preparation_path)

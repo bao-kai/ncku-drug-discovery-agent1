@@ -17,7 +17,7 @@ from stage_artifacts import (
 )
 from test_automatic_followup import organizer, publication, trial_execution
 from test_executable_inventory import runtime_payload
-from test_execution_organization import fake_stream
+from test_execution_organization import execution as base_execution, fake_stream
 from test_plan_execution import fake_graphql
 
 
@@ -79,6 +79,7 @@ def test_complete_run_links_summary_execution_organization(monkeypatch, tmp_path
     organization = _round_trip(load_organization, path / 'organization.json')
     run = load_linked_run(path / 'summary.json')
     assert run.organization.status == organization.status and run.execution['run_id'] == summary.run_id
+    assert sorted(summary.document()['delivery']['content_sha256']) == ['execution', 'preparation']
     assert Path(run.preparation_path) == (path / 'organization.preparation.json').resolve()
     assert Agent2MaterialReader(path / 'summary.json').preparation is not None
 
@@ -170,7 +171,7 @@ def _edit_first_call(data):
 @pytest.mark.parametrize('hide,error', [
     ('base', 'no distinct base execution is saved'),
     ('organization', 'does not preserve the original'),
-    ('summary_delivery', 'does not preserve the original'),
+    ('summary_delivery', 'organization names a different source execution'),
 ])
 def test_followup_needs_a_verifiable_base_whatever_is_hidden(followup_run, hide, error):
     path, report = followup_run
@@ -193,7 +194,10 @@ def test_followup_base_alone_hidden_is_rejected(followup_run):
 
 
 def _legacy_self_sourced(path, initial):
-    """Prior organizer shape (6 saved runs): source_execution_file = the follow-up, original kept as initial_*."""
+    """Prior organizer shape (6 saved runs): source_execution_file = the follow-up, original kept as initial_*;
+    with its unversioned summary (best-effort chain checks)."""
+    _edit(path / 'summary.json', lambda d: d.pop('schema_version'))
+
     def change(d):
         d.pop('schema_version')
         d['source_execution_file'] = d['followup']['execution_file']
@@ -217,13 +221,77 @@ def test_a_followup_is_never_its_own_base(followup_run, initial, error):
         load_linked_run(path / 'summary.json')
 
 
-def test_a_followup_named_by_its_writer_is_never_a_base_without_organization(followup_run):
-    path, report = followup_run
+@pytest.mark.parametrize('version,error', [
+    ('1.0', 'do not bind its linked files'),  # current: content-bound
+    (None, 'no distinct base execution is saved'),  # unversioned: writer name by normalized identity
+])
+def test_upper_cased_followup_pointer_is_never_a_base_without_organization(monkeypatch, tmp_path, version, error):
+    # Codex case (a): cached (zero-call) follow-up carries no followup_round mark; only its file name declares it.
+    path, report = tmp_path, _organized(monkeypatch, tmp_path, 'cached')
     (path / 'organization.json').unlink()
-    _edit(report['followup']['execution_file'], _edit_first_call)
-    _edit(path / 'summary.json', lambda d: d['delivery'].update(execution_file=report['followup']['execution_file']))
-    with pytest.raises(ValueError, match='no distinct base execution is saved'):
+    _edit(report['followup']['execution_file'], lambda d: d.update(status='not_executable'))
+    upper = Path(report['followup']['execution_file']).with_name('ORGANIZATION.FOLLOWUP.EXECUTION.JSON')
+    _edit(path / 'summary.json', lambda d: (d['delivery'].update(execution_file=str(upper)),
+                                            d.pop('schema_version') if version is None else None))
+    with pytest.raises(ValueError, match=error):
         load_linked_run(path / 'summary.json')
+
+
+@pytest.mark.parametrize('role', ['execution', 'followup_execution', 'preparation'])
+def test_current_summary_binds_each_linked_file_by_content(followup_run, role):
+    path, report = followup_run
+    target = {'execution': path / 'execution.json', 'followup_execution': report['followup']['execution_file'],
+              'preparation': report['followup']['prepared_input_file']}[role]
+    Path(target).write_text(json.dumps(_raw(target)), encoding='utf-8')  # same values, other bytes
+    with pytest.raises(ValueError, match=f'Linked run {role} file differs from the content the summary recorded'):
+        load_linked_run(path / 'summary.json')
+
+
+def test_current_summary_without_content_hashes_is_rejected(followup_run):
+    path, _ = followup_run
+    _edit(path / 'summary.json', lambda d: d['delivery']['content_sha256'].pop('followup_execution'))
+    with pytest.raises(ValueError, match=r"hashes \['execution', 'preparation'\] do not bind its linked files "
+                                         r"\['execution', 'followup_execution', 'preparation'\]"):
+        load_linked_run(path / 'summary.json')
+    _edit(path / 'summary.json', lambda d: d['delivery'].pop('content_sha256'))
+    with pytest.raises(ValueError, match=r"missing \['content_sha256'\]"):
+        load_linked_run(path / 'summary.json')
+
+
+def _organized(monkeypatch, tmp_path, kind):
+    """Real organize_execution follow-up writer + save_summary; kind 'cached' (zero network calls) or 'error'."""
+    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', organizer)
+    e = trial_execution()
+    if kind == 'cached':  # test_automatic_followup.test_cached_material_reused_without_network: zero network calls
+        cached = json.loads(json.dumps(base_execution()['calls'][4]))
+        cached['raw_response']['records'] = [publication('456')['raw_record'], {'id': '999', 'source': 'MED'}]
+        e['calls'].append(cached)
+        e['steps'].append({'step_id': cached['step_id'], 'status': 'success'})
+        monkeypatch.setitem(followup.TOOLS, 'get_publication_by_pmid', lambda **kw: pytest.fail('cached'))
+    else:
+        monkeypatch.setitem(followup.TOOLS, 'get_publication_by_pmid', lambda **kw: {
+            'source_url': 'https://example.org/456', 'status': 'error', 'raw_record': None, 'error': 'error'})
+    save_execution(e, tmp_path / 'execution.json')
+    report = bridge.organize_execution(e, object(), tmp_path / 'organization.json',
+                                       execution_path=tmp_path / 'execution.json')
+    save_summary(dict(schema_version='1.0', run_id=e['run_id'], question=e['manifest']['original_question'],
+                      status=report['status'], output_dir=str(tmp_path), elapsed_seconds=0.0, stages={},
+                      delivery=dict(execution_file=str((tmp_path / 'execution.json').resolve()),
+                                    analysis_step_ids=[], scope='test',
+                                    organization_file=str((tmp_path / 'organization.json').resolve()),
+                                    material_delivery=report['material_delivery'])), tmp_path / 'summary.json')
+    return report
+
+
+@pytest.mark.parametrize('kind,status', [('cached', 'completed'), ('error', 'incomplete')])
+def test_writer_followups_round_trip_content_bound(monkeypatch, tmp_path, kind, status):
+    _organized(monkeypatch, tmp_path, kind)
+    assert sorted(_raw(tmp_path / 'summary.json')['delivery']['content_sha256']) == \
+        ['execution', 'followup_execution', 'preparation']
+    run = load_linked_run(tmp_path / 'summary.json')
+    assert Path(run.execution_path) == (tmp_path / 'organization.followup.execution.json').resolve()
+    assert run.execution['status'] == status
+    assert Agent2MaterialReader(tmp_path / 'summary.json').preparation is not None
 
 
 @pytest.mark.parametrize('target', ['summary', 'organization'])
@@ -308,6 +376,7 @@ def test_interrupted_zero_call_followup_keeps_the_original_pair(monkeypatch, tmp
 ])
 def test_followup_status_changes_only_by_the_writer_downgrade(followup_run, status, appended_error, accepted):
     path, report = followup_run
+    _edit(path / 'summary.json', lambda d: d.pop('schema_version'))  # unversioned: the extension check alone decides
     assert load_execution(path / 'execution.json').status == 'completed'
 
     def change(data):

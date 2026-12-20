@@ -237,6 +237,25 @@ def test_completed_cards_reused_only_for_same_input_and_contract(material_run,tm
     with pytest.raises(ValueError,match='incompatible'):flow.run(reader,out)
 
 
+def test_output_dir_identity_is_the_material_read_not_source_or_code_bytes(material_run,tmp_path,monkeypatch):
+    import agent2_workflow
+    reader=Agent2MaterialReader(material_run);flow=runner(NIM());out=tmp_path/'flow'
+    flow.run(reader,out)
+    # Code edit (the files the earlier identity hashed) and source file bytes that leave the material equal.
+    code=tmp_path/'code';code.mkdir()
+    for name in ('agent2_workflow.py','agent2_evidence.py','agent2_nim.py','agent2_scope.py','agent2_material.py','schemas.py',
+                 'strict_json.py','stage_artifacts.py'):
+        (code/name).write_text('# unrelated edit\n',encoding='utf-8')
+    monkeypatch.setattr(agent2_workflow,'__file__',str(code/'agent2_workflow.py'))
+    for path in (reader.summary_path,Path(reader.organization_path)):
+        path.write_text(json.dumps(json.loads(path.read_text(encoding='utf-8')),ensure_ascii=False,indent=4),encoding='utf-8')
+    assert len(runner(NIM()).run(Agent2MaterialReader(material_run),out)['reused_cards'])==5
+    # A change to the material Agent 2 reads.
+    changed=Agent2MaterialReader(material_run);record=next(iter(changed.records.values()))
+    record['raw_record']['identity_probe']='changed'
+    with pytest.raises(ValueError,match='incompatible'):runner(NIM()).run(changed,out)
+
+
 def test_cached_card_tampering_and_changed_model_contract_are_not_reused(material_run,tmp_path):
     reader=Agent2MaterialReader(material_run);client=NIM();flow=runner(client);out=tmp_path/'flow'
     flow.run(reader,out)
@@ -268,8 +287,9 @@ def test_saved_collection_and_zero_record_plan_failure_reach_synthesis(monkeypat
     assert any(s.get('source')=='open_targets' and s.get('truncated') is True for s in statuses)
     manifest=json.loads((tmp_path/'flow/manifest.json').read_text())
     assert set(manifest['sources'])=={'summary_file','organization_file','execution_file','preparation_file'}
+    # The organization's own copy never reaches Agent 2 -> not part of the dir identity: the dir stays resumable.
     original['plan_material_status'][0]['state']='not_provided';org.write_text(json.dumps(original))
-    with pytest.raises(ValueError,match='incompatible'):runner(NIM()).run(Agent2MaterialReader(summary),tmp_path/'flow')
+    assert runner(NIM()).run(Agent2MaterialReader(summary),tmp_path/'flow')['reused_cards']
 
 
 def test_local_readback_has_only_requested_original_and_one_round(material_run,tmp_path):

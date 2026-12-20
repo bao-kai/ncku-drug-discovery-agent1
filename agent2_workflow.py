@@ -242,18 +242,19 @@ class Agent2EvidenceWorkflow:
         self.identities=[dict(mention=u.get('mention'),binding={k:v for k,v in u.get('binding',{}).items()
             if k in ('original_mention','status','parent_gene','parent_gene_id','scope')}) for u in self.view['context'].get('identities',[])]
         out=Path(output_dir);out.mkdir(parents=True,exist_ok=True)
+        # Dir identity = what Agent 2 reads (verified view + run context) + what it sends (model/extraction/synthesis
+        # contracts); source file bytes and code files stay out: an edit that leaves both unchanged keeps the dir resumable.
+        identity=dict(source_run_id=reader.run_id,question=self.view['original_question'],scope=self.view['scope'],
+            material_view=digest(dict(view=self.view,context=self.context)),model_contract=self.adapter.contract,
+            extraction_contract=digest(self.adapter.request('extract',{},Extraction)),synthesis_contract=Synthesis.model_json_schema())
+        fingerprint=digest(identity)
         source_files={k:self.view['material_delivery'].get(k) for k in ('preparation_file','execution_file')}
         source_files.update(summary_file=str(reader.summary_path),organization_file=reader.organization_path)
-        manifest=dict(source_run_id=reader.run_id,question=self.view['original_question'],scope=self.view['scope'],
-            sources={k:dict(path=p,sha256=__import__('hashlib').sha256(Path(p).read_bytes()).hexdigest())
-                     for k,p in source_files.items() if p and Path(p).is_file()},model_contract=self.adapter.contract,
-            extraction_contract=digest(self.adapter.request('extract',{},Extraction)),synthesis_contract=Synthesis.model_json_schema(),
-            implementation_hashes={name:__import__('hashlib').sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
-                for name in ('agent2_workflow.py','agent2_evidence.py','agent2_nim.py','agent2_scope.py','agent2_material.py','schemas.py','strict_json.py','stage_artifacts.py')})
-        fingerprint=digest(manifest)
         if (out/'manifest.json').exists() and json.loads((out/'manifest.json').read_text(encoding='utf8'))['input_hash']!=fingerprint:
-            raise ValueError('Output directory belongs to incompatible source/version/question/scope/model contract')
-        if not (out/'manifest.json').exists():save(out/'manifest.json',dict(input_hash=fingerprint,**manifest))
+            raise ValueError('Output directory belongs to an incompatible material view/question/scope/model contract '
+                             '(or to an earlier identity scheme); write this run to a new output directory')
+        if not (out/'manifest.json').exists():
+            save(out/'manifest.json',dict(input_hash=fingerprint,**identity,sources={k:p for k,p in source_files.items() if p}))
         self.run_dir=out/f'run_{len(list(out.glob("run_*")))+1:03d}';self.run_dir.mkdir(exist_ok=False)
         for folder in ('cards','synthesis','model_calls'):(self.run_dir/folder).mkdir()
         save(self.run_dir/'material_context.json',self.context)

@@ -35,6 +35,21 @@ def persist_material_run(e,tmp_path):
     return summary
 
 
+def test_unversioned_sparse_run_written_before_typed_artifacts_still_loads(tmp_path):
+    # The exact shape main's fixture saved: no schema_version, summary question or delivery step ids/scope.
+    e=execution();p=prepare_execution(e)
+    raw=tmp_path/'execution.json';prep=tmp_path/'organization.preparation.json'
+    raw.write_text(json.dumps(e),encoding='utf8');prep.write_text(p.model_dump_json(),encoding='utf8')
+    delivery=native_material_delivery(p,prep,raw)
+    org=tmp_path/'organization.json';org.write_text(json.dumps(dict(source_run_id=e['run_id'],status='incomplete',
+        material_delivery=delivery,prepared_input_file=str(prep),plan_material_status=[],assessed_filters=[])),encoding='utf8')
+    summary=tmp_path/'summary.json';summary.write_text(json.dumps(dict(run_id=e['run_id'],status='incomplete',
+        delivery=dict(execution_file=str(raw),organization_file=str(org),material_delivery=delivery))),encoding='utf8')
+    reader=Agent2MaterialReader(summary)
+    assert reader.preparation is not None and len(reader.index)==5
+    assert reader.question==e['manifest']['original_question']
+
+
 def test_local_slice_is_source_checked_keeps_zero_false_and_other_material_local(material_run):
     reader=Agent2MaterialReader(material_run)
     view=reader.select(disease_id='D',target_id='T',source='open_targets')

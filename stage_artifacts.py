@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, ClassVar, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, PrivateAttr, ValidationInfo, model_validator
+from pydantic import BaseModel, ConfigDict, PrivateAttr, ValidationError, ValidationInfo, model_validator
 
 from run_records import same_json
 
@@ -29,7 +29,26 @@ class ArtifactVersionError(ValueError):
 
 
 class _Model(BaseModel):
+    """Fields optional only for prior versions are pinned for the current one (validation context `current`,
+    default True; nested models see the artifact's context)."""
     model_config = ConfigDict(strict=True, extra='forbid')
+    REQUIRED: ClassVar[frozenset[str]] = frozenset()  # current version: present and not null; a prior may lack them
+    PRIOR_ONLY: ClassVar[frozenset[str]] = frozenset()  # prior-generation keys, never written by the current writer
+    # Current version: present keys that may hold null; every other present key must not. None = nulls unchecked.
+    NULLABLE: ClassVar[frozenset[str] | None] = None
+
+    @model_validator(mode='after')
+    def _current_shape(self, info: ValidationInfo):
+        if not (info.context or {}).get('current', True):
+            return self
+        present = self.model_fields_set | set(self.model_extra or {})
+        checked = present if self.NULLABLE is not None else present & self.REQUIRED
+        nulls = sorted(k for k in checked - (self.NULLABLE or frozenset()) if getattr(self, k) is None)
+        missing, prior = sorted(self.REQUIRED - present), sorted(self.PRIOR_ONLY & present)
+        if missing or nulls or prior:
+            raise ValueError(f'{getattr(self, "KIND", type(self).__name__)} current version: missing {missing}; '
+                             f'null {nulls}; prior-generation keys {prior}')
+        return self
 
 
 class _Envelope(_Model):
@@ -40,20 +59,9 @@ class _Artifact(_Model):
     KIND: ClassVar[str]
     CURRENT: ClassVar[str] = '1.0'
     # Prior version -> adapter(raw, source) returning the document to validate; may raise ArtifactVersionError.
-    PRIOR: ClassVar[dict[Any, Callable[[dict, str], dict]]] = {}
-    REQUIRED: ClassVar[frozenset[str]] = frozenset()  # current-version keys a prior version may lack
-    PRIOR_ONLY: ClassVar[frozenset[str]] = frozenset()  # prior-generation keys, never written by the current writer
+    # Key None = schema_version key absent (UNVERSIONED); an explicit null or other value is no prior version.
+    PRIOR: ClassVar[dict[str | None, Callable[[dict, str], dict]]] = {}
     _source_version: str = PrivateAttr(default='1.0')
-
-    @model_validator(mode='after')
-    def _version_shape(self, info: ValidationInfo):
-        if (info.context or {}).get('version', self.CURRENT) != self.CURRENT:
-            return self
-        present = self.model_fields_set | set(self.model_extra or {})
-        missing, prior = sorted(self.REQUIRED - present), sorted(self.PRIOR_ONLY & present)
-        if missing or prior:
-            raise ValueError(f'{self.KIND} {self.CURRENT}: missing {missing}; prior-generation keys {prior}')
-        return self
 
     @property
     def source_version(self) -> str:
@@ -66,16 +74,24 @@ class _Artifact(_Model):
 def _validate(cls, raw, source):
     if not isinstance(raw, dict):
         raise ArtifactVersionError(f'{source}: {cls.KIND} must be a JSON object')
-    found = raw.get('schema_version')
-    if isinstance(found, str) and found == cls.CURRENT:
-        label, document = found, raw
-    elif isinstance(found, (str, type(None))) and found in cls.PRIOR:
-        label, document = found or UNVERSIONED, cls.PRIOR[found](raw, source)
+    if 'schema_version' not in raw:  # only key absence means unversioned; an explicit null is no version
+        label, adapter = UNVERSIONED, cls.PRIOR.get(None)
     else:
-        prior = sorted(UNVERSIONED if v is None else v for v in cls.PRIOR)
-        raise ArtifactVersionError(f'{source}: {cls.KIND} schema_version {found!r} is not supported '
-                                   f'(current {cls.CURRENT!r}; prior via adapter: {prior or "none"})')
-    model = cls.model_validate(document, context={'version': label})
+        found = raw['schema_version']
+        label = found if isinstance(found, str) else None
+        adapter = _unchanged if label == cls.CURRENT else cls.PRIOR.get(label) if label else None
+    if adapter is None:
+        prior = sorted(f'{UNVERSIONED} (key absent)' if v is None else v for v in cls.PRIOR)
+        raise ArtifactVersionError(f'{source}: {cls.KIND} schema_version {raw.get("schema_version", "<absent>")!r} '
+                                   f'is not supported (current {cls.CURRENT!r}; prior via adapter: {prior or "none"})')
+    current = label == cls.CURRENT
+    try:
+        model = cls.model_validate(adapter(raw, source), context={'current': current})
+    except ValidationError as exc:
+        if current:
+            raise
+        raise ArtifactVersionError(f'{source}: prior {cls.KIND} version {label!r} has a shape its adapter does not '
+                                   f'support (current {cls.CURRENT!r}): {exc}') from exc
     model._source_version = label
     return model
 
@@ -89,7 +105,7 @@ def _save(cls, document, path, encoding='utf-8'):
     document = document.document() if isinstance(document, BaseModel) else document
     if not isinstance(document, dict) or not same_json(document.get('schema_version'), cls.CURRENT):
         raise ArtifactVersionError(f'{path}: a new {cls.KIND} must be written as schema_version {cls.CURRENT!r}')
-    cls.model_validate(document, context={'version': cls.CURRENT})
+    cls.model_validate(document, context={'current': True})
     Path(path).write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding=encoding)
     return document
 
@@ -195,6 +211,7 @@ class MaterialDelivery(_Model):
     source_record_count: int
     execution_file: str | None
     scope: str
+    NULLABLE = frozenset({'execution_file'})  # organization run without a saved execution path
 
 
 class OrganizationReport(_Artifact):
@@ -208,6 +225,7 @@ class OrganizationReport(_Artifact):
         'material_delivery', 'target_selection_results', 'target_identity_inventory', 'assessed_filters',
         'plan_material_status', 'material_requirements'})
     PRIOR_ONLY = frozenset({'initial_groups', 'initial_prepared_input_file', 'initial_source_execution_file'})
+    NULLABLE = frozenset({'source_execution_file'})  # organize_execution without execution_path
     schema_version: Literal['1.0'] | None = None
     source_run_id: str
     status: Literal['running', 'references_validated', 'incomplete', 'no_material']
@@ -269,15 +287,18 @@ class OrganizationStage(_Model):
 
 
 class SummaryStages(_Model):
+    NULLABLE = frozenset()
     planner: PlannerStage | None = None
     execution: ExecutionStage | None = None
     organization: OrganizationStage | None = None
 
 
 class SummaryDelivery(_Model):
-    execution_file: str
-    analysis_step_ids: list[str]
-    scope: str
+    REQUIRED = frozenset({'execution_file', 'analysis_step_ids', 'scope'})  # main's sparse test summary lacks them
+    NULLABLE = frozenset()
+    execution_file: str | None = None
+    analysis_step_ids: list[str] | None = None
+    scope: str | None = None
     organization_file: str | None = None
     material_delivery: MaterialDelivery | None = None
     answer_file: str | None = None
@@ -291,13 +312,15 @@ def _prior_summary(raw, source):
 
 
 class RunSummary(_Artifact):
-    """'1.0' from 2026-12-20; unversioned with run_id = same shape (identity adapter); without run_id = rejected."""
+    """'1.0' from 2026-12-20; unversioned with run_id = same shape, question and delivery details optional (identity
+    adapter, as main's Agent2MaterialReader read it); without run_id = rejected."""
     KIND: ClassVar[str] = 'run summary'
     PRIOR = {None: _prior_summary}
-    REQUIRED = frozenset({'schema_version', 'output_dir', 'elapsed_seconds', 'stages'})
+    REQUIRED = frozenset({'schema_version', 'question', 'output_dir', 'elapsed_seconds', 'stages'})
+    NULLABLE = frozenset()
     schema_version: Literal['1.0'] | None = None
     run_id: str
-    question: str
+    question: str | None = None  # unversioned: may be absent -> the execution's question is the run's
     status: Literal['running', 'blocked_at_planner', 'blocked_at_execution', 'references_validated', 'incomplete',
                     'no_material', 'workflow_error']
     output_dir: str | None = None
@@ -389,70 +412,105 @@ def _same_file(a, b):
 
 
 def _extends(base, augmented):
-    """Follow-up execution = original + appended calls/steps; every original value unchanged."""
+    """Follow-up execution = original + appended calls/steps (automatic_followup.execute_followups); every original
+    value unchanged; status changes only by that writer's downgrade: an appended error call -> 'incomplete'."""
     n, m = len(base['calls']), len(base['steps'])
     rest = lambda e: {k: v for k, v in e.items() if k not in ('calls', 'steps', 'status')}
+    status = 'incomplete' if any(c.get('status') == 'error' for c in augmented['calls'][n:]) else base['status']
     return (same_json(augmented['calls'][:n], base['calls']) and same_json(augmented['steps'][:m], base['steps'])
-            and same_json(rest(augmented), rest(base)))
+            and same_json(rest(augmented), rest(base)) and augmented['status'] == status)
+
+
+def _bound(copy, run_id, question, label):
+    """Run-scoped human context (HumanResearchClarification / HumanConfirmedEntityContext.for_run) names its run;
+    matching summary and execution copies alone do not bind them to this run."""
+    if copy is None:
+        return
+    if not isinstance(copy, dict) or copy.get('run_id') != run_id:
+        raise ValueError(f'Linked run {label} is bound to a different run')
+    if question is not None and copy.get('original_question') != question:
+        raise ValueError(f'Linked run {label} is bound to a different question')
+
+
+def _saved(path):
+    return str(Path(path).resolve()) if path and Path(path).is_file() else None
 
 
 def load_linked_run(summary_path) -> LinkedRun:
+    """Only the base execution (summary's, else the organization's non-follow-up source) stands unverified; any other
+    effective execution must extend the saved base -> hiding a file never skips a check."""
     path = Path(summary_path).resolve()
     summary = load_summary(path)
-    run_id, delivery = summary.run_id, summary.delivery
-    saved = summary.document().get('delivery', {})
-    organization_path = delivery.organization_file if delivery else None
-    if not organization_path and path.with_name('organization.json').is_file():
-        organization_path = path.with_name('organization.json')
-    organization = None
-    if organization_path and Path(organization_path).is_file():
-        organization_path = str(Path(organization_path).resolve())
-        organization = load_organization(organization_path)
+    run_id, question = summary.run_id, summary.question  # question: None only in unversioned summaries
+    _bound(summary.research_clarification, run_id, question, 'summary research clarification')
+    saved = summary.document().get('delivery') or {}
+    original = saved.get('execution_file')
+    organization_path = _saved(saved.get('organization_file') or path.with_name('organization.json'))
+    organization = load_organization(organization_path) if organization_path else None
+    if organization is not None:
         if organization.source_run_id != run_id:
             raise ValueError('Linked run organization belongs to a different run')
-        if organization.research_question is not None and organization.research_question != summary.question:
+        if None not in (organization.research_question, question) and organization.research_question != question:
             raise ValueError('Linked run organization question differs from the summary question')
-    else:
-        organization_path = None
-    material_delivery = saved.get('material_delivery') or (
-        organization.document().get('material_delivery') if organization else None) or {}
-    if material_delivery and material_delivery.get('source_run_id') != run_id:
+    # Every saved delivery is checked, not only the one forwarded.
+    deliveries = [d for d in (saved.get('material_delivery'),
+                              organization.document().get('material_delivery') if organization else None) if d]
+    if any(d.get('source_run_id') != run_id for d in deliveries):
         raise ValueError('Linked run material delivery belongs to a different run')
-    original = delivery.execution_file if delivery else None
+    material_delivery = deliveries[0] if deliveries else {}
     followup = (organization.followup or {}) if organization else {}
     followup_execution = followup.get('execution_file')
+    base = original
     if organization is not None:
+        named = organization.source_execution_file
         # Prior organizers named the follow-up execution as their source; current ones name the original.
         sources = [original] + ([followup_execution] if organization.source_version != organization.CURRENT else [])
-        if organization.source_execution_file and original and not any(
-                _same_file(organization.source_execution_file, s) for s in sources):
+        if named and original and not any(_same_file(named, s) for s in sources):
             raise ValueError('Linked run organization names a different source execution')
-        expected = ((followup_execution, followup.get('prepared_input_file')) if followup_execution
-                    else (original, organization.prepared_input_file))
-        for got, want, label in zip((material_delivery.get('execution_file'), material_delivery.get('preparation_file')),
-                                    expected, ('execution', 'preparation')):
-            if got is not None and not _same_file(got, want):
-                raise ValueError(f'Linked run material delivery {label} file is not the effective '
-                                 f'{"follow-up" if followup_execution else "original"} {label}')
-    execution_path = material_delivery.get('execution_file') or original
-    execution = {}
-    if execution_path and Path(execution_path).is_file():
-        execution_path = str(Path(execution_path).resolve())
+        if base is None and named and not _same_file(named, followup_execution):
+            base = named
+        execution_path = followup_execution or base  # the organization's latest execution, not a delivery's
+    else:
+        execution_path = material_delivery.get('execution_file') or base
+    for d in deliveries:
+        if d.get('execution_file') is not None and not _same_file(d['execution_file'], execution_path):
+            raise ValueError('Linked run material delivery execution file is not the effective execution')
+    execution, unchanged = {}, False
+    if _saved(execution_path):
+        execution_path = _saved(execution_path)
         execution = load_execution(execution_path).document()
         if execution['run_id'] != run_id:
             raise ValueError('Linked run execution belongs to a different run')
-        if execution['manifest']['original_question'] != summary.question:
+        asked = execution['manifest']['original_question']
+        if question is not None and asked != question:
             raise ValueError('Linked run execution question differs from the summary question')
         if not same_json(summary.research_clarification, execution.get('research_clarification')):
             raise ValueError('Linked run research clarification differs between summary and execution')
+        _bound(execution.get('research_clarification'), run_id, asked, 'execution research clarification')
         hcc = execution.get('human_confirmed_context')
+        _bound(hcc, run_id, asked, 'human-confirmed scope')
         if summary.scope_basis != (hcc or {}).get('approval_basis') or (summary.scope_basis is None) != (hcc is None):
             raise ValueError('Linked run human-confirmed scope differs between summary and execution')
-        if followup_execution and _same_file(execution_path, followup_execution) and original and Path(original).is_file():
-            if not _extends(load_execution(original).document(), execution):
+        if not _same_file(execution_path, base):
+            if not _saved(base):
+                raise ValueError('Linked run execution is not the summary execution and its base execution is not '
+                                 'saved: a follow-up execution needs its verifiable original')
+            prior = load_execution(base).document()
+            if not _extends(prior, execution):
                 raise ValueError('Linked run follow-up execution does not preserve the original execution values')
-    preparation_path = material_delivery.get('preparation_file') or (
-        organization.prepared_input_file if organization else None)
+            unchanged = same_json(execution, prior)
+    if organization is None:
+        preparation_path = material_delivery.get('preparation_file')
+    elif followup_execution:
+        preparation_path = followup.get('prepared_input_file')
+        if preparation_path is None and unchanged:
+            # Interrupted before the follow-up preparation write, no call appended: the original pair still holds.
+            preparation_path = organization.prepared_input_file
+    else:
+        preparation_path = organization.prepared_input_file or material_delivery.get('preparation_file')
+    for d in deliveries:
+        if d.get('preparation_file') is not None and not _same_file(d['preparation_file'], preparation_path):
+            raise ValueError('Linked run material delivery preparation file is not the effective preparation')
     return LinkedRun(summary_path=path, summary=summary, organization_path=organization_path,
                      organization=organization, material_delivery=material_delivery,
                      execution_path=execution_path, execution=execution, preparation_path=preparation_path)

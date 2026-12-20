@@ -157,6 +157,161 @@ def test_linked_run_rejects_inconsistent_files(followup_run, damage):
         load_linked_run(path / 'summary.json')
 
 
+def _edit(path, change):
+    data = _raw(path)
+    change(data)
+    Path(path).write_text(json.dumps(data), encoding='utf-8')
+
+
+def _edit_first_call(data):
+    data['calls'][0]['arguments']['edited'] = True
+
+
+@pytest.mark.parametrize('hide,error', [
+    ('base', 'base execution is not saved'),
+    ('organization', 'does not preserve the original'),
+    ('summary_delivery', 'does not preserve the original'),
+])
+def test_followup_needs_a_verifiable_base_whatever_is_hidden(followup_run, hide, error):
+    path, report = followup_run
+    _edit(report['followup']['execution_file'], _edit_first_call)
+    if hide == 'base':
+        (path / 'execution.json').unlink()
+    elif hide == 'organization':
+        (path / 'organization.json').unlink()
+    else:
+        _edit(path / 'summary.json', lambda d: d.pop('delivery'))
+    with pytest.raises(ValueError, match=error):
+        load_linked_run(path / 'summary.json')
+
+
+def test_followup_base_alone_hidden_is_rejected(followup_run):
+    path, _ = followup_run
+    (path / 'execution.json').unlink()
+    with pytest.raises(ValueError, match='base execution is not saved'):
+        load_linked_run(path / 'summary.json')
+
+
+def test_interrupted_zero_call_followup_keeps_the_original_pair(monkeypatch, tmp_path):
+    # Interrupted after the zero-call follow-up execution and organization checkpoint, before the follow-up preparation.
+    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', organizer)
+    e = trial_execution()
+    save_execution(e, tmp_path / 'execution.json')
+    copies = []
+
+    def zero_call(execution, dispatch, **kw):
+        copies.append(json.loads(json.dumps(execution)))
+        return copies[-1], [dict(status='unmapped', tool='get_publication_by_pmid', origin_flags=[])]
+    real = bridge.prepare_execution
+
+    def interrupted(execution):
+        if copies and execution is copies[-1]:
+            raise RuntimeError('interrupted before the follow-up preparation write')
+        return real(execution)
+    monkeypatch.setattr(bridge, 'execute_followups', zero_call)
+    monkeypatch.setattr(bridge, 'prepare_execution', interrupted)
+    with pytest.raises(RuntimeError, match='interrupted'):
+        bridge.organize_execution(e, object(), tmp_path / 'organization.json', execution_path=tmp_path / 'execution.json')
+    monkeypatch.setattr(bridge, 'prepare_execution', real)
+    organization = _raw(tmp_path / 'organization.json')
+    assert organization['followup']['network_calls'] == 0 and 'prepared_input_file' not in organization['followup']
+    save_summary(dict(schema_version='1.0', run_id=e['run_id'], question=e['manifest']['original_question'],
+                      status='workflow_error', output_dir=str(tmp_path), elapsed_seconds=0.0, stages={},
+                      delivery=dict(execution_file=str((tmp_path / 'execution.json').resolve()),
+                                    analysis_step_ids=[], scope='test',
+                                    organization_file=str((tmp_path / 'organization.json').resolve()),
+                                    material_delivery=organization['material_delivery'])), tmp_path / 'summary.json')
+    run = load_linked_run(tmp_path / 'summary.json')
+    assert Path(run.execution_path) == (tmp_path / 'organization.followup.execution.json').resolve()
+    assert Path(run.preparation_path) == (tmp_path / 'organization.preparation.json').resolve()
+    assert Agent2MaterialReader(tmp_path / 'summary.json').preparation is not None
+    # An appended call makes the original preparation stale: no fallback then.
+    _edit(tmp_path / 'organization.followup.execution.json',
+          lambda d: (d['calls'].append(dict(d['calls'][0], call_id='appended')), d['steps'].append(d['steps'][0])))
+    with pytest.raises(ValueError, match='not the effective preparation'):
+        load_linked_run(tmp_path / 'summary.json')
+
+
+@pytest.mark.parametrize('status,appended_error,accepted', [
+    ('not_executable', False, False),
+    ('incomplete', False, False),
+    ('incomplete', True, True),  # automatic_followup.execute_followups: an appended error call downgrades
+    ('completed', True, False),
+])
+def test_followup_status_changes_only_by_the_writer_downgrade(followup_run, status, appended_error, accepted):
+    path, report = followup_run
+    assert load_execution(path / 'execution.json').status == 'completed'
+
+    def change(data):
+        data['status'] = status
+        if appended_error:
+            data['calls'][-1]['status'] = 'error'
+    _edit(report['followup']['execution_file'], change)
+    if accepted:
+        assert load_linked_run(path / 'summary.json').execution['status'] == 'incomplete'
+    else:
+        with pytest.raises(ValueError, match='does not preserve the original'):
+            load_linked_run(path / 'summary.json')
+
+
+@pytest.mark.parametrize('target,key', [
+    ('summary.json', 'stages'), ('summary.json', 'delivery'), ('summary.json', 'question'),
+    ('organization.json', 'groups'), ('organization.json', 'research_question'),
+])
+def test_current_version_keys_are_not_null(followup_run, target, key):
+    path, _ = followup_run
+    _edit(path / target, lambda d: d.update({key: None}))
+    with pytest.raises(ValueError, match=rf"null \['{key}'\]"):
+        load_linked_run(path / 'summary.json')
+
+
+def test_prior_summary_with_null_delivery_is_an_empty_link(tmp_path):
+    summary = tmp_path / 'summary.json'
+    summary.write_text(json.dumps(dict(question='Q', run_id='r', status='blocked_at_planner', delivery=None)), 'utf-8')
+    run = load_linked_run(summary)
+    assert (run.execution_path, run.execution, run.material_delivery, run.preparation_path) == (None, {}, {}, None)
+
+
+def test_every_saved_delivery_is_bound_to_the_run(followup_run):
+    path, _ = followup_run
+    _edit(path / 'organization.json', lambda d: d['material_delivery'].update(source_run_id='other'))
+    with pytest.raises(ValueError, match='material delivery belongs to a different run'):
+        load_linked_run(path / 'summary.json')
+
+
+def test_without_deliveries_the_organization_followup_is_the_effective_pair(followup_run):
+    path, report = followup_run
+    _edit(path / 'summary.json', lambda d: d['delivery'].pop('material_delivery'))
+    _edit(path / 'organization.json', lambda d: (d.pop('schema_version'), d.pop('material_delivery')))  # prior
+    run = load_linked_run(path / 'summary.json')
+    assert Path(run.execution_path) == (path / 'organization.followup.execution.json').resolve()
+    assert Path(run.preparation_path) == (path / 'organization.followup.preparation.json').resolve()
+    assert len(run.execution['calls']) == 2
+
+
+@pytest.mark.parametrize('copy,error', [
+    ('clarification_run', 'research clarification is bound to a different run'),
+    ('clarification_question', 'research clarification is bound to a different question'),
+    ('confirmation_run', 'human-confirmed scope is bound to a different run'),
+])
+def test_source_only_read_checks_embedded_run_bindings(monkeypatch, tmp_path, copy, error):
+    path, _ = _workflow(monkeypatch, tmp_path, 'source_only')
+    question = _raw(path / 'summary.json')['question']
+    context = dict(original_question=question, confirmation_question='Which scope?', user_response='This one.',
+                   run_id='other-run' if copy.endswith('_run') else _raw(path / 'summary.json')['run_id'])
+    if copy == 'clarification_question':
+        context['original_question'] = 'Another question?'
+    if copy == 'confirmation_run':
+        confirmed = dict(context, approval_basis='explicit_user_scope_confirmation', entities=[])
+        _edit(path / 'summary.json', lambda d: d.update(scope_basis='explicit_user_scope_confirmation'))
+        _edit(path / 'execution.json', lambda d: d.update(human_confirmed_context=confirmed))
+    else:  # identical copies in summary and execution: equal to each other, foreign to this run
+        for name in ('summary.json', 'execution.json'):
+            _edit(path / name, lambda d: d.update(research_clarification=context))
+    with pytest.raises(ValueError, match=error):
+        load_linked_run(path / 'summary.json')
+
+
 def test_prior_unversioned_artifacts_load_through_adapters(tmp_path):
     summary = tmp_path / 'summary.json'
     summary.write_text(json.dumps(dict(question='Q', run_id='r', status='blocked_at_planner', stages={})), 'utf-8')
@@ -172,6 +327,12 @@ def test_prior_unversioned_artifacts_load_through_adapters(tmp_path):
 @pytest.mark.parametrize('loader,document', [
     (load_summary, dict(question='Q', status='incomplete')),  # predates run_id
     (load_summary, dict(schema_version='2.0', question='Q', run_id='r', status='incomplete')),
+    # Only an absent key means unversioned: an explicit null takes no prior adapter.
+    (load_summary, dict(schema_version=None, question='Q', run_id='r', status='blocked_at_planner', stages={})),
+    (load_organization, dict(schema_version=None, source_run_id='r', status='incomplete')),
+    (load_agent2_report, dict(schema_version=None)),
+    # A prior shape its adapter does not accept is explained by version, not as a bare shape error.
+    (load_summary, dict(question='Q', run_id='r', status='not_a_status')),
     (load_organization, dict(schema_version=1.0, source_run_id='r', status='incomplete')),
     (load_execution, dict(run_id='r', manifest={'original_question': 'Q'}, status='completed', calls=[], steps=[])),
     (load_agent2_report, dict(schema_version='0.9')),

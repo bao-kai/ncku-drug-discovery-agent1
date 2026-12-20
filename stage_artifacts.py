@@ -499,17 +499,17 @@ def save_agent2_report(document, path):
 
 @dataclass(frozen=True)
 class LinkedRun:
-    """summary.json resolved to its effective (execution, preparation) pair; identity and pairing checked.
+    """summary.json resolved to the (execution, preparation) pair Agent 2 reads; run identity and hashes checked.
 
-    Native values of the preparation are checked by the consumer against a recompute (Agent2MaterialReader);
-    here: versions, run ids, question, question context, file pairing, follow-up execution = append-only extension.
+    Pair = 6206aad's Agent2MaterialReader rule; native values of the preparation are checked by the consumer against
+    a recompute (Agent2MaterialReader); here: versions, run ids, question, question context, content hashes.
     """
     summary_path: Path
     summary: RunSummary
     organization_path: str | None
     organization: OrganizationReport | None
     material_delivery: dict  # as saved: the summary's entry, else the organization's; {} when none
-    execution_path: str | None  # effective: the follow-up execution when one was delivered
+    execution_path: str | None  # material_delivery.execution_file, else the summary's delivery.execution_file
     execution: dict  # validated document of execution_path; {} when it is not saved
     preparation_path: str | None
     preparation: dict | None  # raw JSON of preparation_path, parsed from the bytes checked here; None when not saved
@@ -556,16 +556,6 @@ def _same_file(a, b):
         return False  # a missing file is only its lexical path
 
 
-def _extends(base, augmented):
-    """Follow-up execution = original + appended calls/steps (automatic_followup.execute_followups); every original
-    value unchanged; status changes only by that writer's downgrade: an appended error call -> 'incomplete'."""
-    n, m = len(base['calls']), len(base['steps'])
-    rest = lambda e: {k: v for k, v in e.items() if k not in ('calls', 'steps', 'status')}
-    status = 'incomplete' if any(c.get('status') == 'error' for c in augmented['calls'][n:]) else base['status']
-    return (same_json(augmented['calls'][:n], base['calls']) and same_json(augmented['steps'][:m], base['steps'])
-            and same_json(rest(augmented), rest(base)) and augmented['status'] == status)
-
-
 def _bound(copy, run_id, question, label):
     """Run-scoped human context (HumanResearchClarification / HumanConfirmedEntityContext.for_run) names its run;
     matching summary and execution copies alone do not bind them to this run."""
@@ -581,28 +571,14 @@ def _saved(path):
     return os.path.abspath(path) if path and Path(path).is_file() else None
 
 
-def _is_followup(path, declared, files):
-    """Legacy runs only: follow-up = the organization's followup.execution_file, the writer's file name
-    (finish_followup: `*.followup.execution.json`), both by normalized identity, or an appended call's followup_round
-    (automatic_followup.execute_followups; no original execution carries one)."""
-    if _same_file(path, declared) or _identity(path).endswith(os.path.normcase('.followup.execution.json')):
-        return True
-    if not _saved(path):
-        return False
-    try:
-        data = files.json(path)
-    except ValueError:
-        return False  # not an execution: its own load names the error
-    calls = data.get('calls') if isinstance(data, dict) else None
-    return isinstance(calls, list) and any(isinstance(c, dict) and c.get('followup_round') is not None for c in calls)
-
-
 def load_linked_run(summary_path) -> LinkedRun:
-    """Current summaries: base = delivery.execution_file; every current artifact (summary, organization) must hold
-    the content hashes of exactly the files it links, and every effective file must be bound by one of them -> a
-    stale, partial or other-run file is rejected (accidental mismatch, not forgery: the hashes are unkeyed).
-    Unversioned summaries: best-effort chain (base = the original every non-follow-up declaration names).
-    Either way any other effective execution must extend the saved base. Each file is read once."""
+    """The pair 6206aad's Agent2MaterialReader read, in every state a writer leaves (retries and hard stops included):
+    delivery = summary material_delivery, else the organization's; execution = its execution_file, else the summary's
+    delivery.execution_file; preparation = its preparation_file, else organization prepared_input_file. A preparation
+    that does not match its execution fails the consumer's recompute, as on main.
+    Hashes (accidental mismatch, not forgery: unkeyed): a current artifact's recorded roles must equal its links, and
+    a selected file is checked against every current artifact that binds it; one no current artifact binds (a legacy
+    run, or a file of an earlier revision a summary still names) is read as on main. Each file is read once."""
     files = _Snapshot()
     path = Path(os.path.abspath(summary_path))
     summary = files.load(RunSummary, path)
@@ -613,49 +589,19 @@ def load_linked_run(summary_path) -> LinkedRun:
     at_summary = lambda p: _anchored(p, path.parent)
     organization_path = _saved(at_summary(saved.get('organization_file')) or path.with_name('organization.json'))
     organization = files.load(OrganizationReport, organization_path) if organization_path else None
-    organization_dir = Path(organization_path).parent if organization_path else None
-    at_organization = lambda p: _anchored(p, organization_dir)
+    at_organization = lambda p: _anchored(p, Path(organization_path).parent if organization_path else path.parent)
     if organization is not None and organization.source_run_id != run_id:
         raise ValueError('Linked run organization belongs to a different run')
-    # Every saved delivery names this run. The organization's delivery owns the effective pair (each Organizer write
-    # re-saves it); the summary's copy is a run-query-time record (a retry or organize-evidence in place changes the
-    # pair without re-saving the summary), forwarded and checked only when the organization has no delivery.
-    deliveries = [(d, at) for d, at in ((organization.document().get('material_delivery') if organization else None,
-                                         at_organization), (saved.get('material_delivery'), at_summary)) if d]
-    if any(d.get('source_run_id') != run_id for d, _ in deliveries):
+    organization_delivery = (organization.document().get('material_delivery') if organization else None) or {}
+    if saved.get('material_delivery'):
+        material_delivery, at_material = saved['material_delivery'], at_summary
+    else:
+        material_delivery, at_material = organization_delivery, at_organization
+    if any(d and d.get('source_run_id') != run_id for d in (material_delivery, organization_delivery)):
         raise ValueError('Linked run material delivery belongs to a different run')
-    owner = deliveries[:1]
-    material_delivery, at_material = owner[0] if owner else ({}, at_summary)
-    followup = (organization.followup or {}) if organization else {}
-    followup_execution = at_organization(followup.get('execution_file'))
-    named = at_organization(organization.source_execution_file) if organization else None
-    current = summary.source_version == summary.CURRENT
-    if current:  # content-bound below: the summary's own execution is the base, nothing inferred
-        base = at_summary(saved.get('execution_file'))
-        if named and not _same_file(named, base):
-            raise ValueError('Linked run organization names a different source execution')
-    else:
-        # Prior organizers named the follow-up as their source and kept the original as initial_source_execution_file.
-        declared = [p for p in (at_summary(saved.get('execution_file')), named,
-                                at_organization(organization.initial_source_execution_file) if organization else None)
-                    if p and not _is_followup(p, followup_execution, files)]
-        if any(not _same_file(p, declared[0]) for p in declared):
-            raise ValueError('Linked run declarations name different original executions')
-        base = declared[0] if declared else None
-    if organization is not None:
-        execution_path = followup_execution or base  # the organization's latest execution, not a delivery's
-    else:
-        execution_path = at_material(material_delivery.get('execution_file')) or base
-    # A null delivery link only for an organization run without a saved execution (organize_execution without path).
-    unlinked = organization is not None and named is None and not followup_execution
-    for d, at in owner:
-        link = at(d.get('execution_file'))
-        if (link is None and not unlinked) or (link is not None and not _same_file(link, execution_path)):
-            raise ValueError('Linked run material delivery execution file is not the effective execution')
-    execution, unchanged = {}, False
-    asked = question
-    if _saved(execution_path):
-        execution_path = _saved(execution_path)
+    execution_path = _saved(at_material(material_delivery.get('execution_file')) or at_summary(saved.get('execution_file')))
+    execution, asked = {}, question
+    if execution_path:
         execution = files.load(ExecutionReport, execution_path).document()
         if execution['run_id'] != run_id:
             raise ValueError('Linked run execution belongs to a different run')
@@ -669,35 +615,16 @@ def load_linked_run(summary_path) -> LinkedRun:
         _bound(hcc, run_id, asked, 'human-confirmed scope')
         if summary.scope_basis != (hcc or {}).get('approval_basis') or (summary.scope_basis is None) != (hcc is None):
             raise ValueError('Linked run human-confirmed scope differs between summary and execution')
-        if not _same_file(execution_path, base):
-            if not _saved(base):
-                raise ValueError('Linked run execution is not the base execution and no distinct base execution is '
-                                 'saved: a follow-up execution needs its verifiable original')
-            prior = files.load(ExecutionReport, base).document()
-            if not _extends(prior, execution):
-                raise ValueError('Linked run follow-up execution does not preserve the original execution values')
-            unchanged = same_json(execution, prior)
     # Summary question, else (unversioned summary) the execution's.
     if organization is not None and None not in (organization.research_question, asked) \
             and organization.research_question != asked:
         raise ValueError('Linked run organization question differs from the run question')
-    if organization is None:
-        preparation_path = at_material(material_delivery.get('preparation_file'))
-    elif followup_execution:
-        preparation_path = at_organization(followup.get('prepared_input_file'))
-        if preparation_path is None and unchanged:
-            # Interrupted before the follow-up preparation write, no call appended: the original pair still holds.
-            preparation_path = at_organization(organization.prepared_input_file)
-    else:
-        preparation_path = (at_organization(organization.prepared_input_file)
-                            or at_material(material_delivery.get('preparation_file')))
-    for d, at in owner:
-        if d.get('preparation_file') is not None and not _same_file(at(d['preparation_file']), preparation_path):
-            raise ValueError('Linked run material delivery preparation file is not the effective preparation')
-    preparation = files.json(preparation_path) if _saved(preparation_path) else None
-    bound = []
+    preparation_path = _saved(at_material(material_delivery.get('preparation_file'))
+                              or (at_organization(organization.prepared_input_file) if organization else None))
+    preparation = files.json(preparation_path) if preparation_path else None
+    selected = [p for p in (execution_path, preparation_path) if p]
     for label, artifact, directory in (('summary', summary, path.parent),
-                                       ('organization', organization, organization_dir)):
+                                       ('organization', organization, organization_path and Path(organization_path).parent)):
         if artifact is None or artifact.source_version != artifact.CURRENT:
             continue  # prior versions carry no content hashes
         document = artifact.document()
@@ -707,13 +634,8 @@ def load_linked_run(summary_path) -> LinkedRun:
             raise ValueError(f'Linked run {label} content hashes {sorted(recorded)} do not bind its linked files '
                              f'{sorted(links)}')
         for role, p in links.items():
-            if not _saved(p) or files.sha256(p) != recorded[role]:
+            if any(_same_file(p, s) for s in selected) and files.sha256(p) != recorded[role]:
                 raise ValueError(f'Linked run {role} file differs from the content the {label} recorded')
-            bound.append(p)
-    if current:
-        for role, p in (('execution', base), ('effective execution', execution_path), ('preparation', preparation_path)):
-            if p and not any(_same_file(p, b) for b in bound):
-                raise ValueError(f'Linked run {role} file is bound by no content hash')
     return LinkedRun(summary_path=path, summary=summary, organization_path=organization_path,
                      organization=organization, material_delivery=material_delivery,
                      execution_path=execution_path, execution=execution, preparation_path=preparation_path,

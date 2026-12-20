@@ -1,0 +1,76 @@
+{
+  "schema_version": "1.0",
+  "run_id": "run-test",
+  "question": "What source material was collected for KRAS? Retrieve PMID 456.",
+  "status": "workflow_error",
+  "output_dir": "{RUN}",
+  "elapsed_seconds": 0.002,
+  "stages": {
+    "planner": {
+      "status": "accepted",
+      "execution_checked": true,
+      "calls": 0,
+      "elapsed_seconds": 0.0
+    },
+    "execution": {
+      "status": "completed",
+      "calls": 1,
+      "uniprot_calls": 0,
+      "elapsed_seconds": 0.001
+    }
+  },
+  "delivery": {
+    "execution_file": "{RUN}/execution.json",
+    "analysis_step_ids": [],
+    "scope": "Source inventory and references, not clinical efficacy or expert scientific approval",
+    "organization_file": "{RUN}/organization.json",
+    "material_delivery": {
+      "producer": "python",
+      "source_run_id": "run-test",
+      "basic_records": [
+        {
+          "snapshot_id": "06c2661e-ed70-5a6e-9bbf-ac43c60554fb",
+          "source": "clinicaltrials_gov",
+          "record_pointer": "/source_records/0",
+          "fields_pointer": "/source_records/0/raw_record",
+          "call_id": "trials",
+          "native_pointer": "/records/0",
+          "plan_step_ids": [],
+          "operations": [],
+          "requirement_basis": "unknown",
+          "native_target_id": null,
+          "group_ids": [
+            "292b8845-e20c-58e8-a630-0980e433401c"
+          ]
+        }
+      ],
+      "basic_record_group_scopes": {
+        "292b8845-e20c-58e8-a630-0980e433401c": null
+      },
+      "preparation_file": "{RUN}/organization.followup.preparation.json",
+      "source_records_pointer": "/source_records",
+      "source_context_pointer": "/query_context",
+      "source_collections_pointer": "/source_collections",
+      "source_record_count": 1,
+      "execution_file": "{RUN}/organization.followup.execution.json",
+      "scope": "All saved Plan execution and authorized follow-up material; Organizer selections do not filter this delivery. Native subject, filter, background and collection states retain their recorded scope; no scientific acceptance is implied."
+    }
+  },
+  "original_error": {
+    "type": "RuntimeError",
+    "causes": [
+      {
+        "type": "RuntimeError",
+        "message": "Organizer failed after save 5"
+      }
+    ],
+    "http_status": null,
+    "request_id": null,
+    "safe_headers": {},
+    "safe_body": null
+  },
+  "diagnosis": {
+    "status": "not_called",
+    "adopted": false
+  }
+}

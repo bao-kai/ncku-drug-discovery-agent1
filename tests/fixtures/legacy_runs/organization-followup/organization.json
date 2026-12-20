@@ -1,0 +1,421 @@
+{
+  "schema_version": "1.0",
+  "source_run_id": "run-test",
+  "status": "references_validated",
+  "source_execution_file": "{RUN}/execution.json",
+  "research_question": "What source material was collected for KRAS? Retrieve PMID 456.",
+  "prepared_input_file": "{RUN}/organization.preparation.json",
+  "source_integrity": {
+    "status": "passed",
+    "checked_records": 1
+  },
+  "execution_status": "completed",
+  "groups": [
+    {
+      "group_id": "292b8845-e20c-58e8-a630-0980e433401c",
+      "result": {
+        "status": "references_validated",
+        "finish_reason": "stop",
+        "response_text": "{\"claims\": [{\"question_id\": \"Q1\", \"evidence_ids\": [\"E1\"]}], \"review_flags\": [{\"question_id\": \"Q1\", \"evidence_ids\": [], \"missing_material\": \"Abstract for the cited PMID 456\", \"followup_request_id\": \"9554e534-17c4-525a-8293-4f4db31c6ea6\"}]}",
+        "source_run_id": "run-test",
+        "group_id": "292b8845-e20c-58e8-a630-0980e433401c",
+        "output_contract": "source_material_v7",
+        "input_contract": "references_v1",
+        "research_question": "What source material was collected for KRAS? Retrieve PMID 456.",
+        "validation_scope": "source_assembly_and_references_only",
+        "structured_output": {
+          "group_id": "292b8845-e20c-58e8-a630-0980e433401c",
+          "research_question": "What source material was collected for KRAS? Retrieve PMID 456.",
+          "source_facts": {
+            "E1": {
+              "reference_scope": "raw_record",
+              "json_pointer": "/protocolSection/identificationModule",
+              "field_state": "populated",
+              "snapshot_ids": [
+                "06c2661e-ed70-5a6e-9bbf-ac43c60554fb"
+              ],
+              "record_count": 1,
+              "record_role": "group",
+              "value": {
+                "nctId": "NCT00000001"
+              }
+            }
+          },
+          "sources": {
+            "06c2661e-ed70-5a6e-9bbf-ac43c60554fb": {
+              "snapshot_id": "06c2661e-ed70-5a6e-9bbf-ac43c60554fb",
+              "source": "clinicaltrials_gov",
+              "record_id": "NCT00000001",
+              "source_run_id": "run-test",
+              "datasource_id": "trials",
+              "source_url": "https://example.org/trials",
+              "retrieved_at": "2026-11-08T00:00:00Z",
+              "execution_origin": {
+                "run_id": "run-test",
+                "call_id": "trials",
+                "json_pointer": "/records/0"
+              }
+            }
+          },
+          "claims": [
+            {
+              "question_id": "Q1",
+              "source_form": "source_field",
+              "evidence_ids": [
+                "E1"
+              ]
+            }
+          ],
+          "review_flags": [
+            {
+              "question_id": "Q1",
+              "evidence_ids": [
+                "E1"
+              ],
+              "missing_material": "Abstract for the cited PMID 456",
+              "followup_request_id": "9554e534-17c4-525a-8293-4f4db31c6ea6",
+              "subject_ref": "NCT00000001"
+            }
+          ],
+          "questions": {
+            "Q1": "What source material was collected for KRAS? Retrieve PMID 456."
+          },
+          "subjects": {
+            "NCT00000001": {
+              "source_evidence_ids": [
+                "E1"
+              ]
+            }
+          }
+        }
+      },
+      "verification": {
+        "schema_version": "0.1",
+        "group_id": "292b8845-e20c-58e8-a630-0980e433401c",
+        "source_run_id": "run-test",
+        "generated_at": "2026-12-20T13:03:22.525465+00:00",
+        "reviewer": null,
+        "review_method": "source_comparison",
+        "source_comparison_pending": true,
+        "scope": "source_fields_and_selection_relevance_within_the_saved_group",
+        "automated_checks": [
+          {
+            "check": "source_run",
+            "status": "passed",
+            "message": "Model result must belong to the saved source run."
+          },
+          {
+            "check": "group",
+            "status": "passed",
+            "message": "Model result must identify an existing evidence group."
+          },
+          {
+            "check": "generation_finished",
+            "status": "passed",
+            "message": "Incomplete generation or API errors do not count as verified evidence."
+          },
+          {
+            "check": "transport_completed",
+            "status": "passed",
+            "message": "Transport errors remain failures even if a stop event was received."
+          },
+          {
+            "check": "snapshot_ids_unique",
+            "status": "passed",
+            "message": "Snapshot IDs must identify distinct saved source records."
+          },
+          {
+            "check": "group_inventory",
+            "status": "passed",
+            "message": "Group counts and field statistics must agree with saved raw records."
+          },
+          {
+            "check": "input_contract",
+            "status": "passed",
+            "message": "New source scopes must use the matching self-contained input contract; historical outputs keep their original contract."
+          },
+          {
+            "check": "source_facts_match",
+            "status": "passed",
+            "message": "Rebuild the selected facts, conditions, counts and provenance from the saved records."
+          },
+          {
+            "check": "response_schema",
+            "status": "passed",
+            "message": "Response contains claims and review_flags in the expected format."
+          }
+        ],
+        "source_checks": [
+          {
+            "snapshot_id": "06c2661e-ed70-5a6e-9bbf-ac43c60554fb",
+            "source": "clinicaltrials_gov",
+            "record_id": "NCT00000001",
+            "source_url": "https://example.org/trials",
+            "retrieved_at": "2026-11-08T00:00:00+00:00",
+            "status": "passed",
+            "issues": []
+          }
+        ],
+        "collection_checks": [
+          {
+            "datasource_id": "trials",
+            "reported_total": 1,
+            "reported_fetched": 1,
+            "saved_records": 1,
+            "count_consistent": true,
+            "truncated": false,
+            "collection_warnings": [],
+            "status": "passed",
+            "message": "Row-count completeness does not establish field completeness or scientific sufficiency."
+          }
+        ],
+        "item_reviews": [
+          {
+            "item_path": "/claims/0",
+            "item": {
+              "question_id": "Q1",
+              "evidence_ids": [
+                "E1"
+              ]
+            },
+            "reference_status": "passed",
+            "source_values": [
+              {
+                "evidence_id": "E1",
+                "reference_scope": "raw_record",
+                "json_pointer": "/protocolSection/identificationModule",
+                "field_state": "populated",
+                "snapshot_ids": [
+                  "06c2661e-ed70-5a6e-9bbf-ac43c60554fb"
+                ],
+                "record_count": 1,
+                "record_role": "group",
+                "value": {
+                  "nctId": "NCT00000001"
+                },
+                "status": "passed"
+              }
+            ],
+            "source_support": "needs_review",
+            "reason": "Selection relevance, coverage and unresolved questions await source comparison."
+          },
+          {
+            "item_path": "/review_flags/0",
+            "item": {
+              "question_id": "Q1",
+              "evidence_ids": [],
+              "missing_material": "Abstract for the cited PMID 456",
+              "followup_request_id": "9554e534-17c4-525a-8293-4f4db31c6ea6"
+            },
+            "reference_status": "none_selected",
+            "source_values": [],
+            "source_support": "needs_review",
+            "reason": "Selection relevance, coverage and unresolved questions await source comparison."
+          }
+        ],
+        "status": "needs_review",
+        "group_inventory": {
+          "record_count": 1,
+          "field_inventory": {
+            "protocolSection": {
+              "populated": 1,
+              "null": 0,
+              "empty": 0,
+              "absent": 0
+            }
+          },
+          "scalar_value_counts": {}
+        }
+      }
+    }
+  ],
+  "source_collections": [
+    {
+      "datasource_id": "trials",
+      "source": "clinicaltrials_gov",
+      "total_evidence_count": 1,
+      "fetched_evidence_count": 1,
+      "truncated": false,
+      "collection_warnings": []
+    }
+  ],
+  "execution_calls": [
+    {
+      "call_id": "trials",
+      "step_id": "trials",
+      "source": "clinicaltrials_gov",
+      "tool": "test",
+      "arguments": {
+        "variables": {
+          "efoId": "D",
+          "ensemblId": "T"
+        }
+      },
+      "source_url": "https://example.org/trials",
+      "status": "success"
+    }
+  ],
+  "execution_coverage": [
+    {
+      "coverage_id": "652c3c00-4b73-5570-9fe9-d2c9febd0f6e",
+      "subject_ref": "call:trials",
+      "source": "clinicaltrials_gov",
+      "material_kind": "test",
+      "state": "collected",
+      "call_id": "trials",
+      "json_pointer": "/records",
+      "source_url": "https://example.org/trials",
+      "snapshot_ids": [
+        "06c2661e-ed70-5a6e-9bbf-ac43c60554fb"
+      ],
+      "group_ids": [
+        "292b8845-e20c-58e8-a630-0980e433401c"
+      ],
+      "returned_count": 1,
+      "total_count": 1,
+      "record_pointers": [
+        "/records/0"
+      ],
+      "scope": "Native returned collection only; field completeness and scientific sufficiency are unverified.",
+      "field_options": [
+        {
+          "field_id": "8f766cbf-d86a-5cc4-80e7-36b0a4dab1bb",
+          "json_pointer": "/protocolSection/identificationModule",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "059ab1e4-1a3d-5fa4-bf2e-b37484a8a5b5",
+          "json_pointer": "/protocolSection/referencesModule",
+          "contract": "native_record_inventory_for_this_material"
+        },
+        {
+          "field_id": "46fa553e-c4c3-576e-bce3-75804497d86d",
+          "json_pointer": "/protocolSection/statusModule",
+          "contract": "native_record_inventory_for_this_material"
+        }
+      ]
+    }
+  ],
+  "limitations": [
+    "Open Targets records sharing a native target ID are grouped together; other sources retain their call scope. Gaps remain group-local candidates, not global retrieval instructions.",
+    "The original execution retains identity/mapping calls and every raw response. Native records here retain call ID and JSON Pointer.",
+    "Source material and collection status do not establish scientific sufficiency, safety, efficacy or negative findings.",
+    "No evidence pruning. Only source-grounded selected requests can run in one supplemental round; other gaps remain unresolved."
+  ],
+  "material_delivery": {
+    "producer": "python",
+    "source_run_id": "run-test",
+    "basic_records": [
+      {
+        "snapshot_id": "06c2661e-ed70-5a6e-9bbf-ac43c60554fb",
+        "source": "clinicaltrials_gov",
+        "record_pointer": "/source_records/0",
+        "fields_pointer": "/source_records/0/raw_record",
+        "call_id": "trials",
+        "native_pointer": "/records/0",
+        "plan_step_ids": [],
+        "operations": [],
+        "requirement_basis": "unknown",
+        "native_target_id": null,
+        "group_ids": [
+          "292b8845-e20c-58e8-a630-0980e433401c"
+        ]
+      },
+      {
+        "snapshot_id": "36994c30-12da-5452-bf2c-55dae529663a",
+        "source": "europe_pmc",
+        "record_pointer": "/source_records/1",
+        "fields_pointer": "/source_records/1/raw_record",
+        "call_id": "followup_9554e534-17c4-525a-8293-4f4db31c6ea6:call",
+        "native_pointer": "/raw_record",
+        "plan_step_ids": [],
+        "operations": [],
+        "requirement_basis": "explicit_manifest_locator",
+        "native_target_id": null,
+        "group_ids": [
+          "898ca20a-5123-554a-940a-d42f1cfa78e8"
+        ]
+      }
+    ],
+    "basic_record_group_scopes": {
+      "292b8845-e20c-58e8-a630-0980e433401c": null,
+      "898ca20a-5123-554a-940a-d42f1cfa78e8": null
+    },
+    "preparation_file": "{RUN}/organization.followup.preparation.json",
+    "source_records_pointer": "/source_records",
+    "source_context_pointer": "/query_context",
+    "source_collections_pointer": "/source_collections",
+    "source_record_count": 2,
+    "execution_file": "{RUN}/organization.followup.execution.json",
+    "scope": "All saved Plan execution and authorized follow-up material; Organizer selections do not filter this delivery. Native subject, filter, background and collection states retain their recorded scope; no scientific acceptance is implied."
+  },
+  "target_selection_results": [],
+  "target_identity_inventory": [],
+  "assessed_filters": [],
+  "plan_material_status": [],
+  "material_requirements": {
+    "292b8845-e20c-58e8-a630-0980e433401c": []
+  },
+  "planned_material_gaps": {
+    "292b8845-e20c-58e8-a630-0980e433401c": [
+      {
+        "question_id": "Q1",
+        "evidence_ids": [],
+        "missing_material": "Publication metadata and abstract",
+        "followup_request_id": "9554e534-17c4-525a-8293-4f4db31c6ea6"
+      }
+    ]
+  },
+  "initial_coverage_decisions": [],
+  "followup": {
+    "round_limit": 1,
+    "requests": [
+      {
+        "request_id": "9554e534-17c4-525a-8293-4f4db31c6ea6",
+        "tool": "get_publication_by_pmid",
+        "arguments": {
+          "pmid": "456"
+        },
+        "source": "europe_pmc",
+        "material": "Publication metadata and abstract",
+        "origins": [
+          {
+            "call_id": "trials",
+            "json_pointer": "/records/0/protocolSection/referencesModule/references/0/pmid"
+          },
+          {
+            "reference_scope": "manifest",
+            "json_pointer": "/original_question"
+          }
+        ],
+        "source_run_id": "run-test",
+        "status": "success",
+        "existing_call_id": null,
+        "requirement_basis": "explicit_question_locator",
+        "origin_flags": [
+          {
+            "group_id": "292b8845-e20c-58e8-a630-0980e433401c",
+            "flag_index": 0,
+            "flag_source": "planned_material_gaps",
+            "missing_material": "Publication metadata and abstract"
+          }
+        ],
+        "result_call_id": "followup_9554e534-17c4-525a-8293-4f4db31c6ea6:call",
+        "result_snapshot_ids": [
+          "36994c30-12da-5452-bf2c-55dae529663a"
+        ]
+      }
+    ],
+    "mode": "append_only",
+    "reorganized_groups": [],
+    "failed_supplements": [],
+    "network_calls": 1,
+    "execution_file": "{RUN}/organization.followup.execution.json",
+    "source_integrity": {
+      "status": "passed",
+      "checked_records": 2
+    },
+    "prepared_input_file": "{RUN}/organization.followup.preparation.json"
+  },
+  "supplements": []
+}

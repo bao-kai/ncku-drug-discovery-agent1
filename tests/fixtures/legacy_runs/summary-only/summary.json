@@ -1,0 +1,9 @@
+{
+  "schema_version": "1.0",
+  "question": "What source material was collected for KRAS? Retrieve PMID 456.",
+  "status": "running",
+  "stages": {},
+  "output_dir": "{RUN}",
+  "run_id": "run-test",
+  "elapsed_seconds": 0.0
+}

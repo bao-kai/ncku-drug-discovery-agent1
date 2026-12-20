@@ -1,0 +1,26 @@
+{
+  "question": "What source material was collected for KRAS? Retrieve PMID 456.",
+  "status": "running",
+  "stages": {
+    "planner": {
+      "status": "accepted",
+      "execution_checked": true,
+      "calls": 0,
+      "elapsed_seconds": 0.0
+    },
+    "execution": {
+      "status": "completed",
+      "calls": 1,
+      "uniprot_calls": 0,
+      "elapsed_seconds": 0.001
+    }
+  },
+  "output_dir": "{RUN}",
+  "run_id": "run-test",
+  "elapsed_seconds": 0.002,
+  "delivery": {
+    "execution_file": "{RUN}/execution.json",
+    "analysis_step_ids": [],
+    "scope": "Source inventory and references, not clinical efficacy or expert scientific approval"
+  }
+}

@@ -1,0 +1,106 @@
+{
+  "schema_version": "1.0",
+  "run_id": "run-test",
+  "manifest": {
+    "original_question": "What source material was collected for KRAS? Retrieve PMID 456."
+  },
+  "status": "completed",
+  "calls": [
+    {
+      "call_id": "trials",
+      "source": "clinicaltrials_gov",
+      "tool": "test",
+      "arguments": {
+        "variables": {
+          "efoId": "D",
+          "ensemblId": "T"
+        }
+      },
+      "status": "success",
+      "step_id": "trials",
+      "finished_at": "2026-11-08T00:00:00+00:00",
+      "raw_response": {
+        "records": [
+          {
+            "protocolSection": {
+              "identificationModule": {
+                "nctId": "NCT00000001"
+              },
+              "statusModule": {
+                "overallStatus": "COMPLETED"
+              },
+              "referencesModule": {
+                "references": [
+                  {
+                    "pmid": "456",
+                    "citation": "A citation without an abstract"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "total_count": 1,
+        "truncated": false
+      },
+      "source_url": "https://example.org/trials"
+    },
+    {
+      "call_id": "followup_9554e534-17c4-525a-8293-4f4db31c6ea6:call",
+      "step_id": "followup_9554e534-17c4-525a-8293-4f4db31c6ea6",
+      "source": "europe_pmc",
+      "tool": "get_publication_by_pmid",
+      "arguments": {
+        "pmid": "456"
+      },
+      "followup_round": 1,
+      "origin_flags": [
+        {
+          "group_id": "292b8845-e20c-58e8-a630-0980e433401c",
+          "flag_index": 0,
+          "flag_source": "planned_material_gaps",
+          "missing_material": "Publication metadata and abstract"
+        }
+      ],
+      "origin_locators": [
+        {
+          "call_id": "trials",
+          "json_pointer": "/records/0/protocolSection/referencesModule/references/0/pmid"
+        },
+        {
+          "reference_scope": "manifest",
+          "json_pointer": "/original_question"
+        }
+      ],
+      "started_at": "2027-01-01T00:00:00+00:00",
+      "raw_response": {
+        "source": "europe_pmc",
+        "source_url": "https://example.org/456",
+        "record_id": "456",
+        "status": "success",
+        "retrieved_at": "2026-11-08T00:00:00+00:00",
+        "raw_record": {
+          "id": "456",
+          "source": "MED",
+          "title": "Title",
+          "abstractText": "Native abstract"
+        }
+      },
+      "source_url": "https://example.org/456",
+      "status": "success",
+      "finished_at": "2027-01-01T00:00:00+00:00"
+    }
+  ],
+  "steps": [
+    {
+      "step_id": "trials",
+      "status": "success",
+      "operation": "search_trials"
+    },
+    {
+      "step_id": "followup_9554e534-17c4-525a-8293-4f4db31c6ea6",
+      "operation": "get_publication_by_pmid",
+      "status": "success"
+    }
+  ]
+}

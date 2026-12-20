@@ -31,7 +31,7 @@ This section is rewritten in place, not appended; the dated sections below are t
 
 **Known blockers and limits:**
 
-- Agent 1 Organizer: two saved Q6 literature packets (2026-12-17) failed before generation on hosted Lightning. The service rejected `propertyNames`, still used by `organizer_wire.py`. No subsequent successful hosted verification recorded here.
+- Agent 1 Organizer: the hosted grammar accepts the wire schema again (2026-12-20, `propertyNames` removed), but key domains are now enforced only by Python. The one live check returned `invalid_response` (an evidence ID used as a `content_types` key). No hosted organization has validated since 2026-11-29; grammar-level key enforcement is an open decision (dated section 2026-12-20, below).
 - Agent 2 complete-evidence workflow: offline mock coverage and limited live attempts. Q5 (2026-12-15) stopped at invalid JSON before citation validation. No full live-model or biomedical acceptance.
 - Saved run `outputs/gtc_human_confirmed_q2_20261109/q2_initial` is rejected by the Agent 2 reader (its preparation omits `native_target_scopes`); readable again only after re-running organization on it, a live organizer call.
 - `agent1-planned`: no per-source collection policy yet ([DECISIONS_REQUIRED](docs/DECISIONS_REQUIRED.md)).
@@ -46,6 +46,14 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Move shared handler logic of `plan_execution.PlanExecutor` into the operation registry (follow-up to G2).
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
+
+## 2026-12-20 Organizer wire schema without `propertyNames`
+
+Hosted NIM rejected every organizer call since `bf5c25c` with `Grammar error: Unimplemented keys: ["propertyNames"]` (2026-12-17 Q6 packets, 2026-12-20 `outputs/arch-quick-fixes-live/q3`). The message comes from llguidance's JSON-schema compiler (`parser/src/json/schema.rs`, `IMPLEMENTED` list, main as of 2026-12-08): `propertyNames` and `not` are unimplemented and rejected; `$defs` are compiled only when a `$ref` reaches them. Every other keyword the wire sends (`type`, `properties`, `additionalProperties`, `required`, `minProperties`, `items`, `minItems`, `enum`, `const`, `anyOf`, `$ref`, `minLength`; annotations `title`, `description`, `default`) is implemented and appeared in the 2026-11-29 hosted success.
+
+Change (`organizer_wire.py`): each selection object (`ClaimReferenceSet`, `GapReferenceSet`, `CoverageReferenceSet`, `NativeReferenceSet`, `ContentTypeSet`) now constrains only its shape on the wire (values `const: true`, `minProperties`). Its key domain is a plain enum def named by `KEY_DOMAINS` (`ClaimKey`, `GapKey`, ...) and by the set's `description`; no grammar keyword references it. `decode_selected_references` enforces the domain and names the offending keys (`Invalid finite selection: <Set> keys outside <Key>: [...]`) -> `invalid_response` in `nim_inference`, `failed` in source verification. `NativeEvidenceId`/`GapEvidenceId` (could carry `allOf`+`not`) no longer go on the wire. Model output format and decoded result are unchanged.
+
+Live check (one authorized call, `outputs/organizer-wire-live/`, copy of `q3_basic_records_network_live_20261129` execution, 1 group, no follow-up network): HTTP 200, `finish_reason` stop, schema accepted. Response used evidence ID `E2` as a `content_types` key -> `invalid_response`, organization `incomplete`; `stage_artifacts.load_organization` loads it. The grammar used to forbid that key; Python enforcement now catches it, but the run does not validate. Open: restore grammar-level key enforcement with implemented keywords (`properties` per key + `additionalProperties: false`; candidate already listed in `docs/PROJECT_HANDOFF_ZH.md` section 5), at least for small domains (`ContentTypeSet`), weighing schema size for evidence-ID sets (saved Q6 packets: up to ~500 IDs).
 
 ## 2026-12-20 Typed stage artifacts and the linked-run handoff (G4)
 

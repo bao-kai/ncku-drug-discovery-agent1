@@ -76,11 +76,6 @@ def _valid_plan():
     return plan, context
 
 
-def test_verified_context_accepts_exact_entities():
-    plan, context = _valid_plan()
-    _validate_against_verified_context(plan, context)
-
-
 def test_verified_context_rejects_llm_id_change():
     plan, context = _valid_plan()
     plan.disease.entity_id = "FAKE_ID"

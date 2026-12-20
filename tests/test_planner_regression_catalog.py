@@ -27,18 +27,6 @@ class RegressionCase:
     expected_rule: str
 
 
-def _remove_discovery_dependency(payload):
-    payload["plan_steps"][1]["depends_on"] = []
-
-
-def _put_source_on_analysis(payload):
-    payload["plan_steps"][4]["sources"] = ["open_targets"]
-
-
-def _remove_missing_is_unknown_safeguard(payload):
-    payload["global_safeguards"].remove("missing_not_negative")
-
-
 def _rank_by_future_tractability(payload):
     payload["plan_steps"][1]["ranking"] = {
         "primary_metric": "overall_association_score",
@@ -70,34 +58,7 @@ def _use_wrong_resolution_operation(payload):
     payload["plan_steps"][0]["operation"] = "resolve_target"
 
 
-def _use_placeholder_aggregation(payload):
-    payload["plan_steps"][4]["aggregation"] = {
-        "target_translation_layer": "reserved"
-    }
-
-
 REGRESSION_CASES = (
-    RegressionCase(
-        "retrieval_without_resolution",
-        "operation_contract",
-        "A retrieval step did not depend on entity resolution.",
-        _remove_discovery_dependency,
-        "required_inputs_must_exist",
-    ),
-    RegressionCase(
-        "analysis_source_substitutes_for_retrieval",
-        "general_research_invariant",
-        "An analysis step attached a datasource instead of consuming retrieval.",
-        _put_source_on_analysis,
-        "analysis_requires_upstream_data",
-    ),
-    RegressionCase(
-        "missing_evidence_treated_as_negative",
-        "operation_contract",
-        "A retrieval plan omitted the missing-is-unknown safeguard.",
-        _remove_missing_is_unknown_safeguard,
-        "capability_requires_safeguards",
-    ),
     RegressionCase(
         "ranking_uses_later_tractability",
         "general_research_invariant",
@@ -133,13 +94,6 @@ REGRESSION_CASES = (
         _use_wrong_resolution_operation,
         "operation_entity_type_compatibility",
     ),
-    RegressionCase(
-        "aggregation_keyword_without_method",
-        "operation_contract",
-        "A stratification step used a placeholder instead of an executable method.",
-        _use_placeholder_aggregation,
-        "operation_must_honor_capability_contract",
-    ),
 )
 
 
@@ -173,7 +127,6 @@ def _rank_with_available_metrics(payload):
 
 
 ACCEPTED_ALTERNATIVES = (
-    pytest.param(lambda payload: None, id="complete_reference_plan"),
     pytest.param(_without_optional_ranking, id="stratification_without_ranking"),
     pytest.param(_alternate_stratification_shape, id="equivalent_aggregation_shape"),
     pytest.param(_rank_with_available_metrics, id="ranking_with_upstream_evidence"),

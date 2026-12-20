@@ -26,7 +26,7 @@ from local_material import (
     python_expression_group, required_fields,
 )
 from run_records import error_record, same_json
-from stage_artifacts import OrganizationReport, check_execution, save_execution, save_organization, upgrade_organization, write_bound
+from stage_artifacts import OrganizationReport, check_execution, save_execution, save_organization, upgrade_organization
 
 
 def _native_rows(call):
@@ -279,6 +279,7 @@ def organize_execution(execution, client, output_path, *, execution_path=None):
         raise ValueError('Organization outputs must not overwrite the source execution')
     output_path.parent.mkdir(parents=True, exist_ok=True)
     preparation = prepare_execution(execution)
+    prepared_path.write_text(preparation.model_dump_json(indent=2), encoding='utf-8')
     report = {'schema_version': OrganizationReport.CURRENT, 'source_run_id': execution['run_id'], 'status': 'running',
               'source_execution_file': str(Path(execution_path).resolve()) if execution_path else None,
               'research_question': preparation.research_question,
@@ -297,7 +298,6 @@ def organize_execution(execution, client, output_path, *, execution_path=None):
     report['material_requirements']={g.group_id:required_fields(preparation,g) for g in preparation.groups}
     def save():
         save_organization(report, output_path)
-    write_bound(report, 'preparation', prepared_path, preparation.model_dump_json(indent=2))
     save()
     for group in preparation.groups:
         result = run_prepared_group(preparation, group.group_id, client)
@@ -365,7 +365,7 @@ def finish_followup(execution, report, client, output_path):
         report['followup']['status'] = 'not_needed' if report['status'] == 'references_validated' else 'not_determined'
         return report
     augmented_path = Path(output_path).with_suffix('.followup.execution.json')
-    save_execution(augmented, augmented_path, owner=report, role='followup_execution')
+    save_execution(augmented, augmented_path)
     report['followup']['execution_file'] = str(augmented_path.resolve())
     if report.get('material_delivery'):
         report['material_delivery']['execution_file']=str(augmented_path.resolve())
@@ -393,7 +393,7 @@ def finish_followup(execution, report, client, output_path):
                 if origin not in packet['origin_flags']:
                     packet['origin_flags'].append(deepcopy(origin))
     final_path = Path(output_path).with_suffix('.followup.preparation.json')
-    write_bound(report, 'followup_preparation', final_path, preparation.model_dump_json(indent=2))
+    final_path.write_text(preparation.model_dump_json(indent=2), encoding='utf-8')
     report['followup']['prepared_input_file'] = str(final_path.resolve())
     report['material_delivery']=native_material_delivery(preparation,final_path,augmented_path)
     # The complete source ledger is deliverable even if supplemental organization fails.

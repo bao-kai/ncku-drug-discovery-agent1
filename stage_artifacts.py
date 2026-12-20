@@ -141,63 +141,27 @@ class LinkedContent(_Model):
 
 def _anchored(path, directory):
     """Absolute path of a link an artifact saved in `directory` names; never resolved against this process's cwd.
-    Writers link files of their own run directory; a relative link (organize_execution with a relative output path,
-    before 2026-12-20) was relative to the writer's cwd: it names the file of that name in `directory` when its
-    parent parts are the directory's tail, else `directory / path`."""
+    An absolute link stays as recorded (no symlink/junction resolution). The only relative links any writer recorded
+    (pre-1.0 organization `prepared_input_file` under a relative output path, relative to the writer's cwd) name a
+    file beside their artifact -> the file of that name in `directory`, whatever cwd or junction the writer used."""
     if path is None:
         return None
     path = Path(path)
-    if path.is_absolute():
-        return str(path)
-    parts = [p for p in Path(os.path.normpath(path)).parent.parts if p != os.pardir]  # normpath: '..' only leading
-    tail = Path(directory).parts[len(Path(directory).parts) - len(parts):] if parts else ()
-    if [os.path.normcase(p) for p in parts] == [os.path.normcase(p) for p in tail]:
-        return str(Path(directory) / path.name)
-    return str(Path(directory) / path)
-
-
-def _bound_files(cls, document, path):
-    """File identity -> hash the current artifact saved at `path` recorded for the same run; {} when none, or when
-    the saved artifact belongs to another run (a new run in that output path starts a new binding)."""
-    if not Path(path).is_file():
-        return {}
-    prior = _load(cls, path)
-    if prior.source_version != cls.CURRENT or cls.run_of(prior.document()) != cls.run_of(document):
-        return {}
-    saved = prior.document()
-    recorded = (cls.content_holder(saved) or {}).get('content_sha256') or {}
-    return {_identity(p): recorded[role] for role, p in cls.links(saved, Path(path).resolve().parent).items()
-            if role in recorded}
+    return str(path) if path.is_absolute() else str(Path(directory) / path.name)
 
 
 def _save_bound(cls, document, path):
-    """Binds the document's linked files by content in the save that publishes the links; writers never compute
-    hashes. A file the artifact saved at `path` already bound must still hold those bytes, or the bytes its writer
-    rewrote through write_bound (recorded in the document): an edit outside the writers fails the save instead of
-    being re-bound. Every hash is computed before the write."""
+    """Records the SHA256 of every file the document links, read in the save that publishes the links: each save
+    rebinds the files as they are now (retry, re-organization in place, a second run at the same path).
+    Guards against accidental mismatch at load (stale, partial, other-run file), not forgery: whoever can write the
+    files can rewrite the unkeyed hashes too."""
     document = document.document() if isinstance(document, BaseModel) else document
     holder = cls.content_holder(document) if isinstance(document, dict) else None
     if holder is not None:
-        bound, attested, hashes = _bound_files(cls, document, path), holder.get('content_sha256') or {}, {}
-        for role, p in cls.links(document, Path(path).resolve().parent).items():
-            hashes[role] = _sha256(Path(p).read_bytes())
-            if _identity(p) in bound and hashes[role] not in (bound[_identity(p)], attested.get(role)):
-                raise ValueError(f'{path}: {cls.KIND} {role} file {p} changed since this artifact bound it')
-        holder['content_sha256'] = hashes
+        directory = os.path.dirname(os.path.abspath(path))
+        holder['content_sha256'] = {role: _sha256(Path(p).read_bytes())
+                                    for role, p in cls.links(document, directory).items()}
     return _save(cls, document, path)
-
-
-def write_bound(owner, role, path, data: str):
-    """The organization writer's only way to (re)write a file it links: writes `data` (UTF-8) and records its hash
-    for `role` in `owner`, so the next save_organization accepts this rewrite (finish_followup retry) while an edit
-    made outside the writer still fails. `owner` is checked first (organization_is_current): nothing is written for a
-    report that cannot be saved; a legacy report records no hash."""
-    current = organization_is_current(owner)
-    encoded = data.encode('utf-8')
-    Path(path).write_bytes(encoded)
-    if current:
-        owner.setdefault('content_sha256', {})[role] = _sha256(encoded)
-    return path
 
 
 # --- Execution report: PlanExecutor.run, automatic_followup.execute_followups (augmented copy) ---
@@ -278,13 +242,8 @@ def load_execution(path) -> ExecutionReport:
     return _load(ExecutionReport, path)
 
 
-def save_execution(document, path, *, owner=None, role=None):
-    """`owner`, `role`: the organization report that links this execution (follow-up) records its hash (write_bound)."""
-    if owner is None:
-        return _save(ExecutionReport, document, path)
-    document, text = _encoded(ExecutionReport, document, path)
-    write_bound(owner, role, path, text)
-    return document
+def save_execution(document, path):
+    return _save(ExecutionReport, document, path)
 
 
 # --- Organization report: execution_organization.organize_execution / finish_followup ---
@@ -360,39 +319,18 @@ class OrganizationReport(_Artifact):
     def content_holder(document):
         return document
 
-    @staticmethod
-    def run_of(document):
-        return document.get('source_run_id')
-
-
-def _current_candidate(report):
-    return dict(report, schema_version=OrganizationReport.CURRENT, content_sha256=report.get('content_sha256', {}))
-
 
 def upgrade_organization(report):
-    """Before a finish_followup retry writes anything: an unversioned report (checkpoint saved before 1.0) that
+    """Once, before a finish_followup retry writes anything: an unversioned report (checkpoint saved before 1.0) that
     validates as 1.0 becomes current in place; any other stays legacy for the whole retry (as main wrote it)."""
     if 'schema_version' not in report:
+        candidate = dict(report, schema_version=OrganizationReport.CURRENT, content_sha256={})  # hashes: next save
         try:
-            OrganizationReport.model_validate(_current_candidate(report), context={'current': True})
+            OrganizationReport.model_validate(candidate, context={'current': True})
         except ValidationError:
             return report
         report['schema_version'] = OrganizationReport.CURRENT
     return report
-
-
-def organization_is_current(report) -> bool:
-    """In-memory check before an organization writer writes anything. True: current report (content-bound; must
-    validate). False: unversioned (legacy run continued by a retry: written unversioned, no hashes, as main did; must
-    be a loadable prior shape). Any other version raises."""
-    if 'schema_version' not in report:  # only an absent key is the prior version
-        _validate(OrganizationReport, report, 'organization report')
-        return False
-    if not same_json(report['schema_version'], OrganizationReport.CURRENT):
-        raise ArtifactVersionError(f'organization report schema_version {report["schema_version"]!r} cannot be '
-                                   f'written (current {OrganizationReport.CURRENT!r})')
-    OrganizationReport.model_validate(_current_candidate(report), context={'current': True})  # hashes: next save
-    return True
 
 
 def load_organization(path) -> OrganizationReport:
@@ -400,13 +338,15 @@ def load_organization(path) -> OrganizationReport:
 
 
 def save_organization(document, path):
-    """Binds the linked files by content at every checkpoint: a checkpoint read while the summary still binds the
-    execution alone stands on its own. A legacy report (organization_is_current False) is written unchanged."""
+    """Current report: binds the linked files at every checkpoint, so a checkpoint read while the summary still binds
+    the execution alone stands on its own. Unversioned (legacy run continued by a retry, see upgrade_organization):
+    must be a loadable prior shape; written unversioned without hashes, as main did."""
     document = document.document() if isinstance(document, BaseModel) else document
-    if organization_is_current(document):
-        return _save_bound(OrganizationReport, document, path)
-    Path(path).write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding='utf-8')
-    return document
+    if isinstance(document, dict) and 'schema_version' not in document:  # only an absent key is the prior version
+        _validate(OrganizationReport, document, str(path))
+        Path(path).write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding='utf-8')
+        return document
+    return _save_bound(OrganizationReport, document, path)
 
 
 # --- Run summary: agent1_workflow._run_query, patched by run_query on error ---
@@ -501,10 +441,6 @@ class RunSummary(_Artifact):
     @staticmethod
     def content_holder(document):
         return document['delivery'] if isinstance(document.get('delivery'), dict) else None
-
-    @staticmethod
-    def run_of(document):
-        return document.get('run_id')
 
 
 def load_summary(path) -> RunSummary:
@@ -605,7 +541,8 @@ class _Snapshot:
 
 
 def _identity(path):
-    return os.path.normcase(os.path.realpath(path))  # Windows: case- and separator-insensitive
+    """Lexical (abspath + normcase), never realpath: a junction/symlink in a path stays as its writer recorded it."""
+    return os.path.normcase(os.path.abspath(path))  # Windows: case- and separator-insensitive
 
 
 def _same_file(a, b):
@@ -634,7 +571,7 @@ def _bound(copy, run_id, question, label):
 
 
 def _saved(path):
-    return str(Path(path).resolve()) if path and Path(path).is_file() else None
+    return os.path.abspath(path) if path and Path(path).is_file() else None
 
 
 def _is_followup(path, declared, files):
@@ -655,12 +592,12 @@ def _is_followup(path, declared, files):
 
 def load_linked_run(summary_path) -> LinkedRun:
     """Current summaries: base = delivery.execution_file; every current artifact (summary, organization) must hold
-    the content hashes of exactly the files it links, and every effective file must be bound by one of them -> no
-    file edited or swapped after its writer bound it passes. Unversioned summaries: best-effort chain (base = the
-    original every non-follow-up declaration names) against accidental mismatch, not forgery.
+    the content hashes of exactly the files it links, and every effective file must be bound by one of them -> a
+    stale, partial or other-run file is rejected (accidental mismatch, not forgery: the hashes are unkeyed).
+    Unversioned summaries: best-effort chain (base = the original every non-follow-up declaration names).
     Either way any other effective execution must extend the saved base. Each file is read once."""
     files = _Snapshot()
-    path = Path(summary_path).resolve()
+    path = Path(os.path.abspath(summary_path))
     summary = files.load(RunSummary, path)
     run_id, question = summary.run_id, summary.question  # question: None only in unversioned summaries
     _bound(summary.research_clarification, run_id, question, 'summary research clarification')

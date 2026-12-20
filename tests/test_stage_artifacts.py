@@ -1,5 +1,8 @@
 """Typed stage artifacts: real writers round-trip through the gate; prior versions load or fail by version; no APIs."""
 import json
+import os
+import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -330,31 +333,6 @@ def test_a_checkpoint_preparation_is_bound_by_the_organization(monkeypatch, tmp_
         load_linked_run(path / 'summary.json')
 
 
-def test_a_bound_file_changed_outside_its_writer_fails_the_next_organization_save(followup_run):
-    path, report = followup_run
-    prep = Path(report['followup']['prepared_input_file'])
-    prep.write_text(json.dumps(_raw(prep)), encoding='utf-8')  # same values, other bytes
-    with pytest.raises(ValueError, match=r'organization report followup_preparation file .*followup\.preparation\.json '
-                                         r'changed since this artifact bound it'):
-        save_organization(_raw(path / 'organization.json'), path / 'organization.json')
-
-
-def test_a_bound_file_changed_outside_its_writer_fails_the_next_summary_save(monkeypatch, tmp_path):
-    real = workflow.organize_execution
-
-    def tampered(execution, client, output_path, *, execution_path):
-        _edit(execution_path, lambda d: d.update(status='not_executable'))  # after the summary bound it
-        return real(execution, client, output_path, execution_path=execution_path)
-    monkeypatch.setattr(workflow, 'organize_execution', tampered)
-    with pytest.raises(ValueError, match=r'run summary execution file .*execution\.json changed since this '
-                                         r'artifact bound it'):
-        _workflow(monkeypatch, tmp_path, 'complete')
-    path = tmp_path / 'run'
-    assert _raw(path / 'summary.json')['status'] == 'running'  # neither the final nor the error save blessed it
-    with pytest.raises(ValueError, match='Linked run execution file differs from the content the summary recorded'):
-        load_linked_run(path / 'summary.json')
-
-
 def test_a_linked_file_is_hashed_from_the_bytes_it_is_parsed_from(followup_run, monkeypatch):
     path, report = followup_run
     target = Path(report['followup']['execution_file']).resolve()
@@ -385,11 +363,11 @@ def test_a_marked_followup_copied_over_a_legacy_base_is_not_its_own_original(fol
         load_linked_run(path / 'summary.json')
 
 
-def _relative_run(monkeypatch, tmp_path, case):
-    """A run written with the relative output path `runs/r1` from cwd `tmp_path/writer`; returns its run directory."""
-    (tmp_path / 'writer').mkdir()
+def _relative_run(monkeypatch, tmp_path, case, via='runs'):
+    """A run written with the relative output path `<via>/r1` from cwd `tmp_path/writer`; returns its run directory as
+    the writer named it (absolute, `via` unresolved)."""
     monkeypatch.chdir(tmp_path / 'writer')
-    run = Path('runs/r1')
+    run = Path(via, 'r1')
     if case == 'followup':
         monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', organizer)
         monkeypatch.setitem(followup.TOOLS, 'get_publication_by_pmid', lambda **kw: publication(**kw))
@@ -405,14 +383,14 @@ def _relative_run(monkeypatch, tmp_path, case):
                                         material_delivery=report['material_delivery'])), run / 'summary.json')
     else:
         _workflow(monkeypatch, tmp_path, case, path=run)
-    return (tmp_path / 'writer' / run).resolve()
+    return tmp_path / 'writer' / run
 
 
-def _main_shaped(run):
+def _main_shaped(run, via='runs'):
     """As main (6206aad) saved it: unversioned, no hashes, organization prepared_input_file relative to the writer."""
     _edit(run / 'summary.json', lambda d: (d.pop('schema_version'), d['delivery'].pop('content_sha256')))
     _edit(run / 'organization.json', lambda d: (d.pop('schema_version'), d.pop('content_sha256'),
-                                                d.update(prepared_input_file='runs/r1/organization.preparation.json')))
+                                                d.update(prepared_input_file=f'{via}/r1/organization.preparation.json')))
 
 
 @pytest.mark.parametrize('shape', ['current', 'main'])
@@ -424,6 +402,7 @@ def _main_shaped(run):
 ])
 def test_a_run_written_with_a_relative_output_path_loads_from_any_cwd(monkeypatch, tmp_path, case, preparation,
                                                                      reader_cwd, shape):
+    (tmp_path / 'writer').mkdir()
     run = _relative_run(monkeypatch, tmp_path, case)
     if shape == 'main':
         _main_shaped(run)
@@ -432,6 +411,57 @@ def test_a_run_written_with_a_relative_output_path_loads_from_any_cwd(monkeypatc
     linked = load_linked_run(run / 'summary.json')
     assert Path(linked.preparation_path) == run / preparation
     assert Agent2MaterialReader(run / 'summary.json').preparation is not None
+
+
+@pytest.mark.parametrize('shape', ['current', 'main'])
+@pytest.mark.parametrize('reader_cwd', ['writer', 'other'])
+@pytest.mark.parametrize('case', ['complete', 'failed'])
+def test_a_run_written_through_a_junction_loads_as_the_writer_recorded_it(monkeypatch, tmp_path, case, reader_cwd,
+                                                                         shape):
+    # Writer cwd `writer`, output path `junction6/r1`, junction6 -> runs: writers record links resolved (runs/r1/...)
+    # and main a relative prepared_input_file (junction6/r1/...); linked paths are never realpath-resolved on load.
+    (tmp_path / 'writer' / 'runs').mkdir(parents=True)
+    made = subprocess.run(['cmd', '/c', 'mklink', '/J', 'junction6', 'runs'], cwd=tmp_path / 'writer',
+                          capture_output=True, text=True) if os.name == 'nt' else None
+    if made is None or made.returncode:
+        pytest.skip(f'junction creation refused: {made.stdout + made.stderr if made else "not Windows"}')
+    run = _relative_run(monkeypatch, tmp_path, case, via='junction6')
+    if shape == 'main':
+        _main_shaped(run, via='junction6')
+    (tmp_path / 'other').mkdir()
+    if reader_cwd == 'other':
+        monkeypatch.chdir(tmp_path / 'other')
+        summary = run / 'summary.json'
+    else:
+        summary = Path('junction6', 'r1', 'summary.json')
+    linked = load_linked_run(summary)
+    physical = (tmp_path / 'writer' / 'runs' / 'r1').resolve()
+    assert os.path.normcase(linked.preparation_path) == os.path.normcase(physical / 'organization.preparation.json')
+    assert Agent2MaterialReader(summary).preparation is not None
+
+
+class _LaterClock(datetime):
+    """automatic_followup clock of a second organization revision: other follow-up timestamps."""
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2027, 1, 1, tzinfo=timezone.utc)
+
+
+def test_reorganizing_the_same_run_in_place_rebinds_on_the_next_summary_save(followup_run, monkeypatch):
+    path, report = followup_run
+    followup_execution = Path(report['followup']['execution_file'])
+    first = followup_execution.read_bytes()
+    monkeypatch.setattr(followup, 'datetime', _LaterClock)
+    e = load_execution(path / 'execution.json').document()
+    bridge.organize_execution(e, object(), path / 'organization.json', execution_path=path / 'execution.json')
+    assert followup_execution.read_bytes() != first and b'2027-01-01T00:00:00+00:00' in followup_execution.read_bytes()
+    # The summary still binds the first revision: a stale file is rejected at load, not at the organization save.
+    with pytest.raises(ValueError, match='Linked run followup_execution file differs from the content the summary '
+                                         'recorded'):
+        load_linked_run(path / 'summary.json')
+    save_summary(load_summary(path / 'summary.json').document(), path / 'summary.json')
+    reader = Agent2MaterialReader(path / 'summary.json')
+    assert reader.preparation is not None and Path(reader.delivery['execution_file']) == followup_execution
 
 
 def _stopped_after_save(monkeypatch, tmp_path, stop):

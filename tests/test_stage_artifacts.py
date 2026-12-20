@@ -181,6 +181,24 @@ def _edit(path, change):
     Path(path).write_text(json.dumps(data), encoding='utf-8')
 
 
+def test_a_summary_opened_through_a_link_in_another_directory_finds_its_siblings(monkeypatch, tmp_path):
+    # As 6206aad: the summary path is resolved before the sibling organization.json lookup (hard_stop: no
+    # organization link in the summary yet). Native file symlinks need a privilege on Windows -> simulated alias.
+    path, _ = _workflow(monkeypatch, tmp_path, 'hard_stop')
+    alias = tmp_path / 'elsewhere' / 'summary.json'
+    alias.parent.mkdir()
+    try:
+        alias.symlink_to(path / 'summary.json')
+    except OSError:  # WinError 1314: resolve() maps the alias as the OS would
+        real = Path.resolve
+        monkeypatch.setattr(Path, 'resolve', lambda self, strict=False: (
+            real(path / 'summary.json') if self == alias else real(self, strict)))
+    run = load_linked_run(alias)
+    assert run.summary_path == (path / 'summary.json').resolve()
+    assert Path(run.organization_path) == (path / 'organization.json').resolve()
+    assert len(Agent2MaterialReader(alias).records) == 3  # the full pair, not a source-only partial
+
+
 def _relative_run(monkeypatch, tmp_path, case, via='runs'):
     """A run written with the relative output path `<via>/r1` from cwd `tmp_path/writer`; returns its run directory as
     the writer named it (absolute, `via` unresolved)."""

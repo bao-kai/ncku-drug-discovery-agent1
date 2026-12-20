@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 import agent1_workflow
 import plan_execution
 import evidence_organizer
@@ -77,3 +79,24 @@ def test_blocked_run_returns_its_saved_status_when_the_diagnosis_summary_write_f
     assert result['status'] == 'blocked_at_planner'
     saved = json.loads((tmp_path/'run'/'summary.json').read_text(encoding='utf-8'))
     assert saved['status'] == 'blocked_at_planner' and 'diagnosis' not in saved
+
+
+def test_a_padded_question_run_loads_for_agent2_and_a_changed_question_does_not(monkeypatch, tmp_path):
+    # The planner trims the question; summary keeps it raw. 6206aad's reader read this run: 3 records.
+    from agent2_material import Agent2MaterialReader
+    payload = runtime_payload()
+    payload['plan_steps'][2]['sources'] = ['open_targets']
+    monkeypatch.setattr(agent1_workflow, 'stream_nim_completion', lambda *a: {
+        'status': 'response_received', 'finish_reason': 'stop', 'response_text': json.dumps(payload)})
+    monkeypatch.setattr(plan_execution.ot, '_graphql', lambda query, variables: (
+        {'search': {'hits': [{'id': 'D', 'name': payload['entities'][0]['mention']}]}} if 'queryString' in variables
+        else fake_graphql(query, variables)))
+    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', fake_stream)
+    result = agent1_workflow.run_query(payload['original_question'] + ' ', object(), tmp_path/'run')
+    assert result['status'] == 'references_validated' and result['question'].endswith(' ')
+    summary = tmp_path/'run'/'summary.json'
+    assert len(Agent2MaterialReader(summary).records) == 3
+    saved = json.loads(summary.read_text(encoding='utf-8'))
+    summary.write_text(json.dumps(dict(saved, question=' ' + saved['question'] + 'x')), encoding='utf-8')
+    with pytest.raises(ValueError, match='execution question differs from the summary question'):
+        Agent2MaterialReader(summary)

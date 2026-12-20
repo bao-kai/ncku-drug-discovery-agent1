@@ -470,9 +470,11 @@ def load_linked_run(summary_path) -> LinkedRun:
     delivery = summary material_delivery, else the organization's; execution = its execution_file, else the summary's
     delivery.execution_file; preparation = its preparation_file, else organization prepared_input_file. A preparation
     that does not match its execution fails the consumer's recompute, as on main."""
-    path = Path(os.path.abspath(summary_path))
+    path = Path(summary_path).resolve()  # as 6206aad: a summary opened through a link finds its real siblings
     summary = _load(RunSummary, path)
     run_id, question = summary.run_id, summary.question  # question: None only in unversioned summaries
+    # Planner (run_with_report) plans question.strip(): execution and organization carry the trimmed question.
+    run_question = None if question is None else question.strip()
     _bound(summary.research_clarification, run_id, question, 'summary research clarification')
     saved = summary.document().get('delivery') or {}
     # Every path is anchored on the directory of the artifact that names it, never on this process's cwd.
@@ -490,13 +492,13 @@ def load_linked_run(summary_path) -> LinkedRun:
     if any(d and d.get('source_run_id') != run_id for d in (material_delivery, organization_delivery)):
         raise ValueError('Linked run material delivery belongs to a different run')
     execution_path = _saved(at_material(material_delivery.get('execution_file')) or at_summary(saved.get('execution_file')))
-    execution, asked = {}, question
+    execution, asked = {}, run_question
     if execution_path:
         execution = _load(ExecutionReport, execution_path).document()
         if execution['run_id'] != run_id:
             raise ValueError('Linked run execution belongs to a different run')
         asked = execution['manifest']['original_question']
-        if question is not None and asked != question:
+        if run_question is not None and asked != run_question:
             raise ValueError('Linked run execution question differs from the summary question')
         if not same_json(summary.research_clarification, execution.get('research_clarification')):
             raise ValueError('Linked run research clarification differs between summary and execution')

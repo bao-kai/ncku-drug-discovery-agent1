@@ -72,7 +72,7 @@ class Agent2MaterialReader:
             return  # A source-only partial retains its entry and is not analysis-ready.
         if not self.execution:
             raise ValueError('Native preparation requires its saved source execution')
-        saved = run.preparation  # parsed from the bytes load_linked_run checked: never a second read
+        saved = run.preparation  # load_linked_run's one read of the cited copy; checked below against the recompute
         EvidencePreparation.model_validate(saved)  # Shape only; values are compared raw below.
         # Recomputed, not read: same function the Organizer writes with. A saved-copy edit cannot reach Agent 2.
         self.preparation = prepare_execution(self.execution)

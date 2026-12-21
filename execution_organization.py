@@ -22,8 +22,8 @@ from execution_coverage import coverage_index, paged_collections, reconcile_gap
 from filter_assessment import already_assessed_filter_input, assessed_filters, group_assessed_result
 from human_entity_context import HumanConfirmedEntityContext, HumanResearchClarification
 from local_material import (
-    basic_record_inventory, gap_availability_report, local_enabled, plan_followup_report, plan_status,
-    python_expression_group, required_fields,
+    basic_record_inventory, gap_availability_report, local_enabled, plan_followup_report, plan_gap_followup,
+    plan_status, python_expression_group, required_fields,
 )
 from run_records import error_record, same_json
 from stage_artifacts import OrganizationReport, check_execution, save_execution, save_organization, upgrade_organization
@@ -367,6 +367,8 @@ def finish_followup(execution, report, client, output_path):
                           'mode': 'append_only', 'reorganized_groups': [],
                           'failed_supplements': [],
                           'network_calls': len(augmented['calls']) - len(execution['calls'])}
+    if planned:
+        report['followup']['plan_gaps'] = plan_gap_followup(plan_status(execution, original_preparation), requests)
     report['supplements'] = []
     if not requests or all(r['status']=='not_required' for r in requests):
         report['followup']['status'] = 'not_needed' if report['status'] == 'references_validated' else 'not_determined'

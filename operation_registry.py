@@ -532,7 +532,7 @@ class CollectionCapability(BaseModel):
 
 
 def _collection_capability(operation: str, source: str | None) -> CollectionCapability:
-    handler = _EXECUTABLE_BINDINGS[operation]["handler"]
+    handler = OPERATION_TABLE[operation].executor_handler
     if handler == "resolve":
         return CollectionCapability(scopes=["exact"], default_scope="exact",
                                     limitation="Native identity of the named entity; one verified ID.")
@@ -577,14 +577,36 @@ def _collection_capability(operation: str, source: str | None) -> CollectionCapa
 
 def collection_capability(operation: str, source: str | None) -> CollectionCapability | None:
     """Registered capability of an executable (operation, source); None when the pair is not executable."""
-    binding = _EXECUTABLE_BINDINGS.get(operation)
-    if binding is None:
+    entry = OPERATION_TABLE.get(operation)  # read at call time, like operations_with_source
+    if entry is None or entry.executor_handler is None:
         return None
-    if source is None and binding["sources"]:
+    if source is None and entry.executable_sources:
         return None
-    if source is not None and source not in binding["sources"]:
+    if source is not None and source not in entry.executable_sources:
         return None
     return _collection_capability(operation, source)
+
+
+# (source, required native pointer) -> follow-up tool that re-fetches that one record by its native ID.
+# A required field missing from a returned record is re-queried only through this table (one round,
+# automatic_followup.planned_candidates); a pointer without an entry stays an unresolved Plan gap.
+FIELD_EXACT_LOOKUPS: dict[tuple[str, str], str] = {
+    ("europe_pmc", "/abstractText"): "get_publication_by_pmid",
+}
+
+
+def plan_required_fields(spec: dict, source: str) -> tuple[list[str], str]:
+    """(required native pointers, basis) of one saved Plan step dict for `source`.
+
+    basis: Plan_collection_required_fields | registered_binding_default | not_executable_binding (no requirement).
+    """
+    capability = collection_capability(spec.get("operation"), source)
+    if capability is None:
+        return [], "not_executable_binding"
+    declared = (spec.get("collection") or {}).get("required_fields")
+    if spec.get("collection"):
+        return [f for f in declared or [] if f in capability.fields], "Plan_collection_required_fields"
+    return list(capability.default_fields), "registered_binding_default"
 
 
 def effective_collection(step) -> list[dict]:

@@ -18,7 +18,7 @@ from evidence_verification import verify_evidence_result
 from automatic_followup import (
     followup_catalog, execute_followups, matching_records, planned_candidates, validate_organization_run,
 )
-from execution_coverage import coverage_index, reconcile_gap
+from execution_coverage import coverage_index, paged_collections, reconcile_gap
 from filter_assessment import already_assessed_filter_input, assessed_filters, group_assessed_result
 from human_entity_context import HumanConfirmedEntityContext, HumanResearchClarification
 from local_material import (
@@ -75,6 +75,7 @@ def prepare_execution(execution: dict) -> EvidencePreparation:
     target_scopes = {}
     expression_scopes = {}
     steps = {s['step_id']: s for s in execution['steps']}
+    paged = paged_collections(execution)
     for call in calls:
         if call['status'] != 'success' or 'raw_response' not in call:
             continue
@@ -83,7 +84,13 @@ def prepare_execution(execution: dict) -> EvidencePreparation:
             continue
         pointer, rows, total = native
         pointers = [pointer] if rows is None else [f'{pointer}/{i}' for i in range(len(rows))]
-        truncated = (total is not None and total > len(pointers)) or bool(call['raw_response'].get('truncated'))
+        page = paged.get(call['call_id'])
+        if page:
+            # One page of a multi-call collection: rows past a bounded limit are not collection records.
+            pointers = pointers if page[1] is None else pointers[:page[1]]
+            truncated = not page[0]['complete_native_collection']
+        else:
+            truncated = (total is not None and total > len(pointers)) or bool(call['raw_response'].get('truncated'))
         warnings = ['Collection is truncated; unreturned records remain unknown.'] if truncated else []
         if steps[call['step_id']]['status'] != 'success':
             warnings.append('Other calls in this operation failed; this material is partial.')

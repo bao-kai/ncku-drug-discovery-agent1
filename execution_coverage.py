@@ -17,6 +17,25 @@ def _field_options(coverage_id, rows, run_id):
                  json_pointer=p, contract='native_record_inventory_for_this_material') for p in paths]
 
 
+def paged_collections(execution):
+    """call_id -> (collection, rows_used) for calls that are pages of one multi-call native collection.
+
+    Truncation of a page call is the collection's, never page count vs page rows: a complete collection fetched in
+    N pages has `count > len(rows)` on every page. rows_used None = every row of the page belongs to the collection.
+    """
+    pages = {}
+    for step in execution['steps']:
+        for result in (step.get('result'), step.get('partial_result')):
+            result = result or {}
+            for collection in result.get('collections', []) + result.get('expression_collections', []):
+                if 'complete_native_collection' not in collection:
+                    continue
+                used = {p['call_id']: p['rows_used'] for p in collection.get('pages', [])}
+                for ref in collection.get('source_refs', []):
+                    pages[ref] = (collection, used.get(ref))
+    return pages
+
+
 def coverage_index(execution, records, groups):
     by_call = defaultdict(list)
     owners = defaultdict(list)
@@ -42,6 +61,7 @@ def coverage_index(execution, records, groups):
         index[-1]['field_options'] = _field_options(index[-1]['coverage_id'], rows, execution['run_id'])
 
     steps = {s['step_id']: s for s in execution['manifest'].get('plan_steps', [])}
+    paged = paged_collections(execution)
     for call in execution['calls']:
         raw = call.get('raw_response') or {}
         rows = by_call[call['call_id']]
@@ -54,8 +74,10 @@ def coverage_index(execution, records, groups):
                 status='empty_result' if call['status'] == 'not_found' else 'source_error')
         elif 'associatedTargets' in disease:
             data = disease['associatedTargets']
+            page = paged.get(call['call_id'])
             add(call, 'disease:' + disease['id'], 'association_collection', '/disease/associatedTargets',
-                rows, data['count'], data['count'] > len(data['rows']))
+                rows, data['count'], not page[0]['complete_native_collection'] if page else
+                data['count'] > len(data['rows']))
             for row in rows:
                 tid = row.raw_record['target']['id']
                 add(call, 'pair:' + disease['id'] + ':' + tid, 'association',
@@ -69,8 +91,9 @@ def coverage_index(execution, records, groups):
                 rows, len(target['tractability']))
         elif 'baselineExpression' in target:
             data=target['baselineExpression']
+            page=paged.get(call['call_id'])
             add(call,'target:'+target['id'],'normal_tissue_expression','/target/baselineExpression',
-                rows,data['count'],len(data['rows'])<data['count'])
+                rows,data['count'],not page[0]['complete_native_collection'] if page else len(data['rows'])<data['count'])
         elif call['source'] == 'chembl' and 'mechanisms' in raw:
             total = raw['page_meta']['total_count']
             add(call, 'call:' + call['call_id'], 'chembl_mechanisms', '/mechanisms', rows, total,

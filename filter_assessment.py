@@ -29,13 +29,18 @@ def assessed_filters(execution):
             if resolved:rows=[r for r in rows if r['disease_id'] in {e['id'] for e in resolved}]
             try:
                 reproduced=filter_inventory(rows,spec['filters'])
-                if json.dumps(reproduced,sort_keys=True)!=json.dumps(step['result'],sort_keys=True):raise ValueError('Saved filter differs from upstream source evaluation')
+                saved={k:v for k,v in step['result'].items() if k!='input_population'}
+                if json.dumps(reproduced,sort_keys=True)!=json.dumps(saved,sort_keys=True):raise ValueError('Saved filter differs from upstream source evaluation')
+                population=step['result'].get('input_population') or {'state':'not_recorded'}
+                if population['state']=='complete_native_collection':
+                    # Every native disease-associated target was evaluated: an empty result covers the whole collection.
+                    assessment['scope']='Complete native disease-associated target collection (native count reached); no claim beyond this source.'
                 qualified=len(reproduced['targets']);unknown=len(reproduced['unknown_targets'])
                 assessment.update(state='unresolved_inputs' if unknown else 'evaluated_matches' if qualified else 'evaluated_empty',
                     evaluated_count=len(rows),qualified_count=qualified,unknown_count=unknown,
                     excluded_count=len(rows)-qualified-unknown,result_ref=f'/steps/{execution["steps"].index(step)}/result',
                     qualified_targets=deepcopy(reproduced['targets']),unknown_targets=deepcopy(reproduced['unknown_targets']),
-                    input_keys=deepcopy(reproduced['selection_input_keys']),reproduced_from_sources=True)
+                    input_keys=deepcopy(reproduced['selection_input_keys']),input_population=deepcopy(population),reproduced_from_sources=True)
             except (ValueError,KeyError,TypeError) as exc:assessment['evaluation_error']=str(exc)
         result.append(assessment)
     return result
@@ -82,7 +87,10 @@ def filter_answer(execution,organization,execution_file):
         lines.append(f'本次取回並評估 {a["evaluated_count"]} 筆候選，符合 {a["qualified_count"]} 筆，因必要值未知而未能判定 {a["unknown_count"]} 筆，排除 {a["excluded_count"]} 筆。')
         for row in a['qualified_targets']:
             lines.append(f'- {row.get("target_symbol") or row["target_id"]} ({row["target_id"]})：association={row.get("overall_association_score")}；預測旗標={json.dumps(row.get("predicted_pocket_flags"),ensure_ascii=False)}；實驗共結晶旗標={row.get("experimental_structure_with_ligand")}。')
-        lines.append('此判定只適用於已取回集合；不表示全資料庫不存在其他合格標的。')
+        if (a.get('input_population') or {}).get('state')=='complete_native_collection':
+            lines.append('此判定涵蓋該來源疾病關聯標的完整原生集合（已達原生總數）；不延伸至其他來源。')
+        else:
+            lines.append('此判定只適用於已取回集合；不表示全資料庫不存在其他合格標的。')
         if any(p.get('field')=='small_molecule_pocket_evidence' for p in a['predicate'].get('all',[])):
             lines.append('口袋資格納入來源 SM High-/Med-Quality Pocket 預測或 Structure with Ligand 共結晶旗標；兩類證據分開保留，不把預測稱為實驗證實。')
     for step in execution['steps']:

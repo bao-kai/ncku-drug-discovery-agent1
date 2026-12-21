@@ -143,7 +143,7 @@ EXPECTED = {
                   "resolve_disease_targets"]},
     **{(op, "open_targets"): _PAIR for op in ["retrieve_exact_pair", "retrieve_exact_pairs",
                                               "retrieve_datasource_scores"]},
-    **{(op, "open_targets"): ("open_targets", "graphql", "associations", {"efoId": "EFO_1", "pageSize": 10})
+    **{(op, "open_targets"): ("open_targets", "graphql", "associations", {"efoId": "EFO_1", "pageSize": 10, "pageIndex": 0})
        for op in ["discover_targets", "discover_targets_per_disease"]},
     ("retrieve_target_drugs", "open_targets"): ("open_targets", "graphql", "drugAndClinicalCandidates",
                                                 {"ensemblId": "ENSG1"}),

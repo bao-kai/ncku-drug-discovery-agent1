@@ -150,6 +150,45 @@ def test_required_field_without_exact_lookup_is_an_unresolved_plan_gap(monkeypat
         'field:/datasourceScores:not_observed_in_every_record', None, 'unresolved_no_followup_route')
 
 
+@pytest.mark.parametrize('count', [0, 3])
+def test_excess_rows_never_report_complete(monkeypatch, count):
+    def inconsistent(query, variables):
+        raw = pager()(query, variables)
+        if 'pageIndex' in variables:
+            raw['disease']['associatedTargets']['count'] = count
+        return raw
+    report = run(monkeypatch, discovery_plan({'scope': 'complete'}), inconsistent)
+    step = discover_step(report)
+    assert step['status'] == 'error' and 'exceed the native count' in step['error']
+    assert next(r for r in plan_status(report, prepare_execution(report))
+                if r['step_id'] == 'step_2')['completion'] == 'not_met'
+
+
+def test_required_field_preserves_zero_and_false_as_present():
+    from types import SimpleNamespace
+    from local_material import _field_states
+    records = [SimpleNamespace(execution_origin={'call_id': 'c'}, raw_record={'value': v}) for v in (0, False, 1)]
+    field, = _field_states(SimpleNamespace(source_records=records), [{'call_id': 'c'}], ['/value'])
+    assert field['observed_states'] == {'zero': 1, 'false': 1, 'value': 1}
+    assert field['state'] == 'observed'
+
+
+def test_mixed_bounded_collections_reach_requested_scope():
+    from local_material import _collection_state
+    collections = [dict(complete_native_collection=state == 'complete', pagination_state=state)
+                   for state in ('complete', 'limit_reached')]
+    assert _collection_state({'result': {'collections': collections}}, {}, [], 'retrieved') == 'limit_reached'
+
+
+def test_fixed_search_window_never_claims_a_smaller_limit_was_applied():
+    from types import SimpleNamespace
+    step = SimpleNamespace(operation='retrieve_publications', sources=['europe_pmc'],
+                           collection=SimpleNamespace(scope='bounded', limit=5, required=True, required_fields=[]))
+    contract, = operation_registry.effective_collection(step)
+    assert contract['requested_limit'] == 5 and contract['applied_limit'] == 20
+    assert contract['requirement_state'] == 'limit_unsupported'
+
+
 def test_plan_declared_fields_replace_the_binding_default():
     spec = dict(operation='retrieve_publications', sources=['europe_pmc'])
     assert operation_registry.plan_required_fields(spec, 'europe_pmc') == (['/abstractText'], 'registered_binding_default')

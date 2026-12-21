@@ -372,6 +372,8 @@ class PlanExecutor:
                 raise PaginationError(f'associatedTargets count changed during pagination: '
                                       f'{collection["total_count"]} -> {count}')
             collection['total_count'] = count
+            if collection['returned_count'] + len(page) > count:
+                raise PaginationError('associatedTargets rows exceed the native count')
             wanted = count if limit is None else min(limit, count)
             if not page and collection['returned_count'] < wanted:
                 raise PaginationError('associatedTargets page returned no rows before the native count')

@@ -49,6 +49,7 @@ This section is rewritten in place, not appended; the dated sections below are t
 
 ## 2026-12-21 Plan collection contract and completion ledger (stage one)
 
+- Review: reject pages exceeding the native total. Zero and false satisfy field presence. Mixed complete and limit-reached collections satisfy bounded coverage. Fixed windows report the actual limit and flag unsupported requests.
 - Plan: `ResearchPlanStepV2.collection` (bounded / complete / exact, limit, required_fields) and `PlannedEntityV2.requested_level` (gene / isoform / variant); `runtime_contract_prompt` renders per-binding capabilities from `operation_registry.collection_capability`.
 - Execution: `discover_targets` pages Open Targets associatedTargets by `pageIndex` (default first 10; `complete` = to the native count). Any page failure, network included, marks the collection `failed` with fetched pages in `partial_result`. Page calls take truncation from their collection, so a complete multi-page collection is not reported truncated.
 - Filter / rank / stratify save `input_population` (complete native collection vs retrieved subset); `filter_assessment` widens its scope statement only for a complete population.

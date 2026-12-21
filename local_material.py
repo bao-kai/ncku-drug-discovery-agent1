@@ -321,7 +321,7 @@ def _collection_state(step,contract,coverage,state):
     if collections:
         if all(c['complete_native_collection'] for c in collections):return 'complete'
         if any(c.get('pagination_state')=='failed' for c in collections):return 'partial_failed'
-        if all(c.get('pagination_state')=='limit_reached' for c in collections):return 'limit_reached'
+        if all(c.get('pagination_state') in {'complete','limit_reached'} for c in collections):return 'limit_reached'
         return 'truncated'
     if contract and contract['applied_scope']=='exact':return 'exact'
     if source_rows:=[c for c in coverage if c['state'] in {'collected','partial','empty_result'}]:
@@ -346,7 +346,7 @@ def _field_states(preparation,calls,fields):
             try:counts[field_value_state(resolve_json_pointer(r.raw_record,pointer))]+=1
             except ValueError:counts['absent']+=1
         result.append(dict(pointer=pointer,observed_states=dict(counts),record_count=len(rows),
-            state='observed' if rows and set(counts)=={'value'} else 'no_records' if not rows else 'not_observed_in_every_record'))
+            state='observed' if rows and set(counts) <= {'value', 'false', 'zero'} else 'no_records' if not rows else 'not_observed_in_every_record'))
     return result
 
 

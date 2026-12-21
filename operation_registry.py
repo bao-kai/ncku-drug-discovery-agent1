@@ -612,7 +612,7 @@ def plan_required_fields(spec: dict, source: str) -> tuple[list[str], str]:
 def effective_collection(step) -> list[dict]:
     """One entry per (step, source): requested spec (Plan or registered default) vs what the binding applies.
 
-    `requirement_state`: supported | scope_unsupported | limit_exceeds_binding. Unsupported requests are executed
+    `requirement_state`: supported | scope_unsupported | limit_exceeds_binding | limit_unsupported. Unsupported requests are executed
     at the binding's capability and remain unmet in plan_status; required_fields keep only fields registered for
     this source (runtime_findings rejects fields registered for none of the step's sources).
     """
@@ -636,6 +636,11 @@ def effective_collection(step) -> list[dict]:
             applied_limit = None
         elif scope != "bounded":
             applied_limit = capability.default_limit
+        elif OPERATION_TABLE[step.operation].executor_handler != "discover_targets" and limit != capability.default_limit:
+            # These handlers use a fixed source window or consume their upstream rows unchanged.
+            applied_limit = capability.default_limit
+            if state == "supported":
+                state = "limit_unsupported"
         result.append(dict(
             source=source, declared_in_plan=spec is not None, required=spec.required if spec else True,
             requested_scope=scope, requested_limit=limit,

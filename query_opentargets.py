@@ -73,11 +73,11 @@ query DiseaseIdentityScope($efoId: String!) {
 """
 
 DISEASE_TARGET_ASSOCIATION_QUERY = """
-query DiseaseAssociatedTargets($efoId: String!, $pageSize: Int!) {
+query DiseaseAssociatedTargets($efoId: String!, $pageSize: Int!, $pageIndex: Int = 0) {
   disease(efoId: $efoId) {
     id
     name
-    associatedTargets(page: {index: 0, size: $pageSize}) {
+    associatedTargets(page: {index: $pageIndex, size: $pageSize}) {
       count
       rows {
         target { id approvedSymbol approvedName }

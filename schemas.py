@@ -144,6 +144,41 @@ class PlannedEntityV2(BaseModel):
     entity_id: str | None = None
     canonical_name: str | None = None
     resolution_status: Literal["verified", "ambiguous", "unresolved"]
+    # Requested molecular level of a target. None = not stated (gene level for targets). A parent gene
+    # record never satisfies isoform/variant; Python compares requested vs actual (local_material.plan_status).
+    requested_level: Literal["gene", "isoform", "variant"] | None = None
+
+    @model_validator(mode="after")
+    def level_only_for_targets(self) -> "PlannedEntityV2":
+        if self.requested_level is not None and self.entity_type != "target":
+            raise ValueError("requested_level applies only to target entities")
+        return self
+
+
+class CollectionSpecV2(BaseModel):
+    """What one step must collect: required or optional, scope, per-record fields.
+
+    scope: bounded = first `limit` native records (source order); complete = every record of the native
+    collection, verified against the native total; exact = the named entity/pair only. Completion = the scope is
+    satisfied by the executed binding + every required field observed (local_material.plan_status). Bindings
+    declare what they support (operation_registry.collection_capability); unsupported requests stay visible as
+    unmet, never silently downgraded.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    required: bool = True
+    scope: Literal["bounded", "complete", "exact"]
+    limit: int | None = Field(default=None, ge=1)
+    required_fields: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def limit_only_when_bounded(self) -> "CollectionSpecV2":
+        if self.limit is not None and self.scope != "bounded":
+            raise ValueError("collection.limit applies only to scope='bounded'")
+        if len(set(self.required_fields)) != len(self.required_fields):
+            raise ValueError("collection.required_fields must be unique")
+        return self
 
 
 class RankingSpecV2(BaseModel):
@@ -241,6 +276,8 @@ class ResearchPlanStepV2(BaseModel):
     ranking: RankingSpecV2 | None = None
     aggregation: dict[str, Any] | None = None
     safeguards: list[str] = Field(default_factory=list)
+    # None = the binding's registered default (operation_registry.collection_capability).
+    collection: CollectionSpecV2 | None = None
 
     @model_validator(mode="after")
     def validate_operation_review_state(self) -> "ResearchPlanStepV2":

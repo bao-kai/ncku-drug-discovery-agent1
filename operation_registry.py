@@ -492,3 +492,132 @@ METRIC_REQUIREMENTS: dict[str, str] = {
     "approval_status": "approval_evidence",
     "approved_indication_count": "approval_evidence",
 }
+
+
+# --- Collection capabilities: what each executable (operation, source) binding can collect ---
+# Plan steps state collection needs (schemas.CollectionSpecV2); this table says what the binding supports.
+# Values mirror the executor's actual behaviour (plan_execution); a change here without the executor is a lie.
+# source None = analysis step over upstream rows (no source call).
+
+CollectionScope = Literal["bounded", "complete", "exact"]
+# Open Targets associatedTargets page size. Reported API-wide ceiling 3000 (third-party probe, unverified);
+# 500 stays well below it and matches the baselineExpression page the executor already uses.
+ASSOCIATION_PAGE_SIZE = 500
+# ClinicalTrials.gov / Europe PMC search tools request one native page of 20 (query_clinicaltrials, query_europepmc).
+TEXT_SEARCH_PAGE_SIZE = 20
+# Existing first-round discovery policy (top 10 candidates per disease).
+DISCOVERY_DEFAULT_LIMIT = 10
+
+_ASSOCIATION_FIELDS = ("/score", "/datasourceScores", "/target/id", "/target/approvedSymbol")
+_EXPRESSION_FIELDS = ("/median", "/datasourceId", "/datatypeId", "/unit", "/tissueBiosample",
+                      "/celltypeBiosample", "/qualityControls", "/targetFromSourceId")
+_TRIAL_FIELDS = ("/protocolSection/identificationModule", "/protocolSection/statusModule",
+                 "/protocolSection/conditionsModule", "/protocolSection/armsInterventionsModule",
+                 "/protocolSection/descriptionModule", "/protocolSection/designModule",
+                 "/protocolSection/eligibilityModule", "/resultsSection/adverseEventsModule", "/hasResults")
+_PUBLICATION_FIELDS = ("/abstractText", "/title", "/pubYear", "/authorString", "/journalTitle", "/pmid", "/doi")
+
+
+class CollectionCapability(BaseModel):
+    """Executable collection contract of one (operation, source) binding."""
+
+    scopes: list[CollectionScope]
+    default_scope: CollectionScope
+    default_limit: int | None = None
+    max_limit: int | None = None  # bounded limit the binding can honour; None = any (executor pages)
+    page_size: int | None = None
+    fields: list[str] = Field(default_factory=list)  # native record pointers a step may require
+    default_fields: list[str] = Field(default_factory=list)
+    limitation: str
+
+
+def _collection_capability(operation: str, source: str | None) -> CollectionCapability:
+    handler = _EXECUTABLE_BINDINGS[operation]["handler"]
+    if handler == "resolve":
+        return CollectionCapability(scopes=["exact"], default_scope="exact",
+                                    limitation="Native identity of the named entity; one verified ID.")
+    if handler == "exact_pair":
+        return CollectionCapability(scopes=["exact"], default_scope="exact", fields=list(_ASSOCIATION_FIELDS),
+                                    limitation="Native exact disease/target row; no ranking window.")
+    if handler == "discover_targets":
+        return CollectionCapability(
+            scopes=["bounded", "complete"], default_scope="bounded", default_limit=DISCOVERY_DEFAULT_LIMIT,
+            page_size=ASSOCIATION_PAGE_SIZE, fields=list(_ASSOCIATION_FIELDS),
+            limitation="Native associatedTargets order; complete = every page, checked against the native count.")
+    if handler == "normal_tissue_expression":
+        return CollectionCapability(
+            scopes=["complete"], default_scope="complete", page_size=500, fields=list(_EXPRESSION_FIELDS),
+            default_fields=["/median", "/datasourceId", "/datatypeId", "/unit", "/tissueBiosample"],
+            limitation="Every native baselineExpression page per target.")
+    if handler == "target_material":
+        if operation == "retrieve_tractability":
+            return CollectionCapability(scopes=["complete"], default_scope="complete",
+                                        limitation="Native tractability list per target (not paginated).")
+        if source == "chembl":
+            return CollectionCapability(scopes=["bounded"], default_scope="bounded", default_limit=20, max_limit=20,
+                                        limitation="One ChEMBL mapping page and one mechanism page of up to 20.")
+        return CollectionCapability(
+            scopes=["bounded"], default_scope="bounded",
+            limitation="drugAndClinicalCandidates exposes no page argument; native rows + count, truncation reported.")
+    if handler == "text_search":
+        fields = _PUBLICATION_FIELDS if source == "europe_pmc" else _TRIAL_FIELDS
+        default = (["/abstractText"] if source == "europe_pmc" else
+                   ["/resultsSection/adverseEventsModule"] if operation == "retrieve_safety_evidence" else [])
+        return CollectionCapability(
+            scopes=["bounded"], default_scope="bounded", default_limit=TEXT_SEARCH_PAGE_SIZE,
+            max_limit=TEXT_SEARCH_PAGE_SIZE, page_size=TEXT_SEARCH_PAGE_SIZE, fields=list(fields),
+            default_fields=default,
+            limitation="First native page of up to 20 records with total and continuation; no executor pagination.")
+    if handler == "target_inventory":
+        return CollectionCapability(
+            scopes=["bounded", "complete"], default_scope="bounded",
+            limitation="Rows of upstream steps; complete requires every upstream association collection complete.")
+    raise KeyError(f"no collection capability for handler {handler!r}")
+
+
+def collection_capability(operation: str, source: str | None) -> CollectionCapability | None:
+    """Registered capability of an executable (operation, source); None when the pair is not executable."""
+    binding = _EXECUTABLE_BINDINGS.get(operation)
+    if binding is None:
+        return None
+    if source is None and binding["sources"]:
+        return None
+    if source is not None and source not in binding["sources"]:
+        return None
+    return _collection_capability(operation, source)
+
+
+def effective_collection(step) -> list[dict]:
+    """One entry per (step, source): requested spec (Plan or registered default) vs what the binding applies.
+
+    `requirement_state`: supported | scope_unsupported | limit_exceeds_binding. Unsupported requests are executed
+    at the binding's capability and remain unmet in plan_status; required_fields keep only fields registered for
+    this source (runtime_findings rejects fields registered for none of the step's sources).
+    """
+    result = []
+    for source in (step.sources or [None]):
+        capability = collection_capability(step.operation, source)
+        if capability is None:
+            continue
+        spec = getattr(step, "collection", None)
+        scope = spec.scope if spec else capability.default_scope
+        limit = (spec.limit if spec and spec.scope == "bounded" else None) if spec else capability.default_limit
+        if scope == "bounded" and limit is None:
+            limit = capability.default_limit
+        fields = list(spec.required_fields) if spec else list(capability.default_fields)
+        state = ("scope_unsupported" if scope not in capability.scopes else
+                 "limit_exceeds_binding" if limit is not None and capability.max_limit is not None
+                 and limit > capability.max_limit else "supported")
+        applied_scope = scope if scope in capability.scopes else capability.default_scope
+        applied_limit = (min(limit, capability.max_limit) if limit is not None and capability.max_limit else limit)
+        if applied_scope != "bounded":
+            applied_limit = None
+        elif scope != "bounded":
+            applied_limit = capability.default_limit
+        result.append(dict(
+            source=source, declared_in_plan=spec is not None, required=spec.required if spec else True,
+            requested_scope=scope, requested_limit=limit,
+            applied_scope=applied_scope, applied_limit=applied_limit, page_size=capability.page_size,
+            required_fields=[f for f in fields if f in capability.fields],
+            requirement_state=state, binding_limitation=capability.limitation))
+    return result

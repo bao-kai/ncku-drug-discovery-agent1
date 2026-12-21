@@ -158,6 +158,9 @@ def test_explicit_isoform_label_cannot_silently_be_replaced_by_gene():
     p.original_question = 'Find publications on isoform GENE.2 of GENE'
     assert status_for(findings(p), 'isoform GENE.2') == 'violated'
     p.entities[0].mention = 'GENE.2'
+    assert [f.problem for f in findings(p) if f.requirement_status == 'violated'] == [
+        "'isoform': No target entity declares requested_level isoform/variant; gene-level records would look sufficient."]
+    p.entities[0].requested_level = 'isoform'
     checks = findings(p)
     assert not any(f.requirement_status == 'violated' for f in checks)
     assert status_for(checks, 'isoform') == 'unsupported'

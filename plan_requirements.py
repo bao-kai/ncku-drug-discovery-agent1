@@ -6,7 +6,10 @@ import re
 import unicodedata
 from typing import Literal
 
-from operation_registry import EXECUTABLE_SOURCES, OPERATION_TABLE, POCKET_EVIDENCE_FIELD, PREDICTED_POCKET_FIELD
+from operation_registry import (
+    EXECUTABLE_SOURCES, OPERATION_TABLE, POCKET_EVIDENCE_FIELD, PREDICTED_POCKET_FIELD, collection_capability,
+    operations_with_handler,
+)
 
 
 @dataclass(frozen=True)
@@ -208,6 +211,39 @@ def _filter_requirements(question, clarification, steps, ancestors, diseases):
     ) for key, excerpt, _, origin in expected]
 
 
+def _collection_scope_requirements(span, steps, ancestors):
+    """An all/every request: each retrieval or analysis step must declare the complete scope its binding supports.
+
+    discover steps and the filter/rank/inventory steps over them support complete -> covered only when declared;
+    bindings without a complete scope (first-page searches, unpaged drug lists) stay unsupported, never covered.
+    """
+    discover = operations_with_handler('discover_targets')
+    analysis = operations_with_handler('target_inventory')
+    by_id = {s.step_id: s for s in steps}
+    result = []
+    for s in steps:
+        if s.operation in analysis and not any(by_id.get(a) and by_id[a].operation in discover for a in ancestors[s.step_id]):
+            continue  # analysis over exact pairs only: no population to complete
+        capabilities = [c for c in (collection_capability(s.operation, src) for src in (s.sources or [None])) if c]
+        if not capabilities or all(c.default_scope == 'exact' for c in capabilities):
+            continue
+        declared = s.collection.scope if s.collection else None
+        if all('complete' in c.scopes for c in capabilities):
+            result.append(Requirement(
+                'collection_scope', span, 'covered' if declared == 'complete' else 'violated',
+                'Step declares collection.scope=complete.' if declared == 'complete' else
+                f'Binding supports complete collection but step declares {declared or "the bounded default"}.',
+                'Set collection.scope="complete" on this step and on every discover step it consumes.',
+                operation=s.operation, step_id=s.step_id))
+        else:
+            result.append(Requirement(
+                'collection_scope', span, 'unsupported',
+                'The binding retrieves a bounded first page or candidate window only.',
+                'Report the source window and retain the exhaustive requirement as unresolved.',
+                operation=s.operation, step_id=s.step_id))
+    return result
+
+
 def assess_plan_requirements(plan, clarification=None, confirmed=None):
     if clarification is not None and clarification.original_question != plan.original_question:
         raise ValueError('Research clarification belongs to a different question')
@@ -323,14 +359,17 @@ def assess_plan_requirements(plan, clarification=None, confirmed=None):
             'molecular_scope', molecular.group(), 'unsupported',
             'No native isoform/variant resolution binding. Literal literature retrieval can preserve the topic; gene-level records cannot establish variant identity or evidence.',
         ))
+        # Declared level lets the completion ledger report gene-level records as not meeting it.
+        declared = any(e.entity_type == 'target' and e.requested_level in {'isoform', 'variant'} for e in plan.entities)
+        checks.append(Requirement(
+            'molecular_level', molecular.group(), 'covered' if declared else 'violated',
+            'A target entity declares requested_level.' if declared else
+            'No target entity declares requested_level isoform/variant; gene-level records would look sufficient.',
+            'Set requested_level="isoform" or "variant" on the target entity the question names.',
+        ))
     exhaustive = re.search(r'全部|所有|完整清單|\b(?:all|every|exhaustive|complete list of)\b', question, re.I)
-    bounded = next((s for s in steps if s.operation.startswith('discover_')
-                    or set(s.sources) & {'europe_pmc', 'clinicaltrials_gov', 'chembl'}), None)
-    if exhaustive and bounded:
-        checks.append(Requirement('collection_scope', exhaustive.group(), 'unsupported',
-                                  'The available query is a bounded first page or candidate retrieval.',
-                                  'Report the source window and retain the exhaustive requirement as unresolved.',
-                                  step_id=bounded.step_id))
+    if exhaustive:
+        checks += _collection_scope_requirements(exhaustive.group(), steps, ancestors)
     verified = re.search(r'已確認|\b(?:verified|confirmed)\b', question, re.I)
     search = next((s for s in steps if set(s.sources) & {'europe_pmc', 'clinicaltrials_gov'}), None)
     if verified and search:

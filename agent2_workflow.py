@@ -7,10 +7,27 @@ import json
 from agent2_nim import NimAgent2Adapter,CapacityError,Agent2ModelError,digest,save
 from agent2_evidence import (Extraction,Synthesis,native_card,source_links,validate_extraction,exact_findings,fact_index,fact_items)
 from evidence_models import resolve_json_pointer
-from run_records import error_record,same_json
+from run_records import error_record
 from schemas import Agent2RequestDraft,EvidenceRequest
 from stage_artifacts import Agent2Report,save_agent2_report
 from agent2_scope import scope_catalog,validate_claims,citation_links
+
+# Builds of the old dir identity (main 861c5a1..4e59f1c: input_hash over these files' sha256). They send the same
+# extraction/synthesis requests and build the same cards as this code for the same inputs (since then: isoform order
+# fixed to one of the orders they drew; atomic saves; plan models in schemas.py) -> their dirs resume here as they
+# resumed under their own build. Per file: git blob bytes and autocrlf checkout bytes (line endings leave Python
+# semantics unchanged); schemas.py at 78bfc52 and at 4e59f1c. Any other build's dir is refused, as each refused every other.
+MAIN_SCHEME_BUILDS={
+    'agent2_workflow.py':{'ac122c2337ac97210b15f5ba6c0146447d2c8e1d68265efbfb6b193024343e51','2c244e14d63e916f732bf6c3401c6e1d650016061c89c7115244efa8929531ce'},
+    'agent2_evidence.py':{'a6904d2756e3d5f7fdf8599140547e10061a7e9a59f1c8667d4d4213b85a03e9','b5b52f0c939a9c9bae286f4a018e3127ffdf6255c4f75f9bb13b1e1e214ccf83'},
+    'agent2_nim.py':{'93c4b6ecc4ddf4e0b0267e079b762176bbec7d6b8fc47b76bd146f3a130cafae','6dc6cdf86b9245e1ecee0d0a9ffcf6aefa8a15105621689a29619438a19a32aa'},
+    'agent2_scope.py':{'b585a4407204f96e22c75802bd28888fc3b37e4840bbc9ee93cb6507beec87f8','b1cbcf7724825d99a3206ee22bd3d188eba36203f635642e8b043f68b4de3ab1'},
+    'agent2_material.py':{'741dab29670d80fe9aa579b1cbc699fb0e1b0cd7db0cdc32e8a3ef322b3f8ac0','9ec64dd35b03699d8372f714c938308c4d3ab5e18c826106f7c64a7bdba7f5fc'},
+    'schemas.py':{'0ac33fd7c9758aebd94085b3dbf4bd53cf16ac3e73b45445669b3074cd11cebc','62e00b12b84e5df2f23b2c837212e03440403adbbb4d555c24201d061c5b0cef',
+                  '1ebaf6de658e9ed2bf02bbf34153a52362e4210cf460f4aa5a82c840fc898b79','0fd03d7ea7cce41511576b336118b3597501ba9cc17054f8592a93f16bfa34d3'},
+    'strict_json.py':{'b0c0df12cc4aaaaffbfeb5b7b5f0835f116278184ab590dc91b3e50692e15892','2a7a4866e7e932405d712e92574124f6606d866e1ba2bfb7a85a5fa7c31a8a2e'},
+    'stage_artifacts.py':{'26d502213405e772b34a912eb95db44bdbee619137c326d7ac9d3365f8370618','171b90c17397ddf3a044bdb94314d51506b7c7b2b4a8c9ecf5420795fd39300a'},
+}
 
 
 class Agent2EvidenceWorkflow:
@@ -230,31 +247,21 @@ class Agent2EvidenceWorkflow:
         self.readback_outcomes=outcomes
         return nodes
 
-    def _main_scheme_hash(self,saved,reader,source_files,out):
-        """input_hash of a dir written by the code-file-hash scheme (78bfc52 and before) when its cards provably came from
-        the extraction requests this code sends now; None else (refused, as that scheme refuses another build).
-        Needs: same run, question, scope, source file bytes and contracts as that scheme computed them, and every saved
-        extraction request (system text, model, parameters, every shared payload key: subject catalog, identities, question
-        context, ...) equal to the current one apart from its batch text units. The saved code-file hashes prove nothing
-        about an unknown build; the saved requests do. Cards stay keyed by the old hash and are re-verified on reuse."""
-        if 'implementation_hashes' not in saved:return None
+    def _main_scheme_hash(self,saved,reader,source_files):
+        """input_hash of a dir written by the code-file-hash scheme when this code would resume it exactly as its own
+        build did; None else (refused, as each build of that scheme refused every other).
+        Needs: a build in MAIN_SCHEME_BUILDS (same requests and cards as this code by construction -> no saved request
+        log consulted: those are optional and may be cut mid-write) + the input_hash that build computed for today's run,
+        question, scope, source file bytes and contracts. Cards stay keyed by the old hash and are re-verified on reuse."""
+        hashes=saved.get('implementation_hashes')
+        if (not isinstance(hashes,dict) or hashes.keys()!=MAIN_SCHEME_BUILDS.keys()
+                or any(h not in MAIN_SCHEME_BUILDS[name] for name,h in hashes.items())):return None
         sources={k:dict(path=p,sha256=hashlib.sha256(Path(p).read_bytes()).hexdigest())
                  for k,p in source_files.items() if p and Path(p).is_file()}
         main=dict(source_run_id=reader.run_id,question=self.view['original_question'],scope=self.view['scope'],sources=sources,
             model_contract=self.adapter.contract,extraction_contract=digest(self.adapter.request('extract',{},Extraction)),
-            synthesis_contract=Synthesis.model_json_schema(),implementation_hashes=saved['implementation_hashes'])
-        if digest(main)!=saved['input_hash']:return None
-        current=self.adapter.request('extract',self._payload(),Extraction)
-        shared=json.loads(current['messages'][1]['content'])
-        def sent_now(request):
-            payload=json.loads(request['messages'][1]['content'])
-            return (same_json(request['messages'][0],current['messages'][0])
-                    and same_json({k:v for k,v in request.items() if k!='messages'},{k:v for k,v in current.items() if k!='messages'})
-                    and all(k in payload and same_json(payload[k],v) for k,v in shared.items()))
-        requests=[json.loads(f.read_text(encoding='utf8')) for f in out.glob('run_*/model_calls/*_extract/request.json')]
-        extracted=any(json.loads(f.read_text(encoding='utf8')).get('unit_states') for f in (out/'completed_cards').glob('*.json'))
-        if (extracted and not requests) or not all(sent_now(r) for r in requests):return None
-        return saved['input_hash']
+            synthesis_contract=Synthesis.model_json_schema(),implementation_hashes=hashes)
+        return saved['input_hash'] if digest(main)==saved['input_hash'] else None
 
     def run(self,reader,output_dir,**scope):
         self.next_field=1
@@ -288,7 +295,7 @@ class Agent2EvidenceWorkflow:
         saved=json.loads(manifest_path.read_text(encoding='utf8')) if manifest_path.exists() else None
         legacy=saved.get('migrated_from') if saved and saved['input_hash']==fingerprint else None
         if saved and saved['input_hash']!=fingerprint:
-            legacy=self._main_scheme_hash(saved,reader,source_files,out)
+            legacy=self._main_scheme_hash(saved,reader,source_files)
             if legacy is None:
                 raise ValueError('Output directory belongs to an incompatible material view/question/scope/model contract; '
                                  'write this run to a new output directory')

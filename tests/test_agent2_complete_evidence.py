@@ -431,29 +431,30 @@ def test_output_dir_identity_binds_derived_inputs_and_prompt_text(material_run,t
     with pytest.raises(ValueError,match='incompatible'):runner(NIM()).run(Agent2MaterialReader(material_run),out)
 
 
-def _main_scheme_dir(reader,adapter,done,directory,question=None,sent=lambda payload:None):
-    """Dir as 78bfc52's Agent2EvidenceWorkflow.run left it when stopped before synthesis: manifest with code-file hashes,
-    completed cards keyed by its input_hash, an interrupted run_001 with the extraction requests it sent. Cards and
-    requests transplanted from a completed run `done`; `sent` edits each request payload (what that build sent)."""
+def _main_scheme_dir(reader,adapter,done,directory,question=None,build=None,cards=True,request=lambda text:text):
+    """Dir as an old-scheme build (code-file hashes; default: the 78bfc52 checkout) left it when stopped before synthesis:
+    manifest, completed cards keyed by its input_hash (none if `cards` is false), an interrupted run_001 with the
+    extraction requests it logged; `request` edits each logged request's text (None: not logged). Cards and requests
+    transplanted from a completed run `done`."""
     import hashlib
     from agent2_nim import digest
+    from agent2_workflow import MAIN_SCHEME_BUILDS
     view=reader.select()
     files={k:view['material_delivery'].get(k) for k in ('preparation_file','execution_file')}
     files.update(summary_file=str(reader.summary_path),organization_file=reader.organization_path)
     manifest=dict(source_run_id=reader.run_id,question=question or view['original_question'],scope=view['scope'],
         sources={k:dict(path=p,sha256=hashlib.sha256(Path(p).read_bytes()).hexdigest()) for k,p in files.items() if p and Path(p).is_file()},
         model_contract=adapter.contract,extraction_contract=digest(adapter.request('extract',{},Extraction)),
-        synthesis_contract=Synthesis.model_json_schema(),implementation_hashes={'agent2_workflow.py':'0'*64})
+        synthesis_contract=Synthesis.model_json_schema(),implementation_hashes=build or {k:min(v) for k,v in MAIN_SCHEME_BUILDS.items()})
     old=digest(manifest)
     (directory/'completed_cards').mkdir(parents=True);(directory/'run_001'/'cards').mkdir(parents=True)
     for request_file in (done/'run_001'/'model_calls').glob('*_extract/request.json'):
-        request=json.loads(request_file.read_text(encoding='utf-8'));payload=json.loads(request['messages'][1]['content'])
-        sent(payload);request['messages'][1]['content']=json.dumps(payload,ensure_ascii=False,separators=(',',':'))
+        text=request(request_file.read_text(encoding='utf-8'))
         target=directory/'run_001'/'model_calls'/request_file.parent.name;target.mkdir(parents=True)
-        (target/'request.json').write_text(json.dumps(request,ensure_ascii=False,indent=2),encoding='utf-8')
+        if text is not None:(target/'request.json').write_text(text,encoding='utf-8')
     (directory/'manifest.json').write_text(json.dumps(dict(input_hash=old,**manifest)),encoding='utf-8')
     done_cards={c['card']['record_id']:c for c in (json.loads(p.read_text(encoding='utf-8')) for p in (done/'completed_cards').glob('*.json'))}
-    for i,sid in enumerate(view['materials']):
+    for i,sid in enumerate(view['materials'] if cards else ()):
         rid=f'R{i+1:06d}';card,texts=native_card(rid,view['materials'][sid],view['references'][sid])
         key=digest([old,rid,card,texts])
         (directory/'completed_cards'/f'{key[:16]}.json').write_text(json.dumps(dict(done_cards[rid],cache_key=key)),encoding='utf-8')
@@ -471,11 +472,38 @@ def test_a_dir_interrupted_under_the_code_file_hash_scheme_resumes_with_its_card
     # What that scheme refused stays refused: here a different question.
     _main_scheme_dir(reader,runner(NIM()).adapter,tmp_path/'done',tmp_path/'other',question='different question')
     with pytest.raises(ValueError,match='incompatible'):runner(NIM()).run(Agent2MaterialReader(material_run),tmp_path/'other')
-    # A build whose extraction sent another subject catalog (same source files, contracts and code-file hash claims):
-    # its cards are not provably from today's requests -> refused before any write, as 78bfc52 refuses another build.
-    assert [*(tmp_path/'done/run_001/model_calls').glob('*_extract/request.json')]
-    def fewer_subjects(payload):payload['subject_catalog'].pop(next(iter(payload['subject_catalog'])))
-    _main_scheme_dir(reader,runner(NIM()).adapter,tmp_path/'done',tmp_path/'build',sent=fewer_subjects)
+
+
+@pytest.mark.parametrize('stop',['first_request_cut','requests_not_logged','request_with_trace_metadata'])
+def test_old_scheme_resume_needs_no_request_log(material_run,tmp_path,stop):
+    """A known old-scheme build resumes as it did under its own build, whatever its optional request logs hold."""
+    reader=Agent2MaterialReader(material_run);fresh=NIM();runner(fresh).run(reader,tmp_path/'done')
+    first=[True]
+    def cut(text):  # stopped 100 characters into its first request, before any model call or card
+        if not first[0]:return None
+        first[0]=False;return text[:100]
+    edit=dict(first_request_cut=cut,requests_not_logged=lambda text:None,
+              request_with_trace_metadata=lambda text:json.dumps(dict(json.loads(text),trace=dict(attempt=1))))[stop]
+    _main_scheme_dir(reader,runner(NIM()).adapter,tmp_path/'done',tmp_path/'main',cards=stop!='first_request_cut',request=edit)
+    client=NIM();report=runner(client).run(Agent2MaterialReader(material_run),tmp_path/'main')
+    assert report['status']=='completed_selected_scope'
+    if stop=='first_request_cut':  # retried from scratch: every call a fresh run makes
+        assert not report['reused_cards'] and len(client.requests)==len(fresh.requests)
+    else:assert len(report['reused_cards'])==5
+
+
+def test_another_old_scheme_build_is_refused_before_any_call_or_write(material_run,tmp_path):
+    """Its requests may differ from today's (here: an extra shared instruction, logged), so its cards are not today's;
+    refused as every old-scheme build refused another one's dir."""
+    from agent2_workflow import MAIN_SCHEME_BUILDS
+    reader=Agent2MaterialReader(material_run);runner(NIM()).run(reader,tmp_path/'done')
+    def selection_policy(text):
+        request=json.loads(text);payload=json.loads(request['messages'][1]['content'])
+        payload['selection_policy']='Only consider the first result'
+        request['messages'][1]['content']=json.dumps(payload,ensure_ascii=False,separators=(',',':'));return json.dumps(request)
+    build={**{k:min(v) for k,v in MAIN_SCHEME_BUILDS.items()},'agent2_workflow.py':'0'*64}
+    _main_scheme_dir(reader,runner(NIM()).adapter,tmp_path/'done',tmp_path/'build',build=build,request=selection_policy)
+    before=sorted(p.relative_to(tmp_path/'build') for p in (tmp_path/'build').rglob('*'))
     client=NIM()
     with pytest.raises(ValueError,match='incompatible'):runner(client).run(Agent2MaterialReader(material_run),tmp_path/'build')
-    assert not client.requests and not (tmp_path/'build/run_002').exists()
+    assert not client.requests and sorted(p.relative_to(tmp_path/'build') for p in (tmp_path/'build').rglob('*'))==before

@@ -592,15 +592,16 @@ def test_interleaved_atomic_writes_of_one_path_each_publish_whole_json(monkeypat
     assert [p.name for p in tmp_path.iterdir()] == ['org.json']
 
 
-def test_an_atomic_write_reaches_every_path_the_plain_write_reaches(tmp_path):
-    """Temp name never longer than the target name -> a path at the plain write's length limit stays writable."""
+@pytest.mark.parametrize('name', ['report.json', 'a.json'])  # a.json: shorter than the 9-char temp name
+def test_an_atomic_write_reaches_every_path_the_plain_write_reaches(tmp_path, name):
+    """A target at the plain write's length limit (Windows MAX_PATH) stays writable, whatever the name's length."""
+    import os
     from run_records import write_text
-    name = 'report.json'  # shortest artifact name (11 chars), still longer than the 9-char temp
     longest = None
     for length in range(len(str(tmp_path)) + 2 + len(name), 1024):  # longest target the plain write can create here
         target = tmp_path / ('d' * (length - len(str(tmp_path)) - 2 - len(name))) / name
-        try:
-            target.parent.mkdir(exist_ok=True)
+        try:  # directory made by extended-length path: an existing dir past mkdir's own limit (248 chars) is reachable
+            os.makedirs(('\\\\?\\' if os.name == 'nt' else '') + str(target.parent), exist_ok=True)
             target.write_text('{}', encoding='utf-8')
         except OSError:
             break

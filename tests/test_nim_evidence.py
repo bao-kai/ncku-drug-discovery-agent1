@@ -207,7 +207,8 @@ def test_hosted_schema_uses_packet_local_enums_and_schema_error_never_falls_back
     assert schema['properties']['claims']['type']=='object'
     assert schema['$defs']['ClaimReferenceSet']['additionalProperties']=={'const':True}
     assert schema['$defs']['EvidenceId']['enum']==list(units)
-    assert schema['$defs']['CoverageReferenceSet']['propertyNames']['enum']==packet.response_schema['$defs']['OrganizerGap']['properties']['coverage_refs']['anyOf'][0]['items']['enum']
+    assert list(schema['$defs']['CoverageReferenceSet']['properties'])==packet.response_schema['$defs']['OrganizerGap']['properties']['coverage_refs']['anyOf'][0]['items']['enum']
+    assert schema['$defs']['CoverageReferenceSet']['additionalProperties'] is False
     assert request['model']=='nvidia/nemotron-3.5-lightning-30b-a3b'
     assert request['extra_body']=={'chat_template_kwargs':{'enable_thinking':False}}
 

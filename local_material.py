@@ -5,7 +5,7 @@ from pathlib import Path
 
 from automatic_followup import planned_candidates
 from evidence_models import EvidencePreparation, field_value_state, resolve_json_pointer
-from operation_registry import operations_with_source
+from operation_registry import FIELD_EXACT_LOOKUPS, plan_required_fields
 
 EXPRESSION_FIELDS = {'targetId','targetFromSourceId','datasourceId','datatypeId','unit',
     'median','qualityControls','tissueBiosample','tissueBiosampleFromSource',
@@ -15,11 +15,6 @@ SAFETY_MODULES = {'/protocolSection/identificationModule','/protocolSection/stat
     '/protocolSection/descriptionModule','/protocolSection/designModule',
     '/protocolSection/eligibilityModule','/resultsSection/adverseEventsModule','/hasResults'}
 
-
-
-# Existing user-approved Europe PMC first-round contract: bibliography, abstract,
-# full-text links, 20 relevance-ordered records; full text is a separate lookup.
-# Covers every operation the registry binds to europe_pmc (operations_with_source).
 
 
 def basic_record_inventory(preparation):
@@ -51,6 +46,11 @@ def local_enabled(preparation):
 
 
 def operations(preparation, group):
+    return {spec['operation'] for spec in origin_specs(preparation, group)}
+
+
+def origin_specs(preparation, group):
+    """Saved Plan step dicts whose calls (or follow-up origins) produced this group's records."""
     records={r.snapshot_id:r for r in preparation.source_records}
     for sid in group.snapshot_ids+group.context_snapshot_ids:
         record=records[sid]
@@ -59,15 +59,15 @@ def operations(preparation, group):
     calls={records[sid].execution_origin['call_id'] for sid in group.snapshot_ids+group.context_snapshot_ids}
     ledger={c['call_id']:c for c in preparation.query_context.get('execution_calls',[])}
     specs={s['step_id']:s for s in preparation.query_context.get('manifest',{}).get('plan_steps',[])}
-    result=set()
-    for cid in calls:
+    result={}
+    for cid in sorted(calls):
         call=ledger[cid]
         origins=[call]+[ledger[o['call_id']] for o in call.get('origin_locators',[]) if o.get('call_id') in ledger]
         for origin in origins:
             spec=specs.get(origin['step_id'],{})
             if spec and (origin is call or call['source'] in spec.get('sources',[])):
-                result.add(spec['operation'])
-    return result
+                result[spec['step_id']]=spec
+    return list(result.values())
 
 
 def selected_pointers(preparation, group, units):
@@ -141,15 +141,18 @@ def candidates_for_group(preparation,group):
 
 
 def required_fields(preparation,group):
-    """Availability only. Zero and false are source values, never empty fields."""
+    """Availability only. Zero and false are source values, never empty fields.
+
+    Pointers = Plan step collection.required_fields, else the binding's registered default
+    (operation_registry.plan_required_fields); a non-executable (operation, source) states no requirement.
+    """
     records={r.snapshot_id:r for r in preparation.source_records}
-    ops=operations(preparation,group)
-    pointers=(['/median','/datasourceId','/datatypeId','/unit','/tissueBiosample']
-        if 'retrieve_normal_tissue_expression' in ops else
-        ['/resultsSection/adverseEventsModule'] if group.source=='clinicaltrials_gov' and 'retrieve_safety_evidence' in ops else
-        ['/abstractText'] if group.source=='europe_pmc' else [])
+    bases={}
+    for spec in origin_specs(preparation,group):
+        fields,basis=plan_required_fields(spec,group.source)
+        for pointer in fields:bases.setdefault(pointer,basis)
     requirements=[]
-    for pointer in pointers:
+    for pointer,basis in bases.items():
         counts=Counter()
         for sid in group.snapshot_ids:
             raw=records[sid].raw_record
@@ -160,7 +163,7 @@ def required_fields(preparation,group):
                 except ValueError:state='not_provided_by_source'
             counts[state]+=1
         requirements.append(dict(pointer=pointer,observed_states=dict(counts),scope='native_returned_records_only',
-            requirement_basis=('existing_europe_pmc_core_contract' if ops.intersection(operations_with_source('europe_pmc')) else 'unknown') if pointer=='/abstractText' else 'executed_Plan_operation'))
+            requirement_basis=basis))
     return requirements
 
 
@@ -267,9 +270,139 @@ def plan_status(execution,preparation):
                 'unavailable' if any(c['status']=='unavailable' for c in calls) else
                 'empty_result' if all(c['status']=='not_found' for c in calls) or (coverage and all(c['state']=='empty_result' for c in coverage)) else
                 'unknown' if any(c['status'] not in {'success','not_found'} for c in calls) else 'retrieved')
-            ledger.append(dict(step_id=spec['step_id'],operation=spec['operation'],source=source,state=state,
-                               call_ids=[c['call_id'] for c in calls],coverage_ids=[c['coverage_id'] for c in coverage]))
+            row=dict(step_id=spec['step_id'],operation=spec['operation'],source=source,state=state,
+                     call_ids=[c['call_id'] for c in calls],coverage_ids=[c['coverage_id'] for c in coverage])
+            row.update(_plan_completion(execution,preparation,spec,source,state,calls,coverage))
+            ledger.append(row)
+        if not spec.get('sources'):
+            step=next((s for s in execution['steps'] if s['step_id']==spec['step_id']),{})
+            state={'success':'computed','error':'step_failed','blocked':'blocked'}.get(step.get('status'),'not_computed')
+            row=dict(step_id=spec['step_id'],operation=spec['operation'],source=None,state=state,call_ids=[],coverage_ids=[])
+            row.update(_plan_completion(execution,preparation,spec,None,state,[],[]))
+            ledger.append(row)
     return ledger
+
+
+def plan_gap_followup(ledger,requests):
+    """Unmet Plan rows after the one follow-up round: which reason had an exact lookup, which stays unresolved.
+
+    Only a missing required field with a registered exact lookup is re-queried; collection scope, unsupported
+    requests and molecular level need another binding or Plan, so they stay `unresolved_no_followup_route`.
+    The re-fetched record's field state is in the supplement's material_requirements, never assumed resolved here.
+    """
+    result=[]
+    for row in ledger:
+        if row.get('completion')!='not_met':continue
+        for reason in row.get('completion_reasons',[]):
+            entry=dict(step_id=row['step_id'],source=row['source'],reason=reason)
+            parts=reason.split(':')
+            tool=FIELD_EXACT_LOOKUPS.get((row['source'],parts[1])) if parts[0]=='field' else None
+            if tool:
+                matched=[r for r in requests if r.get('tool')==tool and
+                         any(o.get('call_id') in row['call_ids'] for o in r.get('origins',[]))]
+                entry.update(followup_route=tool,request_ids=[r['request_id'] for r in matched],
+                             request_statuses=[r['status'] for r in matched],
+                             state='lookup_dispatched' if matched else 'lookup_not_dispatched')
+            else:
+                entry.update(followup_route=None,state='unresolved_no_followup_route')
+            result.append(entry)
+    return result
+
+
+def _contract(execution,spec,source):
+    step=next((s for s in execution['steps'] if s['step_id']==spec['step_id']),{})
+    saved=step.get('collection_contract')
+    if saved is None:return step,None  # execution predates collection contracts: never assumed met
+    return step,next((c for c in saved if c['source']==source),None)
+
+
+def _collection_state(step,contract,coverage,state):
+    """complete | limit_reached | truncated | partial_failed | exact | not_collected, from native counts only.
+
+    Analysis steps: complete / retrieved_subset / exact from the saved input_population; not_recorded without one.
+    """
+    if state in {'not_queried','not_computed','blocked'}:return 'not_collected'
+    collections=[c for key in ('result','partial_result') for c in (step.get(key) or {}).get('collections',[])
+                 if 'complete_native_collection' in c]
+    if step.get('status')=='error' or state=='step_failed':return 'partial_failed'
+    if collections:
+        if all(c['complete_native_collection'] for c in collections):return 'complete'
+        if any(c.get('pagination_state')=='failed' for c in collections):return 'partial_failed'
+        if all(c.get('pagination_state') in {'complete','limit_reached'} for c in collections):return 'limit_reached'
+        return 'truncated'
+    if contract and contract['applied_scope']=='exact':return 'exact'
+    if source_rows:=[c for c in coverage if c['state'] in {'collected','partial','empty_result'}]:
+        if any(c['state']=='partial' for c in source_rows):
+            return 'limit_reached' if contract and contract['applied_scope']=='bounded' else 'truncated'
+        return 'complete'
+    if state=='computed':
+        population=((step.get('result') or {}).get('input_population') or {}).get('state')
+        return {'complete_native_collection':'complete','retrieved_subset':'retrieved_subset',
+                'exact_pairs':'exact'}.get(population,'not_recorded')
+    return 'not_collected'
+
+
+def _field_states(preparation,calls,fields):
+    """Per required pointer: native value states over the step's returned records (absent/null/empty/false/zero apart)."""
+    call_ids={c['call_id'] for c in calls}
+    rows=[r for r in preparation.source_records if (r.execution_origin or {}).get('call_id') in call_ids]
+    result=[]
+    for pointer in fields:
+        counts=Counter()
+        for r in rows:
+            try:counts[field_value_state(resolve_json_pointer(r.raw_record,pointer))]+=1
+            except ValueError:counts['absent']+=1
+        result.append(dict(pointer=pointer,observed_states=dict(counts),record_count=len(rows),
+            state='observed' if rows and set(counts) <= {'value', 'false', 'zero'} else 'no_records' if not rows else 'not_observed_in_every_record'))
+    return result
+
+
+def _entity_scopes(execution,spec,source):
+    """Requested molecular level vs the level of the records this step's source returns.
+
+    Source records (Open Targets, ChEMBL, ClinicalTrials.gov, Europe PMC) are gene-level or unverified text; a UniProt
+    isoform identity check proves the parent binding, never that another source's records reach isoform/variant level.
+    """
+    entities={e['entity_ref']:e for e in execution['manifest'].get('entities',[])}
+    bindings={b['entity_ref']:b for b in execution.get('uniprot_targets',[])}
+    result=[]
+    for ref in spec.get('entity_refs',[]):
+        entity=entities.get(ref,{})
+        if entity.get('entity_type')!='target':continue
+        requested=entity.get('requested_level') or 'gene'
+        record_level=('gene' if source in {'open_targets','chembl'} else
+                      'unverified_text_mention' if source in {'clinicaltrials_gov','europe_pmc'} else 'upstream_rows')
+        binding=(bindings.get(ref) or {}).get('binding') or {}
+        result.append(dict(entity_ref=ref,requested_level=requested,record_level=record_level,
+            identity_check=binding.get('scope') if binding.get('status')=='verified' else None,
+            level_state='met' if requested=='gene' and record_level in {'gene','upstream_rows'} else
+                        'not_assessed' if requested=='gene' else 'not_met'))
+    return result
+
+
+def _plan_completion(execution,preparation,spec,source,state,calls,coverage):
+    """Plan collection contract vs what this (step, source) executed; met only when every check holds."""
+    step,contract=_contract(execution,spec,source)
+    if contract is None:
+        return dict(collection_contract=None,collection_state=_collection_state(step,None,coverage,state),
+            field_states=[],entity_scopes=_entity_scopes(execution,spec,source),
+            completion='not_met',completion_reasons=['collection_contract_not_recorded'])
+    collection_state=_collection_state(step,contract,coverage,state)
+    fields=_field_states(preparation,calls,contract['required_fields']) if source else []
+    scopes=_entity_scopes(execution,spec,source)
+    reasons=[]
+    if state not in {'retrieved','computed','empty_result'}:reasons.append(f'state:{state}')
+    if contract['requirement_state']!='supported':reasons.append(f"requirement:{contract['requirement_state']}")
+    wanted={'complete':{'complete'},'bounded':{'complete','limit_reached','retrieved_subset','exact'},
+            'exact':{'exact','complete'}}[contract['requested_scope']]
+    if collection_state not in wanted:reasons.append(f'collection:{collection_state}')
+    reasons += [f"field:{f['pointer']}:{f['state']}" for f in fields
+                if f['state']=='not_observed_in_every_record' or (f['state']=='no_records' and state!='empty_result')]
+    reasons += [f"entity_level:{e['entity_ref']}:{e['requested_level']}>{e['record_level']}" for e in scopes if e['level_state']=='not_met']
+    return dict(collection_contract={k:contract[k] for k in ('required','requested_scope','requested_limit','applied_scope',
+                                     'applied_limit','requirement_state','required_fields','declared_in_plan')},
+        collection_state=collection_state,field_states=fields,entity_scopes=scopes,
+        completion='met' if not reasons else 'not_met',completion_reasons=reasons)
 
 
 def gap_availability_report(preparation, report):

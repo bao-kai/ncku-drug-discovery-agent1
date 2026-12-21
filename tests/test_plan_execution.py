@@ -47,7 +47,7 @@ def test_dependency_ids_raw_provenance_and_indication_scope(monkeypatch, tmp_pat
     report = execution.PlanExecutor().run(QueryManifestV2.model_validate(plan()), path)
     assert report['status'] == 'completed', report['preflight_issues']
     assert len(report['calls']) == 4
-    assert report['calls'][1]['arguments']['variables'] == {'efoId': 'MONDO_PD', 'pageSize': 10}
+    assert report['calls'][1]['arguments']['variables'] == {'efoId': 'MONDO_PD', 'pageSize': 10, 'pageIndex': 0}
     assert report['calls'][2]['arguments']['variables'] == {'ensemblId': 'ENSG_K'}
     material = report['steps'][2]['result']['target_material'][0]
     assert material['records'][0]['diseases'][0]['disease']['id'] == 'OTHER'

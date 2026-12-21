@@ -19,10 +19,23 @@ from operation_rules import evaluate_operation_rules, evaluate_question_requirem
 from schemas import QueryManifestV2
 from human_entity_context import HumanConfirmedEntityContext, HumanResearchClarification
 from execution_capabilities import runtime_findings
-from operation_registry import EXACT_PAIR_OPERATIONS, OPERATION_TABLE
+from operation_registry import EXACT_PAIR_OPERATIONS, OPERATION_TABLE, effective_collection
 from run_records import error_record
 from stage_artifacts import save_execution
 from target_evidence_inventory import target_inventory, rank_inventory, filter_inventory, rank_expression_material
+
+
+class PartialStepError(Exception):
+    """A step failed after collecting some material; `partial_result` keeps it traceable (never success)."""
+
+    def __init__(self, cause, partial_result):
+        super().__init__(f'{type(cause).__name__}: {cause}')
+        self.cause = cause
+        self.partial_result = partial_result
+
+
+class PaginationError(ValueError):
+    """Native pages contradict each other or the native count."""
 
 
 def now():
@@ -280,28 +293,107 @@ class PlanExecutor:
         if pair and (len(diseases) != 1 or (s.operation == 'retrieve_exact_pair' and len(targets) != 1)):
             raise ValueError('Exact pair binding requires one disease and explicit target(s); no inferred Cartesian product')
         rows, collections = [], []
-        for disease in diseases:
-            for target in (targets if pair else [None]):
-                query = ot.DISEASE_TARGET_PAIR_QUERY if target else ot.DISEASE_TARGET_ASSOCIATION_QUERY
-                variables = {'efoId': disease['id']}
-                variables.update({'ensemblId': target} if target else {'pageSize': 10})
-                raw, ref = self._graphql(s, query, variables)
-                record = raw.get('disease')
-                if not record or record['id'] != disease['id']:
-                    raise ValueError('Disease identity mismatch')
-                assoc = record['associatedTargets']
-                for index, row in enumerate(assoc['rows']):
-                    if target and row['target']['id'] != target:
-                        raise ValueError('Exact target identity mismatch')
-                    rows.append({'disease_id': disease['id'], 'target_id': row['target']['id'],
-                                 'target_symbol': row['target']['approvedSymbol'],
-                                 'overall_association_score': row['score'],
-                                 'datasource_scores': row['datasourceScores'],
-                                 'source_ref': ref, 'pointer': f'/disease/associatedTargets/rows/{index}'})
-                collections.append({'source_ref': ref, 'disease_id': disease['id'],
-                                    'total_count': assoc['count'], 'returned_count': len(assoc['rows']),
-                                    'truncated': assoc['count'] > len(assoc['rows'])})
+        try:
+            for disease in diseases:
+                if not pair:
+                    self._discover_pages(s, disease, rows, collections)
+                    continue
+                for target in targets:
+                    raw, ref = self._graphql(s, ot.DISEASE_TARGET_PAIR_QUERY, {'efoId': disease['id'], 'ensemblId': target})
+                    record = raw.get('disease')
+                    if not record or record['id'] != disease['id']:
+                        raise ValueError('Disease identity mismatch')
+                    assoc = record['associatedTargets']
+                    for index, row in enumerate(assoc['rows']):
+                        if row['target']['id'] != target:
+                            raise ValueError('Exact target identity mismatch')
+                        rows.append(self._association_row(disease, row, ref, index))
+                    collections.append({'source_ref': ref, 'disease_id': disease['id'],
+                                        'total_count': assoc['count'], 'returned_count': len(assoc['rows']),
+                                        'truncated': assoc['count'] > len(assoc['rows'])})
+        except Exception as exc:
+            if not rows and not any(c.get('source_refs', [c.get('source_ref')]) for c in collections):
+                raise  # nothing fetched: an ordinary step error
+            raise PartialStepError(exc, {'targets': rows, 'collections': collections}) from exc
         return {'targets': rows, 'collections': collections}
+
+    @staticmethod
+    def _association_row(disease, row, ref, index):
+        return {'disease_id': disease['id'], 'target_id': row['target']['id'],
+                'target_symbol': row['target']['approvedSymbol'],
+                'overall_association_score': row['score'],
+                'datasource_scores': row['datasourceScores'],
+                'source_ref': ref, 'pointer': f'/disease/associatedTargets/rows/{index}'}
+
+    def _discover_pages(self, s, disease, rows, collections):
+        """Page associatedTargets to the step's collection scope.
+
+        bounded: first `limit` native rows; complete: every page until the native count. A page index is a page
+        number, so the page size stays fixed. Changed count, repeated target, short/oversized page -> error;
+        pages already fetched stay in the partial result and the call ledger (never reported complete).
+        """
+        contract = effective_collection(s)[0]
+        limit = contract['applied_limit'] if contract['applied_scope'] == 'bounded' else None
+        size = min(contract['page_size'], limit) if limit is not None else contract['page_size']
+        collection = {'source_ref': None, 'source_refs': [], 'pages': [], 'disease_id': disease['id'], 'total_count': None,
+                      'returned_count': 0, 'truncated': None, 'requested_scope': contract['requested_scope'],
+                      'applied_scope': contract['applied_scope'], 'applied_limit': limit, 'page_size': size,
+                      'complete_native_collection': False, 'pagination_state': 'running'}
+        collections.append(collection)
+        try:
+            self._page_associations(s, disease, collection, limit, size, rows)
+        except Exception:
+            # Any failure (network, source error, contradicting pages): fetched pages stay, never complete.
+            collection.update(pagination_state='failed', complete_native_collection=False, truncated=True)
+            raise
+        complete = collection['returned_count'] == collection['total_count']
+        collection.update(truncated=not complete, complete_native_collection=complete,
+                          pagination_state='complete' if complete else
+                          collection['pagination_state'] if collection['pagination_state'] != 'running' else 'limit_reached')
+
+    def _page_associations(self, s, disease, collection, limit, size, rows):
+        seen = set()
+        while True:
+            index = len(collection['source_refs'])
+            raw, ref = self._graphql(s, ot.DISEASE_TARGET_ASSOCIATION_QUERY,
+                                     {'efoId': disease['id'], 'pageSize': size, 'pageIndex': index})
+            collection['source_refs'].append(ref)
+            collection['source_ref'] = collection['source_ref'] or ref
+            page_record = {'call_id': ref, 'page_index': index, 'rows_used': 0}
+            collection['pages'].append(page_record)
+            record = raw.get('disease')
+            if not record or record['id'] != disease['id']:
+                raise PaginationError('Disease identity mismatch')
+            assoc = record['associatedTargets']
+            count, page = assoc['count'], assoc['rows']
+            if isinstance(count, bool) or not isinstance(count, int) or count < 0 or not isinstance(page, list) or len(page) > size:
+                raise PaginationError('Invalid associatedTargets page')
+            if collection['total_count'] is not None and collection['total_count'] != count:
+                raise PaginationError(f'associatedTargets count changed during pagination: '
+                                      f'{collection["total_count"]} -> {count}')
+            collection['total_count'] = count
+            if collection['returned_count'] + len(page) > count:
+                raise PaginationError('associatedTargets rows exceed the native count')
+            wanted = count if limit is None else min(limit, count)
+            if not page and collection['returned_count'] < wanted:
+                raise PaginationError('associatedTargets page returned no rows before the native count')
+            for offset, row in enumerate(page):
+                if collection['returned_count'] >= wanted:
+                    break  # bounded: rows past the limit stay only in the raw page
+                tid = row['target']['id']
+                if tid in seen:
+                    raise PaginationError(f'Repeated target {tid} across associatedTargets pages')
+                seen.add(tid)
+                rows.append(self._association_row(disease, row, ref, offset))
+                collection['returned_count'] += 1
+                page_record['rows_used'] += 1
+            if collection['returned_count'] >= wanted:
+                break
+            if len(page) < size:
+                if limit is None:
+                    raise PaginationError('associatedTargets short page before the native count')
+                collection['pagination_state'] = 'source_short_page'  # bounded: fewer rows than the count claims
+                break
 
     def _normal_tissue_expression(self, s, entities, upstream):
         _, _, targets = self._bound_inputs(s, entities, upstream)
@@ -376,14 +468,35 @@ class PlanExecutor:
         rows = target_inventory(upstream)
         if diseases:
             rows = [r for r in rows if r['disease_id'] in {d['id'] for d in diseases}]
+        population = self._input_population(upstream, {r['disease_id'] for r in rows} | {d['id'] for d in diseases})
         if s.operation == 'rank_targets':
             rows = rank_inventory(rows, s.ranking)
         if s.operation == 'filter_targets':
-            return filter_inventory(rows,s.filters)
-        return {'targets': rows, 'method': 'source_evidence_inventory_v1',
+            return {**filter_inventory(rows, s.filters), 'input_population': population}
+        return {'targets': rows, 'method': 'source_evidence_inventory_v1', 'input_population': population,
                 'limitations': ['Source dimensions are not evidence-strength tiers or clinical efficacy.',
                                 'Ranking applies only to retrieved candidates; unknown values remain last.',
                                 'known_drug_count counts observed distinct Open Targets drug IDs across reported indications; incomplete collections are lower bounds.']}
+
+    @staticmethod
+    def _input_population(upstream, disease_ids):
+        """Whether an analysis ran over every native disease-associated target or only the retrieved subset.
+
+        complete_native_collection: every upstream discovery collection of these diseases is complete (native count
+        reached). retrieved_subset: any is bounded, truncated or failed. exact_pairs: only exact-pair rows (complete
+        for the named pairs, says nothing about other targets). no_upstream_collection: nothing to judge.
+        """
+        collections = [c for data in upstream for c in data.get('collections', [])
+                       if c.get('disease_id') in disease_ids]
+        discovery = [c for c in collections if 'complete_native_collection' in c]
+        state = ('no_upstream_collection' if not collections else
+                 'retrieved_subset' if any(not c['complete_native_collection'] for c in discovery) else
+                 'complete_native_collection' if discovery else 'exact_pairs')
+        return dict(state=state, collections=[
+            dict(disease_id=c['disease_id'], source_refs=c.get('source_refs', [c.get('source_ref')]),
+                 total_count=c.get('total_count'), returned_count=c.get('returned_count'),
+                 complete_native_collection=c.get('complete_native_collection', False),
+                 pagination_state=c.get('pagination_state', 'exact_pair')) for c in collections])
 
     def _text_search(self, s, entities, upstream):
         resolved, _, _ = self._bound_inputs(s, entities, upstream, require_verified=False)
@@ -556,7 +669,8 @@ class PlanExecutor:
             for dep in s.depends_on:
                 ancestors[s.step_id].update(ancestors[dep])
             record = {'step_id': s.step_id, 'operation': s.operation, 'status': 'running',
-                      'depends_on': s.depends_on, 'output_names': s.outputs, 'started_at': now()}
+                      'depends_on': s.depends_on, 'output_names': s.outputs,
+                      'collection_contract': effective_collection(s), 'started_at': now()}
             self.report['steps'].append(record)
             if any(results[d]['status'] != 'success' for d in s.depends_on):
                 record.update(status='blocked', error='Upstream operation failed')
@@ -567,6 +681,10 @@ class PlanExecutor:
                     upstream = [r['result'] for key, r in results.items() if key in ancestors[s.step_id]]
                     record['result'] = self._execute_step(s, selected, upstream)
                     record['status'] = 'success'
+                except PartialStepError as exc:
+                    record.update(status='error', error=f'{type(exc.cause).__name__}: {exc.cause}')
+                    if exc.partial_result.get('targets') or exc.partial_result.get('collections'):
+                        record['partial_result'] = exc.partial_result
                 except Exception as exc:
                     record.update(status='error', error=f'{type(exc).__name__}: {exc}')
             record['finished_at'] = now()

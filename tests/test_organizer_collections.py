@@ -2,7 +2,7 @@
 import json
 import pytest
 from test_organizer_wire import fixture
-from organizer_wire import decode_selected_references
+from organizer_wire import KEY_DOMAINS, decode_selected_references
 
 def test_literal_reason_and_separate_contexts_roundtrip():
     *_,schema=fixture()
@@ -43,9 +43,10 @@ def test_multiple_questions_keep_same_reason_context_distinct():
 
 def test_finite_namespaces_are_shared_without_per_question_tables():
     *_,schema=fixture()
-    assert schema['$defs']['ClaimReferenceSet']['propertyNames']=={'$ref':'#/$defs/EvidenceId'}
-    assert schema['$defs']['NativeReferenceSet']['propertyNames']=={'$ref':'#/$defs/NativeEvidenceId'}
-    assert schema['$defs']['GapReferenceSet']['propertyNames'] in (False,{'$ref':'#/$defs/GapEvidenceId'},{'$ref':'#/$defs/EvidenceId'})
+    assert schema['$defs']['ClaimKey']=={'$ref':'#/$defs/EvidenceId'}
+    assert {schema['properties']['claims']['properties'][q]['$ref'] for q in schema['properties']['claims']['properties']}=={'#/$defs/ClaimReferenceSet'}
+    for name,domain in KEY_DOMAINS.items():
+        if name in schema['$defs']:assert schema['$defs'][name]['description']=='Keys: values of $defs/'+domain+'.'
 
 @pytest.mark.parametrize('raw',[{'claims':{}},{'claims':{},'review_flags':{},'content_annotations':[None]}])
 def test_required_gaps_and_object_annotations(raw):
@@ -75,6 +76,6 @@ def test_no_native_items_or_coverage_builds_resolvable_empty_schema():
     schema['$defs']['OrganizerAnnotation']['properties']['evidence_ids']['items']=False
     schema['$defs']['OrganizerGap']['properties'].pop('coverage_refs')
     _,wire=prepare_selection_request(prepared.messages,schema)
-    assert wire['$defs']['NativeReferenceSet']['propertyNames'] is False
+    assert wire['$defs']['NativeReferenceSet']['additionalProperties'] is False and wire['$defs']['NativeKey']['enum']==[]
     assert 'CoverageReferenceSet' not in wire['$defs']
     assert decode_selected_references('{"claims":{},"review_flags":{}}',wire)['review_flags']==[]

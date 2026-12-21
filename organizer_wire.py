@@ -21,8 +21,32 @@ INSTRUCTION = (
     "All evidence_ids, coverage_refs and content_types fields are objects of selected keys with value true, "
     "not arrays. coverage_refs may remain null or omitted. Empty claims/review_flags are {}. "
     "content_annotations remains an array of distinct interpretations. Keep exact reason text and all "
-    "legitimate contexts; do not paraphrase a repeated material need to enumerate it again."
+    "legitimate contexts; do not paraphrase a repeated material need to enumerate it again. "
+    "The allowed keys of each selection object are its listed properties, or else the values of the $defs entry "
+    "its description names; "
+    "any other key makes the whole response invalid."
 )
+
+# Hosted NIM grammar (llguidance) rejects propertyNames and not ("Unimplemented keys"); do not add them back.
+# Small fixed vocabularies (content types: 4; coverage options: <=63 per saved Q6 packet) -> each allowed key listed
+# under properties + additionalProperties false, so the grammar forbids other keys (2026-12-20 live: E2 as content type).
+ENUMERATED_SETS = ('ContentTypeSet', 'CoverageReferenceSet')
+# Evidence-ID sets (up to ~1700 IDs, listed x3) -> shape only on the wire; key domain is a plain enum def no grammar
+# keyword references, named by the set's description. decode_selected_references checks every set either way.
+KEY_DOMAINS = {'ClaimReferenceSet': 'ClaimKey', 'GapReferenceSet': 'GapKey', 'NativeReferenceSet': 'NativeKey'}
+
+
+def _keys(definitions, definition):
+    """Concrete ordered keys of a finite key schema: $ref, enum, allOf + not-enum exclusions, or False (none)."""
+    if definition is False:return []
+    if '$ref' in definition:return _keys(definitions, definitions[definition['$ref'].split('/')[-1]])
+    if 'enum' in definition:return list(definition['enum'])
+    if 'allOf' in definition:
+        result=_keys(definitions, definition['allOf'][0])
+        for part in definition['allOf'][1:]:
+            if 'not' in part:result=[k for k in result if k not in part['not']['enum']]
+        return result
+    raise ValueError('Unknown finite key schema')
 
 
 def prepare_selection_request(messages, schema):
@@ -31,27 +55,25 @@ def prepare_selection_request(messages, schema):
     messages = deepcopy(messages)
     data = json.loads(messages[1]["content"])
     questions = list(data.get("data", data)["questions"])
-    evidence_ids = schema["$defs"]["EvidenceId"]["enum"]
-    selected = {
-        "type": "object",
-        "propertyNames": {'$ref':'#/$defs/EvidenceId'},
-        "minProperties": 1,
-        "additionalProperties": {'const':True},
-    }
+    definitions=schema['$defs']
+    evidence_ids = definitions["EvidenceId"]["enum"]
+    def finite(name,key_schema,minimum=0):
+        # Resolve against the source defs before NativeEvidenceId/GapEvidenceId leave the wire.
+        keys=_keys(definitions,key_schema);minimum={'minProperties':minimum} if minimum else {}
+        if name in ENUMERATED_SETS:
+            definitions[name]={'type':'object','properties':{key:{'const':True} for key in keys},'additionalProperties':False,**minimum}
+        else:
+            domain=KEY_DOMAINS[name]
+            definitions[domain]={'$ref':'#/$defs/EvidenceId'} if keys==evidence_ids else {'type':'string','enum':keys}
+            definitions[name]={'type':'object','description':'Keys: values of $defs/'+domain+'.',
+                'additionalProperties':{'const':True} if keys else False,**minimum}
+        return {'$ref':'#/$defs/'+name}
+    claim_set=finite('ClaimReferenceSet',{'$ref':'#/$defs/EvidenceId'},1)
     schema["properties"]["claims"] = {
         "type": "object",
-        "properties": {question: {'$ref':'#/$defs/ClaimReferenceSet'} for question in questions},
+        "properties": {question: claim_set for question in questions},
         "additionalProperties": False,
     }
-    definitions=schema['$defs']
-    definitions['ClaimReferenceSet']=selected
-    if 'GapEvidenceId' in definitions:
-        excluded=[key for key in evidence_ids if key not in definitions['GapEvidenceId']['enum']]
-        definitions['GapEvidenceId']={'allOf':[{'$ref':'#/$defs/EvidenceId'},{'not':{'enum':excluded}}]}
-    def finite(name,key_schema,minimum=0):
-        definitions[name]={'type':'object','propertyNames':key_schema,
-            'additionalProperties':{'const':True},**({'minProperties':minimum} if minimum else {})}
-        return {'$ref':'#/$defs/'+name}
     gap=definitions['OrganizerGap'];props=gap['properties']
     gap_ids=props['evidence_ids']['items']
     props['evidence_ids']=finite('GapReferenceSet',gap_ids)
@@ -68,7 +90,9 @@ def prepare_selection_request(messages, schema):
     native_keys={'$ref':'#/$defs/NativeEvidenceId'} if 'NativeEvidenceId' in definitions else annotation['evidence_ids']['items']
     annotation['evidence_ids']=finite('NativeReferenceSet',native_keys,1)
     annotation['content_types']=finite('ContentTypeSet',annotation['content_types']['items'],1)
-    prefix, _ = messages[0]["content"].rsplit("\nResponse schema:\n", 1)
+    # Now carried by NativeKey/GapKey; NativeEvidenceId may hold allOf+not.
+    for name in ('NativeEvidenceId','GapEvidenceId'):definitions.pop(name,None)
+    prefix, _ =messages[0]["content"].rsplit("\nResponse schema:\n", 1)
     prefix=re.sub(r'\b(claims|review_flags)(\s*[:=]\s*)\[\]',r'\1\2{}',prefix)
     messages[0]["content"] = (prefix + "\n" + INSTRUCTION + "\nResponse schema:\n"
                               + json.dumps(schema, ensure_ascii=False, separators=(",", ":")))
@@ -87,20 +111,15 @@ def _unique(pairs):
 def decode_selected_references(text, schema):
     """Reject duplicate keys before parsing loses them, then restore original links."""
     raw = parse_organized_group_json(text, object_pairs_hook=_unique)
-    def keys(definition):
-        if definition is False:return []
-        if '$ref' in definition:return keys(schema['$defs'][definition['$ref'].split('/')[-1]])
-        if 'enum' in definition:return definition['enum']
-        if 'allOf' in definition:
-            result=keys(definition['allOf'][0])
-            for part in definition['allOf'][1:]:
-                if 'not' in part:result=[k for k in result if k not in part['not']['enum']]
-            return result
-        raise ValueError('Unknown finite key schema')
     def selected(value,name,minimum=0):
-        allowed=keys(schema['$defs'][name]['propertyNames'])
-        if not isinstance(value,dict) or not set(value)<=set(allowed) or len(value)<minimum or any(v is not True for v in value.values()):
-            raise ValueError('Invalid finite selection: '+name)
+        # Only enforcement for KEY_DOMAINS sets; ENUMERATED_SETS are also grammar-constrained.
+        if name in ENUMERATED_SETS:domain=name+'.properties';allowed=list(schema['$defs'][name]['properties'])
+        else:domain=KEY_DOMAINS[name];allowed=_keys(schema['$defs'],schema['$defs'][domain])
+        if not isinstance(value,dict):raise ValueError(f'Invalid finite selection: {name} must be an object')
+        unknown=[key for key in value if key not in allowed]
+        if unknown:raise ValueError(f'Invalid finite selection: {name} keys outside {domain}: {unknown}')
+        if len(value)<minimum:raise ValueError(f'Invalid finite selection: {name} needs at least {minimum} key(s)')
+        if any(v is not True for v in value.values()):raise ValueError(f'Invalid finite selection: {name} values must be true')
         return [key for key in allowed if key in value]
     if not isinstance(raw,dict) or 'review_flags' not in raw:raise ValueError('Required review_flags missing')
     flags=raw['review_flags']
@@ -138,15 +157,8 @@ def decode_selected_references(text, schema):
     if not set(raw["claims"]) <= set(expected):
         raise ValueError("Unknown question selection key")
     claims = []
-    for question, definition in expected.items():
-        if question not in raw["claims"]:
-            continue
-        choices = raw["claims"][question]
-        allowed = keys(schema['$defs']['ClaimReferenceSet']['propertyNames'])
-        if not isinstance(choices, dict) or not choices or not set(choices) <= set(allowed):
-            raise ValueError("Empty or unknown selected reference set")
-        if any(value is not True for value in choices.values()):
-            raise ValueError("Selected references must carry true")
-        claims.append({"question_id": question,
-                       "evidence_ids": [key for key in allowed if key in choices]})
+    for question in expected:
+        if question in raw["claims"]:
+            claims.append({"question_id": question,
+                           "evidence_ids": selected(raw["claims"][question], 'ClaimReferenceSet', 1)})
     return {**raw, "claims": claims,'review_flags':gaps,'content_annotations':annotations}

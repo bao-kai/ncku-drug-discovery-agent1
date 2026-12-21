@@ -12,6 +12,8 @@ from operation_registry import (
     RANKING_METRICS,
     RESOLVE_OPERATIONS,
     SEARCH_OPERATIONS,
+    collection_capability,
+    operations_with_handler,
 )
 
 INVENTORY_AGGREGATION = {'target_translation_layer': {'method': 'source_evidence_inventory_v1'}}
@@ -64,6 +66,24 @@ def runtime_findings(plan, human_confirmed_context=None):
             issue(f'executable sources are {sorted(allowed)}; got {s.sources}')
         if len(s.sources) != len(set(s.sources)):
             issue('duplicate sources')
+        if s.collection is not None:
+            capabilities = [c for c in (collection_capability(s.operation, src) for src in (s.sources or [None])) if c]
+            registered = sorted({f for c in capabilities for f in c.fields})
+            unknown = [f for f in s.collection.required_fields if f not in registered]
+            if unknown:
+                issue(f'collection.required_fields {unknown} are not registered native fields of this binding; '
+                      f'registered: {registered}')
+            if s.collection.scope == 'complete' and s.operation in operations_with_handler('target_inventory'):
+                # A whole-population analysis needs the whole population first: every upstream discovery complete.
+                # Exact-pair providers are complete for the pairs they name.
+                providers = [d for d in sorted(ancestors[s.step_id])
+                             if by_id[d].operation in OPERATION_TABLE
+                             and 'disease_target_association' in OPERATION_TABLE[by_id[d].operation].provides]
+                partial = [d for d in providers if by_id[d].operation in operations_with_handler('discover_targets')
+                           and not (by_id[d].collection and by_id[d].collection.scope == 'complete')]
+                if not providers or partial:
+                    issue('collection.scope=complete on an analysis step requires every upstream discover step to '
+                          f'declare collection.scope=complete; association providers {providers}, not complete {partial}')
         if s.operation in EXACT_PAIR_OPERATIONS:
             disease_refs = [ref for ref in s.entity_refs if entity_types[ref] == 'disease']
             target_refs = [ref for ref in s.entity_refs if entity_types[ref] == 'target']
@@ -131,6 +151,18 @@ def runtime_findings(plan, human_confirmed_context=None):
     return findings
 
 
+def _collection_contract():
+    """operation -> source -> {scopes, max_limit, fields}; rendered from the registry, never hand-written."""
+    contract = {}
+    for op, sources in sorted(EXECUTABLE_SOURCES.items()):
+        for source in (sorted(sources) or [None]):
+            c = collection_capability(op, source)
+            contract.setdefault(op, {})[source or 'none'] = dict(
+                scopes=c.scopes, **({'max_limit': c.max_limit} if c.max_limit else {}),
+                **({'fields': c.fields} if c.fields else {}))
+    return contract
+
+
 def _english_list(items):
     return ', '.join(items[:-1]) + ' and ' + items[-1]
 
@@ -175,7 +207,16 @@ def runtime_contract_prompt():
         'ChEMBL protein-component mappings remain separately labelled context, not confirmed single-gene drug binding. '
         'No efficacy/approval/support tier or clinical strength is inferred. No extra aggregation keys are executable. '
         'Other operations use aggregation=null. Analysis steps have sources=[]. '
-        'Discovery retrieves at most the existing first 10 candidates per disease. '
+        'Each step may state collection={"required":true|false,"scope":"bounded"|"complete"|"exact","limit":N,'
+        '"required_fields":[native record pointers]}; omitted = the binding default. bounded = first limit native records; '
+        'complete = every native record, verified against the source count; exact = the named entity or pair only. '
+        'Supported scopes per binding: ' + json.dumps(_collection_contract()) + '. '
+        'An unsupported scope or limit is executed at the binding capability and reported unmet, never treated as satisfied. '
+        'To list or filter ALL disease-associated targets, set collection.scope="complete" on discover_targets and on the '
+        'filter_targets/rank_targets step that consumes it; the analysis then runs only after the complete collection. '
+        'For a specific isoform or mutation set the target entity requested_level="isoform"|"variant"; '
+        'gene-level records never satisfy it. '
+        'Discovery retrieves at most the existing first 10 candidates per disease unless collection says otherwise. '
         'ClinicalTrials.gov searches return the first page of up to 20 native trial records with truncation metadata. '
         'Only retrieve_trial_terminations applies the TERMINATED status filter. '
         'Trial phase is a native study field, not a computed drug-program phase. '

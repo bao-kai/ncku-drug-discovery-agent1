@@ -18,7 +18,7 @@ unchanged; it is not the V2 execution entry.
 | Operations | Handler id | Sources | Tool/data binding |
 | --- | --- | --- | --- |
 | resolve_disease, resolve_diseases, resolve_target, resolve_targets, resolve_disease_target, resolve_disease_targets | `resolve` | open_targets | Open Targets search/identity; ambiguous names fail with saved candidate response |
-| discover_targets, discover_targets_per_disease | `discover_targets` | open_targets | Native disease associatedTargets, existing top-ten policy, IDs and count retained |
+| discover_targets, discover_targets_per_disease | `discover_targets` | open_targets | Native disease associatedTargets paged by `pageIndex`; default first 10 (bounded), `collection.scope="complete"` pages to the native count; IDs and count retained |
 | retrieve_exact_pair, retrieve_exact_pairs, retrieve_datasource_scores | `exact_pair` | open_targets | Native exact disease/target query; no first-100 ranking window |
 | retrieve_target_drugs | `target_material` | open_targets, chembl | Open Targets native drugAndClinicalCandidates and/or ChEMBL mechanisms |
 | retrieve_tractability | `target_material` | open_targets | Open Targets native label/modality/value; no invented tractability score |
@@ -47,6 +47,22 @@ Plan can run or that the research question has been answered.
 executor and organization/follow-up. The shared runtime capability contract is
 applied during planning in that entry. See `GTC_EXECUTABLE_WORKFLOW.md` for count
 definitions, the repaired PDAC test, and the remaining unmapped follow-up gaps.
+
+## Collection contract
+
+A step may declare `collection={"required","scope","limit","required_fields"}` (`schemas.CollectionSpecV2`); omitted = the binding default.
+`operation_registry.collection_capability` states what each (operation, source) binding supports; `effective_collection` saves requested vs applied scope/limit per step as `collection_contract`.
+An unsupported scope or a limit the binding cannot apply (including a smaller limit on a fixed window) runs at the binding capability and stays `requirement_state` != `supported` (never silently downgraded to met).
+
+- Discovery pager (`PlanExecutor._discover_pages`): fixed page size (`ASSOCIATION_PAGE_SIZE` 500, or the bounded limit when smaller), `pageIndex` = page number.
+  A changed native count, repeated target, empty or short page before the count, oversized page, rows exceeding the native total, or any call failure (network included) marks the collection `pagination_state="failed"`; fetched pages stay in `partial_result` and the call ledger, the step is `error`.
+  `pages[]` records each page call and how many of its rows belong to the collection; rows past a bounded limit are dropped from organization records.
+- Truncation of a page call is the collection's (`execution_coverage.paged_collections`), never page count vs page rows; the same holds for multi-page baselineExpression.
+- Analysis steps (`filter_targets`, `rank_targets`, `stratify_target_evidence_layers`) save `input_population`: `complete_native_collection` only when every upstream discovery collection of their diseases reached the native count, else `retrieved_subset` / `exact_pairs`. `filter_assessment` widens its scope statement only for a complete population.
+- Completion ledger (`local_material.plan_status`, saved as `plan_material_status`): one row per (step, source), plus one `source=None` row per analysis step, with `collection_contract`, `collection_state` (complete / limit_reached / truncated / partial_failed / exact / retrieved_subset / not_recorded / not_collected), `field_states` per required pointer (absent / null / empty / false / zero kept apart, false and zero count as present), `entity_scopes` and `completion` met/not_met with `completion_reasons`.
+  An execution saved before collection contracts is `collection_contract_not_recorded`, never met.
+- Molecular level: a target entity may set `requested_level` (gene / isoform / variant). Records from every executable source are gene-level (Open Targets, ChEMBL) or unverified text (ClinicalTrials.gov, Europe PMC); a verified UniProt isoform binding is recorded as `identity_check` but never lifts another source's records to isoform/variant.
+- Question checks (`plan_requirements`): an all/every request makes each complete-capable step `covered` only with `collection.scope="complete"` (else `violated`), and first-page-only bindings `unsupported`; an affirmative isoform/variant request is `violated` until a target entity declares `requested_level`.
 
 ## Data flow and boundaries
 

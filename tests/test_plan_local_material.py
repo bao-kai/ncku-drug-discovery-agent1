@@ -95,7 +95,7 @@ def test_supplement_inherits_abstract_requirement_but_empty_response_is_not_reso
     supplement=report['supplements'][0]
     assert supplement['material_requirements']==[dict(pointer='/abstractText',
         observed_states={'not_provided_by_source':1},scope='native_returned_records_only',
-        requirement_basis='existing_europe_pmc_core_contract')]
+        requirement_basis='registered_binding_default')]
     assert supplement['gap_resolution']=='not_assessed'
     initial=deepcopy(report['groups'])
     from execution_organization import finish_followup
@@ -159,7 +159,7 @@ def test_abstract_contract_is_limited_to_planned_publication_operations():
     e['manifest']['plan_steps'][0]['operation']='retrieve_target_drugs'
     assert planned_candidates(e)==[]
     p=prepare_execution(e);g=next(g for g in p.groups if g.source=='europe_pmc')
-    assert required_fields(p,g)[0]['requirement_basis']=='unknown'
+    assert required_fields(p,g)==[]  # not an executable europe_pmc binding: no requirement stated
 
 
 def test_abstract_contract_follows_registry_europe_pmc_bindings(monkeypatch):
@@ -173,7 +173,7 @@ def test_abstract_contract_follows_registry_europe_pmc_bindings(monkeypatch):
     monkeypatch.setitem(registry.OPERATION_TABLE,op,bound)
     assert planned_candidates(e)[0]['status']=='ready'
     p=prepare_execution(e);g=next(g for g in p.groups if g.source=='europe_pmc')
-    assert required_fields(p,g)[0]['requirement_basis']=='existing_europe_pmc_core_contract'
+    assert required_fields(p,g)[0]['requirement_basis']=='registered_binding_default'
 
 
 def test_successful_empty_lookup_and_unavailable_are_not_unqueried():

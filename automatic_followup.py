@@ -5,7 +5,7 @@ import json
 import re
 from uuid import NAMESPACE_URL, uuid5
 
-from operation_registry import operations_with_source
+from operation_registry import FIELD_EXACT_LOOKUPS, plan_required_fields
 from query_clinicaltrials import get_clinical_trial, search_clinical_trials
 from query_europepmc import get_publication_by_pmid, get_open_access_full_text, search_publications
 
@@ -106,12 +106,15 @@ def followup_catalog(execution):
 
 
 def planned_candidates(execution):
-    """Only explicit question locators or missing abstracts already requested by Plan."""
+    """Only explicit question locators or Plan-required fields missing from returned records.
+
+    A field is Plan-required when the origin step's collection.required_fields (or the binding default) names it;
+    only fields with a registered exact lookup (FIELD_EXACT_LOOKUPS) become candidates.
+    """
     candidates=followup_catalog(execution)
     calls={c['call_id']:c for c in execution['calls']}
     specs={s['step_id']:s for s in execution['manifest'].get('plan_steps',[])}
     attempted={signature(c['tool'],c['arguments']) for c in calls.values()}
-    publication_operations=operations_with_source('europe_pmc')
     result=[]
     for candidate in candidates:
         explicit=any(o.get('reference_scope')=='manifest' for o in candidate['origins'])
@@ -119,7 +122,9 @@ def planned_candidates(execution):
         if candidate['tool']=='get_publication_by_pmid':
             for origin in candidate['origins']:
                 call=calls.get(origin.get('call_id'),{})
-                if call.get('source')!='europe_pmc' or specs.get(call.get('step_id'),{}).get('operation') not in publication_operations:
+                lookup_fields={f for (src,f),tool in FIELD_EXACT_LOOKUPS.items() if tool==candidate['tool'] and src==call.get('source')}
+                spec=specs.get(call.get('step_id'))
+                if not spec or not lookup_fields.intersection(plan_required_fields(spec,call['source'])[0]):
                     continue
                 raw=call.get('raw_response') or {}
                 rows=[raw['raw_record']] if isinstance(raw.get('raw_record'),dict) else raw.get('records',[])
@@ -139,7 +144,7 @@ def planned_candidates(execution):
                 if complete:item.update(status='available',existing_call_id=complete[0])
                 elif signature(item['tool'],item['arguments']) in attempted:item['status']='attempted'
                 else:item.update(status='ready',existing_call_id=None)
-            item['requirement_basis']='explicit_question_locator' if explicit else 'Plan_requested_publication_abstract'
+            item['requirement_basis']='explicit_question_locator' if explicit else 'Plan_required_field_exact_lookup'
             result.append(item)
     return result
 

@@ -47,6 +47,17 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-21 Plan collection contract and completion ledger (stage one)
+
+- Plan: `ResearchPlanStepV2.collection` (bounded / complete / exact, limit, required_fields) and `PlannedEntityV2.requested_level` (gene / isoform / variant); `runtime_contract_prompt` renders per-binding capabilities from `operation_registry.collection_capability`.
+- Execution: `discover_targets` pages Open Targets associatedTargets by `pageIndex` (default first 10; `complete` = to the native count). Any page failure, network included, marks the collection `failed` with fetched pages in `partial_result`. Page calls take truncation from their collection, so a complete multi-page collection is not reported truncated.
+- Filter / rank / stratify save `input_population` (complete native collection vs retrieved subset); `filter_assessment` widens its scope statement only for a complete population.
+- `plan_material_status` rows add `collection_contract`, `collection_state`, `field_states`, `entity_scopes` and `completion` met/not_met with reasons; analysis steps get `source=None` rows. Parent-gene records never satisfy isoform/variant, even with a verified UniProt isoform binding.
+- `required_fields` and follow-up candidates come from Plan `collection.required_fields` or the binding default (`plan_required_fields`); requirement basis strings are now `Plan_collection_required_fields` / `registered_binding_default` (a non-executable binding states none). `followup.plan_gaps` records unmet reasons and whether an exact lookup was dispatched.
+- Question checks: all/every -> `collection_scope` covered only with declared `complete`; isoform/variant -> `molecular_level` violated until a target declares `requested_level`.
+- Planner prompt bytes changed (runtime contract + schema); golden fixture regenerated offline. Not live-checked: a maintainer-authorized live planner run is still required (`tests/test_planner_prompt_golden.py`).
+- Limits: Open Targets `pageIndex` = page number is assumed (not verified against the live API; duplicate / short-page checks turn a wrong assumption into an error, not silent loss). Text searches and drug lists stay first-page only (`complete` unsupported). Only one exact field lookup exists (`europe_pmc` `/abstractText`).
+
 ## 2026-12-20 Organizer wire schema without `propertyNames`
 
 Hosted NIM rejected every organizer call since `bf5c25c` with `Grammar error: Unimplemented keys: ["propertyNames"]` (2026-12-17 Q6 packets, 2026-12-20 `outputs/arch-quick-fixes-live/q3`). The message comes from llguidance's JSON-schema compiler (`parser/src/json/schema.rs`, `IMPLEMENTED` list, main as of 2026-12-08): `propertyNames` and `not` are unimplemented and rejected; `$defs` are compiled only when a `$ref` reaches them. Every other keyword the wire sends (`type`, `properties`, `additionalProperties`, `required`, `minProperties`, `items`, `minItems`, `enum`, `const`, `anyOf`, `$ref`, `minLength`; annotations `title`, `description`, `default`) is implemented and appeared in the 2026-11-29 hosted success.

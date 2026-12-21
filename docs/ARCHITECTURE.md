@@ -45,7 +45,7 @@ The Natural-language Planner has no retrieval tools. It creates a plan and Pytho
 | Model initial semantic check experiment | `evidence_semantic_checker.py` | Removed from default runner at user's request; code and failed experiments retained |
 | V2 execution compiler | `plan_execution.py`, `agent.py execute-plan` | Source-operation subset live-tested across four sources; arbitrary analysis/filter/aggregation not implemented |
 | Execution -> organization bridge | `execution_organization.py` | Four-source preparation and provenance checks; native target grouping; hosted organizer integration live-tested on PDAC–KRAS |
-| Conditional source follow-up | `automatic_followup.py` (candidates incl. `planned_candidates`, execution), `execution_organization.py` | Grounded candidate selection, exact-ID cache reuse, one supplemental round and affected-group re-organization; PMID path live-tested |
+| Conditional source follow-up | `automatic_followup.py` (candidates incl. `planned_candidates`, execution), `execution_organization.py` | Grounded candidate selection (Plan required fields via `operation_registry.FIELD_EXACT_LOOKUPS`), exact-ID cache reuse, one supplemental round, `followup.plan_gaps` for unresolved Plan reasons, affected-group re-organization; PMID path live-tested |
 | Hosted model roles | `model_roles.py` (`ROLES`: planner, organizer, agent2, semantic_checker, diagnoser; `nim_client`), `nim_inference.py` | Implemented; see [MODEL_CONFIGURATION](MODEL_CONFIGURATION.md) |
 | Agent 2 complete evidence | `agent2_material.py` (reader trust boundary), `agent2_workflow.py`, `agent2_nim.py` | Offline-validated only; see [AGENT2_COMPLETE_EVIDENCE](AGENT2_COMPLETE_EVIDENCE.md) |
 | Stage artifacts + Agent 1 -> Agent 2 handoff | `stage_artifacts.py`: `ExecutionReport`, `OrganizationReport`, `RunSummary`, `Agent2Report`, `load_linked_run` | Implemented 2026-12-20; contract below |
@@ -111,6 +111,8 @@ sufficiency, strength, efficacy and causality assessments.
 Use Parquet plus DuckDB. Preserve source-native records under a stable metadata envelope. Keep source records, scores, run metadata, structured claims, and review flags separate. Exclude numerical model confidence until the team approves a calculation.
 
 ## Dated updates (newest first)
+
+2026-12-21 Plan collection contract (stage one): steps declare `collection` (scope bounded/complete/exact, limit, required_fields) and target entities `requested_level`; the registry states per-binding capability, discovery pages to the native count on `complete`, and `plan_material_status` reports per (step, source) collection state, field states, molecular level and completion met/not_met. Follow-up candidates come from Plan required fields through `FIELD_EXACT_LOOKUPS`; unmet reasons without a route are recorded in `followup.plan_gaps`. Details: [PLAN_TOOL_EXECUTION](PLAN_TOOL_EXECUTION.md#collection-contract). No new source or scientific classification.
 
 2026-12-03 complete-evidence Agent2: `Agent2EvidenceWorkflow` adds native Python
 cards, whole-record/positioned-text batches, traceable hierarchical synthesis and

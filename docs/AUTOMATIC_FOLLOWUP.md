@@ -9,12 +9,12 @@ source failure as distinct states. The model does not decide new research needs.
 model review flags remain unchanged and do not themselves trigger retrieval.
 
 Executable gap bindings currently cover exact NCT/PMID/PMCID locators explicitly
-requested in the question and missing abstracts in Plan-requested Europe PMC
-records. Complete cached abstracts are reused; an attempted identical lookup is
-not repeated. Other missing fields and unavailable/unexecuted sources remain
-visible in `material_requirements` and `plan_material_status`. A generic new
-source query, scientific sufficiency decision or automatic exhaustive pagination
-is not inferred. Existing one-round limits remain.
+requested in the question and Plan-required fields missing from returned records that have a registered exact lookup (`operation_registry.FIELD_EXACT_LOOKUPS`; today only `europe_pmc` `/abstractText` -> `get_publication_by_pmid`).
+A field is Plan-required when the origin step's `collection.required_fields` names it, else when the binding default does (`operation_registry.plan_required_fields`).
+Complete cached abstracts are reused; an attempted identical lookup is not repeated.
+After the one round, `followup.plan_gaps` lists every unmet Plan completion reason (`local_material.plan_gap_followup`): `lookup_dispatched` / `lookup_not_dispatched` for fields with an exact lookup, `unresolved_no_followup_route` for everything else (collection scope, unsupported requests, molecular level, fields without a lookup).
+Other missing fields and unavailable/unexecuted sources remain visible in `material_requirements` and `plan_material_status`.
+A generic new source query or scientific sufficiency decision is not inferred; exhaustive pagination happens only in execution when the Plan declares `collection.scope="complete"` (docs/PLAN_TOOL_EXECUTION.md). Existing one-round limits remain.
 
 Gap accounting and dispatch are independent of Organizer JSON success. A failed
 initial group remains failed even when its grounded supplement succeeds. Empty

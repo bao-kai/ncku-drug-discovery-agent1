@@ -559,6 +559,22 @@ def test_an_atomic_write_never_touches_a_sibling_named_like_a_temp(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == ['org.json', 'org.json.pending']
 
 
+def test_a_failed_close_of_the_temp_descriptor_leaves_no_temp(monkeypatch, tmp_path):
+    import os
+    import run_records
+    real_close = os.close
+
+    def close(descriptor):  # closed for real, then reported failed: the temp exists, nothing else holds it
+        real_close(descriptor)
+        raise OSError('close failed')
+    monkeypatch.setattr(run_records.os, 'close', close)
+    (tmp_path / 'org.json').write_text('{"previous": true}', encoding='utf-8')
+    with pytest.raises(OSError, match='close failed'):
+        run_records.write_text(tmp_path / 'org.json', '{"organized": true}')
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['org.json']
+    assert (tmp_path / 'org.json').read_text(encoding='utf-8') == '{"previous": true}'
+
+
 def test_interleaved_atomic_writes_of_one_path_each_publish_whole_json(monkeypatch, tmp_path):
     from run_records import write_text
     target, real, nested = tmp_path / 'org.json', Path.open, []

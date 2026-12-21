@@ -12,11 +12,13 @@ from schemas import Agent2RequestDraft,EvidenceRequest
 from stage_artifacts import Agent2Report,save_agent2_report
 from agent2_scope import scope_catalog,validate_claims,citation_links
 
-# Builds of the old dir identity (main 861c5a1..4e59f1c: input_hash over these files' sha256). They send the same
-# extraction/synthesis requests and build the same cards as this code for the same inputs (since then: isoform order
-# fixed to one of the orders they drew; atomic saves; plan models in schemas.py) -> their dirs resume here as they
-# resumed under their own build. Per file: git blob bytes and autocrlf checkout bytes (line endings leave Python
-# semantics unchanged); schemas.py at 78bfc52 and at 4e59f1c. Any other build's dir is refused, as each refused every other.
+# Builds of the old dir identity (main 861c5a1..4e59f1c: input_hash over these files' sha256). Equal hashes = reusable
+# extraction work only: same extraction contract, and each completed card is re-verified against today's native card
+# before reuse. Not identical synthesis: modules outside this table also shape synthesis input (local_material.plan_status:
+# a31bbc3 vs 4e59f1c -> 3 vs 4 Plan rows under one input_hash); main resumed across them the same way. Synthesis and
+# context cards are rebuilt every run -> their dirs resume here as they resumed under their own build. Per file: git blob
+# bytes and autocrlf checkout bytes (line endings leave Python semantics unchanged); schemas.py at 78bfc52 and at
+# 4e59f1c. Any other build's dir is refused, as each refused every other.
 MAIN_SCHEME_BUILDS={
     'agent2_workflow.py':{'ac122c2337ac97210b15f5ba6c0146447d2c8e1d68265efbfb6b193024343e51','2c244e14d63e916f732bf6c3401c6e1d650016061c89c7115244efa8929531ce'},
     'agent2_evidence.py':{'a6904d2756e3d5f7fdf8599140547e10061a7e9a59f1c8667d4d4213b85a03e9','b5b52f0c939a9c9bae286f4a018e3127ffdf6255c4f75f9bb13b1e1e214ccf83'},
@@ -250,8 +252,8 @@ class Agent2EvidenceWorkflow:
     def _main_scheme_hash(self,saved,reader,source_files):
         """input_hash of a dir written by the code-file-hash scheme when this code would resume it exactly as its own
         build did; None else (refused, as each build of that scheme refused every other).
-        Needs: a build in MAIN_SCHEME_BUILDS (same requests and cards as this code by construction -> no saved request
-        log consulted: those are optional and may be cut mid-write) + the input_hash that build computed for today's run,
+        Needs: a build in MAIN_SCHEME_BUILDS (same extraction contract as this code -> reusable extraction work, not
+        identical synthesis; no saved request log consulted: those are optional and may be cut mid-write) + the input_hash that build computed for today's run,
         question, scope, source file bytes and contracts. Cards stay keyed by the old hash and are re-verified on reuse."""
         hashes=saved.get('implementation_hashes')
         if (not isinstance(hashes,dict) or hashes.keys()!=MAIN_SCHEME_BUILDS.keys()
@@ -292,14 +294,20 @@ class Agent2EvidenceWorkflow:
         source_files={k:self.view['material_delivery'].get(k) for k in ('preparation_file','execution_file')}
         source_files.update(summary_file=str(reader.summary_path),organization_file=reader.organization_path)
         manifest_path=out/'manifest.json'
-        saved=json.loads(manifest_path.read_text(encoding='utf8')) if manifest_path.exists() else None
-        legacy=saved.get('migrated_from') if saved and saved['input_hash']==fingerprint else None
-        if saved and saved['input_hash']!=fingerprint:
+        present=manifest_path.exists()
+        saved=json.loads(manifest_path.read_text(encoding='utf8')) if present else None
+        # Present = owned by some run: a malformed one ({}, null, no hash) is refused, never overwritten as if absent.
+        if present and not (isinstance(saved,dict) and isinstance(saved.get('input_hash'),str)
+                                      and isinstance(saved.get('migrated_from',''),str)):
+            raise ValueError('Output directory manifest.json is not a valid Agent 2 manifest; '
+                             'write this run to a new output directory')
+        legacy=saved.get('migrated_from') if saved is not None and saved['input_hash']==fingerprint else None
+        if saved is not None and saved['input_hash']!=fingerprint:
             legacy=self._main_scheme_hash(saved,reader,source_files)
             if legacy is None:
                 raise ValueError('Output directory belongs to an incompatible material view/question/scope/model contract; '
                                  'write this run to a new output directory')
-        if not saved or saved['input_hash']!=fingerprint:
+        if saved is None or saved['input_hash']!=fingerprint:
             save(manifest_path,dict(input_hash=fingerprint,**identity,sources={k:p for k,p in source_files.items() if p},
                                     **({'migrated_from':legacy} if legacy else {})))
         self.run_dir=out/f'run_{len(list(out.glob("run_*")))+1:03d}';self.run_dir.mkdir(exist_ok=False)

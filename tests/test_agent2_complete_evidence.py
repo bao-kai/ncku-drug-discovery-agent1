@@ -492,6 +492,22 @@ def test_old_scheme_resume_needs_no_request_log(material_run,tmp_path,stop):
     else:assert len(report['reused_cards'])==5
 
 
+@pytest.mark.parametrize('manifest',['{}','null','[]','{"input_hash": 1}','{"input_hash": "0"}','migrated_from_not_text'])
+def test_a_present_malformed_manifest_is_refused_before_any_call_or_write(material_run,tmp_path,manifest):
+    """A manifest.json that exists is never treated as absent or overwritten, whatever it holds (main refused the
+    first five too, by KeyError/TypeError/mismatch)."""
+    out=tmp_path/'flow'
+    if manifest=='migrated_from_not_text':  # today's own hash, broken migration record
+        runner(NIM()).run(Agent2MaterialReader(material_run),out)
+        manifest=json.dumps(dict(json.loads((out/'manifest.json').read_text(encoding='utf-8')),migrated_from=5))
+    out.mkdir(exist_ok=True);(out/'manifest.json').write_text(manifest,encoding='utf-8')
+    before=sorted(p.relative_to(out) for p in out.rglob('*'))
+    client=NIM()
+    with pytest.raises(ValueError,match='manifest|incompatible'):runner(client).run(Agent2MaterialReader(material_run),out)
+    assert not client.requests and sorted(p.relative_to(out) for p in out.rglob('*'))==before
+    assert (out/'manifest.json').read_text(encoding='utf-8')==manifest
+
+
 def test_another_old_scheme_build_is_refused_before_any_call_or_write(material_run,tmp_path):
     """Its requests may differ from today's (here: an extra shared instruction, logged), so its cards are not today's;
     refused as every old-scheme build refused another one's dir."""

@@ -52,9 +52,9 @@ def write_text(path, text, encoding='utf-8'):
     Removed on an error; a killed process leaves it. Text mode as Path.write_text -> same bytes as the plain write."""
     path = Path(path)
     descriptor, name = tempfile.mkstemp(prefix=TEMP_PREFIX, dir=_unlimited(path.parent))
-    os.close(descriptor)
     temporary = Path(name)
     try:
+        os.close(descriptor)
         with temporary.open('w', encoding=encoding) as f:
             f.write(text)
             f.flush()

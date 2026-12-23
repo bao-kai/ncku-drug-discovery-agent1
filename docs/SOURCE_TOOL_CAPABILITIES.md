@@ -1,4 +1,4 @@
-# ClinicalTrials.gov and Europe PMC tool capabilities
+# ClinicalTrials.gov, Europe PMC and ChEMBL tool capabilities
 
 Updated 2026-12-01. User-selected policy: first page up to 20 records per source
 per operation; further pages only when needed. Europe PMC initially returns
@@ -80,6 +80,28 @@ Search/lookup results have source, actual request URL/parameters, retrieval time
 native records and explicit status. An unavailable full text is not evidence that
 a publication is absent. Transport/malformed-response/identity errors are distinct
 from an empty search. Full-text errors retain their HTTP failure.
+
+## ChEMBL on-demand native records
+
+Added 2026-12-23, not yet wired into `PlanExecutor` (that wiring is a separate task). `query_chembl.py` offers one-page request builders and validators for three resources, each fetched only for ChEMBL IDs already resolved from source records, never unconditionally:
+
+| kind (`ON_DEMAND`) | `_call` tool | Resource, list key | Filters (`__in`) | Identity |
+| --- | --- | --- | --- | --- |
+| activities | get_activities | `activity.json`, `activities` | molecule_chembl_id, target_chembl_id, assay_chembl_id | activity_id |
+| assays | get_assays | `assay.json`, `assays` | assay_chembl_id | assay_chembl_id |
+| drug_indications | get_drug_indications | `drug_indication.json`, `drug_indications` | molecule_chembl_id (parent ID) | drugind_id |
+
+Call contract for the executor:
+
+1. IDs: `native_ids(records, field)` collects ChEMBL IDs a returned page itself carries, e.g. `assay_chembl_id` from activity records, molecule IDs from mechanism records. `drug_indication` aggregates on the parent molecule (official docs): pass parent IDs, else an empty page may only mean a salt/child ID was used.
+2. `args = page_request(kind, {field: ids}, offset)` -> `{'path', 'params'}`; params = `field__in` (sorted, deduped; ANDed across fields), `order_by=<identity>` for stable offset paging (not an evidence ranking), `limit=20`, `offset`, `format=json`. No ID, a non-`CHEMBL\d+` value or a filter the kind does not offer -> `ValueError` before any request.
+3. `raw, ref = self._call(step, 'chembl', ON_DEMAND[kind]['tool'], args, chembl._get)`: unchanged `_call` stores `source_url` (exact page URL incl. offset), the whole native page as `raw_response`, and HTTP attempts. Transport/HTTP failure -> call `status='error'`, exception raised.
+4. `page = read_page(kind, args, raw)` -> `status` `success` | `empty` (valid page, `total_count` 0) | `past_end` (offset >= total > 0), `records` (native, untouched), `total_count`, `offset`, `returned`, `truncated`, `next_offset`. Malformed page/page_meta, offset or row count contradicting the request, a record without its identity field or outside the requested IDs -> `ValueError`, distinct from empty and from transport failure.
+5. Next page only when the plan needs it: `page_request(kind, ids, page['next_offset'])`, a separate `_call`. Nothing follows `page_meta.next` automatically.
+
+Native fields kept as returned (ChEMBL 37 schema): activities keep published `type/relation/value/units/text_value`, standardized `standard_*`, `pchembl_value`, `data_validity_comment`, `potential_duplicate`, `activity_comment`, `document_chembl_id`, `assay_chembl_id`; assays keep `assay_type`, `assay_test_type`, `assay_category`, `confidence_score`, `relationship_type`, organism/tissue/cell/variant fields, `document_chembl_id`; indications keep `max_phase_for_ind`, `mesh_id/mesh_heading`, `efo_id/efo_term`, `indication_refs` (`ref_type`, `ref_id`, `ref_url`). No score, threshold, unit conversion, efficacy reading, ranking or verdict is derived; `confidence_score` and `max_phase_for_ind` stay source fields. `max_phase_for_ind` is the development phase ChEMBL records for that indication, not trial outcome or approval in a given region.
+
+Field references (fetched 2026-12-23): https://ftp.ebi.ac.uk/pub/databases/chembl/ChEMBLdb/latest/schema_documentation.txt (chembl_37: ACTIVITIES, ASSAYS, DRUG_INDICATION); https://chembl.gitbook.io/chembl-interface-documentation/web-services/chembl-data-web-services (resources, `__in`, `order_by`, `page_meta`, parent aggregation); web-service field names (`drugind_id`, `indication_refs`, `confidence_description`, `data_validity_description`) from https://github.com/chembl/chembl_webresource_client `tests.py` (last commit 2026-03-24; those assertions are commented out there). Not checked against a live response: no source API call was authorized.
 
 ## Validation
 

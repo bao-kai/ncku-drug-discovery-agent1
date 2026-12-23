@@ -90,6 +90,12 @@ Added 2026-12-23 in `research_comparison.compare_targets(execution, preparation,
 - Counts are an inventory under model-interpreted labels verified for quote traceability only: not evidence strength, efficacy or ranking; no score or weight. `studies_attributed_to_several_targets` lists studies counted under more than one target.
 - Known limits: masking replaces only whole target names/IDs; studies cited only inside nested native fields are not counted; Open Targets rows rarely carry verified `original_research` labels (see the classification limit above).
 
+## Selection audits (opt-in, 2026-12-24)
+
+- `prepare_execution` writes `query_context['selection_audits']` = `filter_assessment.selection_audit_ledger(execution)` only when a filter/rank step result carries `selection_audit`; `verify_execution_preparation` compares it (missing = empty). Contract, scope and reader behaviour: [AGENT2_COMPLETE_EVIDENCE](AGENT2_COMPLETE_EVIDENCE.md) (Selection audits).
+- The ledger is compact (counts, state, `audit_pointer`); per-row audits stay in the execution so the per-group model context does not repeat them. `executed_filters` (and the report's `target_selection_results`) omit the stored `selection_audit` annex.
+- Open: the Executor writing `result.selection_audit`; organization report and `filter_answer` do not render audits yet.
+
 ## Tests and real runs
 
 - Final full offline suite: **288 passed in 5.51 seconds**.

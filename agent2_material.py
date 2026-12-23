@@ -3,7 +3,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
-from evidence_models import EvidencePreparation
+from evidence_models import EvidencePreparation, resolve_json_pointer
 from evidence_selection import group_selection_scope
 from execution_coverage import collection_contract_recorded
 from execution_organization import material_delivery_metadata, prepare_execution
@@ -18,7 +18,7 @@ _DELIVERY_METADATA = ('producer', 'source_run_id', 'preparation_file', 'executio
 # query_context keys Agent 2 reads (directly or via inventory / group scope / Plan status / identities).
 _CONTEXT_INPUTS = ('manifest', 'execution_calls', 'native_target_scopes', 'executed_filters', 'assessed_filters',
                    'execution_coverage', 'uniprot_targets', 'human_confirmed_context', 'research_clarification',
-                   'native_record_identities')
+                   'native_record_identities', 'selection_audits')
 
 
 def _verify_saved_copy(saved, recomputed):
@@ -238,7 +238,43 @@ class Agent2MaterialReader:
             view['references'][rid]=dict(producer='python',source_run_id=self.run_id,
                 preparation_file=self.delivery['preparation_file'],
                 pointer=f'/query_context/assessed_filters/{i}',validation_scope='Saved filter outcome, not a new scientific judgment')
+        self._selection_audit_results(view, call_ids, selected, disease_id)
         return view
+
+    def _selection_audit_results(self, view, call_ids, selected, disease_id):
+        """Per-row filter/rank audits bound to the slice's native targets; other targets' rows never leave the ledger.
+
+        Ledger = recomputed preparation (prepare_execution verified stored audit == recomputation + raw re-read).
+        Rows are served from that verified stored copy in the execution, cited by pointer, never duplicated in the
+        preparation. A step whose audit failed or could not be reproduced -> status only, no rows.
+        """
+        targets = {b['native_target_id'] for b in selected} - {None}
+        for i, entry in enumerate(self.preparation.query_context.get('selection_audits', [])):
+            if not call_ids.intersection(entry['source_call_ids']):
+                continue
+            rid = f'python:selection_audit:{i}'
+            ledger_ref = dict(producer='python', source_run_id=self.run_id,
+                              preparation_file=self.delivery['preparation_file'], pointer=f'/query_context/selection_audits/{i}')
+            if entry['state'] != 'audited':
+                view['context']['python_results'].append(dict(reference_id=rid, result=deepcopy(entry),
+                    scope='Selection audit not verified against saved sources; no row outcome is available.'))
+                view['references'][rid] = dict(**ledger_ref, validation_scope='Audit status only; not a valid audit')
+                continue
+            audit = resolve_json_pointer(self.execution, entry['audit_pointer'])
+            rows = [(k, row) for k, row in enumerate(audit['rows']) if row['target_id'] in targets
+                    and (disease_id is None or row['disease_id'] == disease_id)]
+            if not rows:
+                continue
+            result = {k: deepcopy(v) for k, v in audit.items() if k != 'rows'}
+            result['rows'] = [deepcopy(row) for _, row in rows]
+            view['context']['python_results'].append(dict(reference_id=rid, result=result,
+                scope='Rows of this slice\'s native targets only; counts, positions and rules cover the full audited '
+                      'candidate collection. Retrieved collection only; not whole-database absence.'))
+            view['references'][rid] = dict(producer='python', source_run_id=self.run_id,
+                execution_file=self.delivery['execution_file'], pointer=entry['audit_pointer'],
+                row_pointers=[f"{entry['audit_pointer']}/rows/{k}" for k, _ in rows], ledger=ledger_ref,
+                validation_scope='Stored audit equal to recomputation from saved upstream results; cited values re-read '
+                                 'from raw responses. Outcomes reproduce the executed predicates, not a new judgment')
 
     def local_request_status(self, request, scope):
         """Locate candidate records; never infer whether free-text research needs are met."""

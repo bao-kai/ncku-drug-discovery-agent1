@@ -72,20 +72,23 @@ def assessed_filters(execution, pre_contract=False):
     return result
 
 
-def selection_audits(execution):
+def selection_audits(execution,stored_only=False):
     """Filter and rank audits of every filter_targets / rank_targets step, recomputed from saved upstream results.
 
     Works on runs that never stored an audit (pre-audit and pre-contract runs alike). A stored selection_audit must
     equal its recomputation; every cited value is re-read from the call raw_response. Failure -> evaluation_error,
     never a partial audit. Steps that cannot be reproduced (failed step/call/dependency) -> state not_evaluated.
+    stored_only: only steps whose saved result carries selection_audit (the opt-in contract); others skipped unread.
     """
     specs={s['step_id']:s for s in execution['manifest'].get('plan_steps',[])}
     steps={s['step_id']:s for s in execution['steps']};result=[]
     for sid,spec in specs.items():
         if spec.get('operation') not in ('filter_targets','rank_targets'):continue
         step=steps.get(sid,{});parents=_ancestors(specs,sid)
+        if stored_only and 'selection_audit' not in (step.get('result') or {}):continue
         calls=[c for c in execution['calls'] if c['step_id'] in parents]
-        entry=dict(step_id=sid,operation=spec['operation'],source_run_id=execution['run_id'],state='not_evaluated')
+        entry=dict(step_id=sid,operation=spec['operation'],source_run_id=execution['run_id'],state='not_evaluated',
+                   source_call_ids=[c['call_id'] for c in calls])
         if _reproducible(execution,steps,step,parents,calls):
             try:
                 rows=_reproduced_rows(execution,spec,parents)
@@ -107,6 +110,28 @@ def selection_audits(execution):
             except (ValueError,KeyError,TypeError) as exc:entry.update(state='evaluation_error',evaluation_error=str(exc))
         result.append(entry)
     return result
+
+
+_LEDGER_COUNTS=('input_count','included_count','excluded_count','undetermined_count','row_count')
+
+
+def selection_audit_ledger(execution):
+    """Compact verified-audit ledger of opt-in steps (result carries selection_audit); [] when none -> legacy unchanged.
+
+    Rows stay only in the execution (audit_pointer): this ledger is copied into query_context, which every model packet
+    receives, so per-row data is never duplicated there. audited = stored audit equals the recomputation from saved
+    upstream results and every cited value was re-read from raw_response; anything else carries no counts.
+    """
+    ledger=[]
+    for entry in selection_audits(execution,stored_only=True):
+        compact={k:deepcopy(v) for k,v in entry.items() if k not in ('audit','result_ref')}
+        if entry['state']=='audited':
+            audit=entry['audit']
+            compact.update(method=audit['method'],audit_pointer=entry['result_ref']+'/selection_audit',
+                           input_population=deepcopy(audit['input_population']),
+                           **{k:audit[k] for k in _LEDGER_COUNTS if k in audit})
+        ledger.append(compact)
+    return ledger
 
 
 def group_assessed_result(preparation,group):

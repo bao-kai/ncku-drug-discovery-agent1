@@ -8,18 +8,15 @@ import pytest
 from agent2_material import Agent2MaterialReader
 from evidence_models import resolve_json_pointer
 from execution_organization import prepare_execution, verify_execution_preparation
-from filter_assessment import selection_audits
 from test_agent2_complete_evidence import NIM, runner
 from test_agent2_material import _edit, _prep_path, persist_material_run
 from test_selection_audit import native_run
 
 
-def stored(result):
-    """Executor contract (synthesised): result.selection_audit = the step's filter_audit / ranking_audit output."""
+def legacy(result):
     run = deepcopy(result)
-    index = {s['step_id']: i for i, s in enumerate(run['steps'])}
-    for entry in selection_audits(result):
-        run['steps'][index[entry['step_id']]]['result']['selection_audit'] = deepcopy(entry['audit'])
+    for step in run['steps']:
+        step['result'].pop('selection_audit', None)
     return run
 
 
@@ -28,7 +25,7 @@ def audit_results(view):
 
 
 def test_ledger_is_compact_verified_and_rows_stay_in_the_execution(monkeypatch):
-    run = stored(native_run(monkeypatch, rank=True))
+    run = native_run(monkeypatch, rank=True)
     p = prepare_execution(run)
     ledger = {e['step_id']: e for e in p.query_context['selection_audits']}
     f, r = ledger['filter'], ledger['rank']
@@ -46,11 +43,12 @@ def test_ledger_is_compact_verified_and_rows_stay_in_the_execution(monkeypatch):
 
 
 def test_legacy_run_without_the_key_keeps_the_old_preparation(monkeypatch):
-    run = native_run(monkeypatch, rank=True)
+    current = native_run(monkeypatch, rank=True)
+    run = legacy(current)
     p = prepare_execution(run)
     assert 'selection_audits' not in p.query_context
     assert [e['result'] for e in p.query_context['executed_filters']] == [run['steps'][3]['result']]
-    with_key = prepare_execution(stored(run))
+    with_key = prepare_execution(current)
     with_key.query_context.pop('selection_audits')
     # Only the ledger is added (model inputs carry it, recomputed): every other field is the legacy copy.
     def rest(prep):
@@ -59,14 +57,14 @@ def test_legacy_run_without_the_key_keeps_the_old_preparation(monkeypatch):
 
 
 def test_tampered_stored_audit_is_an_error_entry_never_counts(monkeypatch):
-    run = stored(native_run(monkeypatch))
+    run = native_run(monkeypatch)
     run['steps'][3]['result']['selection_audit']['rows'][1]['selection'] = 'included'
     (entry,) = prepare_execution(run).query_context['selection_audits']
     assert entry['state'] == 'evaluation_error' and 'audit_pointer' not in entry and 'included_count' not in entry
 
 
 def test_edited_ledger_copy_is_rejected(monkeypatch):
-    run = stored(native_run(monkeypatch))
+    run = native_run(monkeypatch)
     p = prepare_execution(run)
     p.query_context['selection_audits'][0]['included_count'] = 4
     with pytest.raises(ValueError, match='Selection audit ledger'):
@@ -78,7 +76,7 @@ def test_edited_ledger_copy_is_rejected(monkeypatch):
 
 @pytest.fixture
 def audited_run(monkeypatch, tmp_path):
-    return persist_material_run(stored(native_run(monkeypatch, rank=True)), tmp_path)
+    return persist_material_run(native_run(monkeypatch, rank=True), tmp_path)
 
 
 def test_saved_run_reads_back_scoped_rows_with_resolvable_pointers(audited_run):
@@ -120,7 +118,7 @@ def test_omitted_saved_ledger_is_rejected_by_the_reader(audited_run):
 
 
 def test_tampered_execution_serves_status_only(monkeypatch, tmp_path):
-    run = stored(native_run(monkeypatch))
+    run = native_run(monkeypatch)
     run['steps'][3]['result']['selection_audit']['rows'][0]['predicates'][0]['actual_value'] = 0.99
     (result,) = audit_results(Agent2MaterialReader(persist_material_run(run, tmp_path)).select(target_id='A'))
     assert result['result']['state'] == 'evaluation_error' and 'rows' not in result['result']
@@ -129,5 +127,5 @@ def test_tampered_execution_serves_status_only(monkeypatch, tmp_path):
 
 
 def test_legacy_saved_run_has_no_audit_results(monkeypatch, tmp_path):
-    view = Agent2MaterialReader(persist_material_run(native_run(monkeypatch, rank=True), tmp_path)).select()
+    view = Agent2MaterialReader(persist_material_run(legacy(native_run(monkeypatch, rank=True)), tmp_path)).select()
     assert audit_results(view) == []

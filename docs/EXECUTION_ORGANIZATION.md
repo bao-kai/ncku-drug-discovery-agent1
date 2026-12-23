@@ -95,7 +95,7 @@ Added 2026-12-23 in `research_comparison.compare_targets(execution, preparation,
 
 - `prepare_execution` writes `query_context['selection_audits']` = `filter_assessment.selection_audit_ledger(execution)` only when a filter/rank step result carries `selection_audit`; `verify_execution_preparation` compares it (missing = empty). Contract, scope and reader behaviour: [AGENT2_COMPLETE_EVIDENCE](AGENT2_COMPLETE_EVIDENCE.md) (Selection audits).
 - The ledger is compact (counts, state, `audit_pointer`); per-row audits stay in the execution so the per-group model context does not repeat them. `executed_filters` (and the report's `target_selection_results`) omit the stored `selection_audit` annex.
-- Open: the Executor writing `result.selection_audit`; organization report and `filter_answer` do not render audits yet.
+- The Executor stores the full audit in each successful filter or rank result. The organization report and `filter_answer` omit per-row details.
 
 ## Tests and real runs
 

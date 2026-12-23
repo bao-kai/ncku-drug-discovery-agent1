@@ -3,7 +3,7 @@ from datetime import datetime
 from pathlib import Path
 import pytest
 from agent2_material import _DELIVERY_METADATA, Agent2MaterialReader
-from evidence_models import EvidencePreparation
+from evidence_models import EvidencePreparation, resolve_json_pointer
 from execution_organization import material_delivery_metadata, prepare_execution, native_material_delivery
 from stage_artifacts import save_organization, save_summary
 from test_execution_organization import execution
@@ -167,7 +167,12 @@ def filter_run(monkeypatch,tmp_path):
 def test_derived_context_comes_from_verified_preparation_and_execution(filter_run):
     view=Agent2MaterialReader(filter_run).select()
     # Fixture: association 0.6 fails the > 0.7 predicate on the only retrieved target -> evaluated_empty.
-    (result,)=view['context']['python_results']
+    result,audit=view['context']['python_results']
+    assert audit['reference_id']=='python:selection_audit:0'
+    audit_ref=view['references'][audit['reference_id']]
+    execution=json.loads(Path(audit_ref['execution_file']).read_text(encoding='utf8'))
+    row,=audit['result']['rows']
+    assert row['selection']=='excluded' and resolve_json_pointer(execution,audit_ref['row_pointers'][0])==row
     assert result['reference_id']=='python:assessed_filter:0' and result['result']['state']=='evaluated_empty'
     ref=view['references']['python:assessed_filter:0']
     assert 'organization_file' not in ref and ref['pointer']=='/query_context/assessed_filters/0'
@@ -311,7 +316,7 @@ def test_organization_delivery_fallback_forwards_metadata_only(filter_run):
     filter_run.write_text(json.dumps(payload),encoding='utf8')
     view=Agent2MaterialReader(filter_run).select()
     assert set(view['material_delivery'])==set(delivery)-{'basic_records','basic_record_group_scopes'}
-    assert [r['reference_id'] for r in view['context']['python_results']]==['python:assessed_filter:0']
+    assert [r['reference_id'] for r in view['context']['python_results']]==['python:assessed_filter:0','python:selection_audit:0']
     # Forged delivery keys are rejected by the organization schema, never forwarded or silently dropped.
     _edit(payload['delivery']['organization_file'],lambda d:d['material_delivery'].update(
         assessed_filters=[dict(state='evaluated_empty')],forged={'nested':True}))

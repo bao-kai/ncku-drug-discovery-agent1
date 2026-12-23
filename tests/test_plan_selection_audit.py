@@ -157,6 +157,14 @@ def test_stated_value_is_exact_and_typed(clause, value, expected):
     assert stated == pred('overall_association_score', operator, expected) and type(stated['value']) is type(expected)
 
 
+def test_duplicate_score_in_required_pocket_step_keeps_upstream_origin():
+    plan = chained_plan()
+    plan.plan_steps[4].filters['all'].append(deepcopy(plan.plan_steps[3].filters['all'][0]))
+    findings = evaluate_question_requirements(plan, clarification())
+    assert {f.requirement_predicate.field: f.step_id for f in findings if f.requirement_predicate} == {
+        'overall_association_score': 'score', 'small_molecule_pocket_evidence': 'pocket'}
+
+
 def test_non_covered_findings_carry_no_predicate():
     plan = chained_plan(assoc=pred('association_score', 'gte', .4))
     findings = evaluate_question_requirements(plan, clarification())

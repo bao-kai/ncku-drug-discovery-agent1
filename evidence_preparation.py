@@ -25,6 +25,7 @@ from evidence_selection import (
     catalog_for_prompt, question_catalog, group_source_subjects, group_selection_scope,
 )
 from filter_assessment import group_assessed_result
+import research_classification as research_classification_module
 from local_material import (
     local_enabled, selected_pointers, coverage_for_group, candidates_for_group, model_records, wire_coverage,
     required_fields,
@@ -169,7 +170,11 @@ def prepare_evidence(
 
 
 def selection_input(preparation: EvidencePreparation, group: EvidenceGroup,
-                    research_question: str) -> tuple[PreparedModelInput, dict[str, dict]]:
+                    research_question: str, *, research_classification: str | None | object = ...,
+                    ) -> tuple[PreparedModelInput, dict[str, dict]]:
+    """research_classification: contract to render; `...` = the preparation's setting (replay passes the saved one)."""
+    if research_classification is ...:
+        research_classification = research_classification_module.configured_contract(preparation)
     for record in preparation.source_records:
         if record.execution_origin or 'execution_calls' in preparation.query_context:
             if record.source_run_id != preparation.source_run_id or (record.execution_origin or {}).get('run_id') != preparation.source_run_id:
@@ -181,7 +186,10 @@ def selection_input(preparation: EvidencePreparation, group: EvidenceGroup,
         units=content_catalog(units)
     local=local_enabled(preparation)
     if local:units=selected_pointers(preparation,group,units)
-    response_schema = (OrganizerSelection if compact else ScopedMaterialHandoff).model_json_schema()
+    if research_classification is not None and not compact:
+        raise ValueError('Research classification needs the references_v1 input contract')
+    response_schema = (research_classification_module.ResearchOrganizerSelection if research_classification
+                       else OrganizerSelection if compact else ScopedMaterialHandoff).model_json_schema()
     gap_definition = 'OrganizerGap' if compact else 'ScopedMaterialGap'
     annotation_definition = 'OrganizerAnnotation' if compact else 'ContentAnnotation'
     source_subjects=group_source_subjects(preparation,group) if compact else {}
@@ -218,6 +226,8 @@ def selection_input(preparation: EvidencePreparation, group: EvidenceGroup,
             if compact:evidence_ids['items']={'$ref':'#/$defs/EvidenceId'}
             else:evidence_ids["items"]["enum"] = list(units)
     native_ids = [key for key, unit in units.items() if unit['reference_scope'] == 'raw_record']
+    if research_classification:
+        research_classification_module.apply_schema(response_schema, len(group.snapshot_ids + group.context_snapshot_ids))
     annotation_ids = response_schema['$defs'][annotation_definition]['properties']['evidence_ids']
     if compact:
         response_schema['$defs']['EvidenceId'] = {'type': 'string', 'enum': list(units)}
@@ -254,7 +264,7 @@ def selection_input(preparation: EvidencePreparation, group: EvidenceGroup,
             path = ref.pop("field_path")
             ref["json_pointer"] = "/" + "/".join(
                 part.replace("~", "~0").replace("/", "~1") for part in path.split("."))
-    scoped_context={k:v for k,v in preparation.query_context.items() if (k != 'execution_calls' or not coverage) and (not compact or k!='native_target_scopes')}
+    scoped_context={k:v for k,v in preparation.query_context.items() if (k != 'execution_calls' or not coverage) and (not compact or k!='native_target_scopes') and k!=research_classification_module.SETTING}
     if local:
         scoped_context={k:v for k,v in scoped_context.items() if k not in {'followup_candidates','execution_coverage'}}
     if 'relative_expression_rankings' in scoped_context:
@@ -371,6 +381,8 @@ def selection_input(preparation: EvidencePreparation, group: EvidenceGroup,
             'new research directions into follow-up requests. Python determines Plan-required missing '
             'material from the full ledger. false and zero are values. Only select supplied local '
             'field IDs; other collection IDs identify availability, not an executable new requirement.\n')
+    if research_classification:
+        organizer_prompt += research_classification_module.PROMPT
     json_options={'ensure_ascii':False,**({'separators':(',',':')} if compact else {})}
     messages = [
         {"role": "system", "content": organizer_prompt + packet_scope + compact_prompt

@@ -18,7 +18,7 @@ from evidence_verification import verify_evidence_result
 from automatic_followup import (
     followup_catalog, execute_followups, matching_records, planned_candidates, validate_organization_run,
 )
-from execution_coverage import coverage_index, collection_contract_recorded, paged_collections, reconcile_gap
+from execution_coverage import coverage_index, collection_contract_recorded, native_pages, paged_collections, reconcile_gap
 from filter_assessment import already_assessed_filter_input, assessed_filters, group_assessed_result
 from human_entity_context import HumanConfirmedEntityContext, HumanResearchClarification
 from local_material import (
@@ -58,6 +58,13 @@ def _native_rows(call):
     return None  # ChEMBL target mapping is an identity aid, not another drug fact.
 
 
+def _native_identity(page, record):
+    """Identity copy of one verified page row (execution_coverage.native_pages): native ID field, and for pair
+    evidence requested vs row disease + relation. Source facts only; never an Organizer label."""
+    return dict(material_kind=page['material_kind'], subject_ref=page['subject_ref'],
+                **{k: v for k, v in record.items() if k != 'json_pointer'})
+
+
 def prepare_execution(execution: dict, *, pre_contract: bool = False) -> EvidencePreparation:
     """pre_contract: exact recompute of the writer before the Plan collection contract (per-call truncation and
     coverage, no unrecorded filter population); only for executions without it, so readers can verify old saved copies.
@@ -81,16 +88,25 @@ def prepare_execution(execution: dict, *, pre_contract: bool = False) -> Evidenc
     expression_scopes = {}
     steps = {s['step_id']: s for s in execution['steps']}
     paged = paged_collections(execution, pre_contract)
+    verified = native_pages(execution)  # EditedCopyError on any step copy contradicting its raw call
+    identities = {}
     for call in calls:
         if call['status'] != 'success' or 'raw_response' not in call:
             continue
-        native = _native_rows(call)
+        verified_page = verified.get(call['call_id'])
+        native = verified_page['native'] if verified_page else None if call['call_id'] in verified else _native_rows(call)
         if native is None:
             continue
         pointer, rows, total = native
         pointers = [pointer] if rows is None else [f'{pointer}/{i}' for i in range(len(rows))]
         page = paged.get(call['call_id'])
-        if page:
+        if verified_page:
+            # Pair evidence / ChEMBL on-demand: rows, truncation and native identity re-derived from the raw page.
+            page_identities = {r['json_pointer']: _native_identity(verified_page, r) for r in verified_page['records']}
+            if list(page_identities) != pointers:
+                raise ValueError(f'Verified page records differ from its native rows: {call["call_id"]}')
+            truncated = verified_page['truncated']
+        elif page:
             # One page of a multi-call collection: rows past a bounded limit are not collection records.
             pointers = pointers if page[1] is None else pointers[:page[1]]
             truncated = not page[0]['complete_native_collection']
@@ -108,9 +124,14 @@ def prepare_execution(execution: dict, *, pre_contract: bool = False) -> Evidenc
             raw = resolve_json_pointer(call['raw_response'], p)
             if not isinstance(raw, dict):
                 raise ValueError(f'Native record must be an object: {call["call_id"]}{p}')
-            native_id = (raw.get('id') or raw.get('molecule_chembl_id') or
-                         raw.get('protocolSection', {}).get('identificationModule', {}).get('nctId'))
             sid = str(uuid5(NAMESPACE_URL, f'{run_id}/{call["call_id"]}{p}'))
+            if verified_page:
+                # Native identity field only (activity_id 0 stays '0'); never a molecule ID standing in for it.
+                identities[sid] = page_identities[p]
+                native_id = identities[sid]['record_id']
+            else:
+                native_id = (raw.get('id') or raw.get('molecule_chembl_id') or
+                             raw.get('protocolSection', {}).get('identificationModule', {}).get('nctId'))
             row = PreparedSourceRecord(
                 snapshot_id=sid, source=call['source'], record_id=str(native_id) if native_id else None,
                 source_run_id=run_id, datasource_id=call['call_id'], source_url=call['source_url'],
@@ -198,6 +219,7 @@ def prepare_execution(execution: dict, *, pre_contract: bool = False) -> Evidenc
     preparation.query_context['executed_filters']=[dict(step_id=s['step_id'],result=s['result'])
         for s in execution['steps'] if s['status']=='success' and s.get('operation')=='filter_targets']
     preparation.query_context['native_target_scopes']=deepcopy(target_scopes)
+    preparation.query_context['native_record_identities']=deepcopy(identities)
     preparation.query_context['uniprot_targets']=deepcopy(execution.get('uniprot_targets',[]))
     preparation.query_context['assessed_filters']=assessed_filters(execution, pre_contract)
     preparation.query_context['baseline_expression_collections']=[c for s in execution['steps']
@@ -247,6 +269,23 @@ def verify_execution_preparation(preparation, execution, pre_contract=False):
     if not same_json(preparation.query_context.get('executed_filters',[]),expected):raise ValueError('Selection ledger differs from execution')
     if not same_json(preparation.query_context.get('assessed_filters',[]),assessed_filters(execution, pre_contract)):
         raise ValueError('Filter assessment differs from source evaluation')
+    verified = native_pages(execution)
+    expected = {}
+    by_call = defaultdict(list)
+    for record in preparation.source_records:
+        by_call[record.execution_origin['call_id']].append(record)
+    for ref, page in verified.items():
+        rows = by_call.get(ref, [])
+        # Failed / invalid page -> no record; a verified page -> exactly its validated rows, in order.
+        wanted = [] if page is None else [r['json_pointer'] for r in page['records']]
+        if [r.execution_origin['json_pointer'] for r in rows] != wanted:
+            raise ValueError(f'Prepared records differ from the verified native page: {ref}')
+        for record, row in zip(rows, page['records'] if page else []):
+            expected[record.snapshot_id] = _native_identity(page, row)
+            if record.record_id != row['record_id']:
+                raise ValueError(f'Prepared record ID differs from the native identity field: {ref}')
+    if not same_json(preparation.query_context.get('native_record_identities', {}), expected):
+        raise ValueError('Native record identities differ from source execution')
     if not same_json(preparation.query_context.get('execution_coverage',[]), coverage_index(
             execution, preparation.source_records, preparation.groups, pre_contract)):
         raise ValueError('Coverage index differs from original native execution scope')

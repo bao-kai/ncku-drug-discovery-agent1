@@ -19,14 +19,15 @@ from operation_rules import evaluate_operation_rules, evaluate_question_requirem
 from schemas import QueryManifestV2
 from human_entity_context import HumanConfirmedEntityContext, HumanResearchClarification
 from execution_capabilities import runtime_findings
-from operation_registry import EXACT_PAIR_OPERATIONS, OPERATION_TABLE, effective_collection
+from operation_registry import EXACT_PAIR_OPERATIONS, OPERATION_TABLE, PAIR_EVIDENCE_OPERATIONS, effective_collection
 from run_records import error_record
 from stage_artifacts import save_execution
 from target_evidence_inventory import target_inventory, rank_inventory, filter_inventory, rank_expression_material
 
 
 class PartialStepError(Exception):
-    """A step failed after collecting some material; `partial_result` keeps it traceable (never success)."""
+    """A step failed after a source call; `partial_result` keeps fetched material and collection states traceable
+    (never success)."""
 
     def __init__(self, cause, partial_result):
         super().__init__(f'{type(cause).__name__}: {cause}')
@@ -273,7 +274,7 @@ class PlanExecutor:
         diseases = [e for e in selected if e['entity_type'] == 'disease']
         targets = [e['id'] for e in selected if e['entity_type'] == 'target']
         # Candidate collections belong to declared ancestors, not global execution state.
-        if not targets and s.operation not in EXACT_PAIR_OPERATIONS:
+        if not targets and s.operation not in EXACT_PAIR_OPERATIONS | PAIR_EVIDENCE_OPERATIONS:
             for row in target_inventory(upstream):
                 if not diseases or row['disease_id'] in {d['id'] for d in diseases}:
                     targets.append(row['target_id'])
@@ -395,6 +396,147 @@ class PlanExecutor:
                 collection['pagination_state'] = 'source_short_page'  # bounded: fewer rows than the count claims
                 break
 
+    def _pair_evidence(self, s, entities, upstream):
+        """Open Targets disease.evidences of one verified pair: one collection per requested datasource (or all).
+
+        Only explicit, upstream-verified disease + target IDs; never discovered candidates. A failed collection stops
+        the step: partial_result keeps fetched pages, the failed collection (`failed`, its failed call in
+        `failed_call_id`) and unqueried datasources (`not_queried`), also when the first page call fails.
+        """
+        _, diseases, targets = self._bound_inputs(s, entities, upstream)
+        if len(diseases) != 1 or len(targets) != 1:
+            raise ValueError('Pair evidence requires exactly one verified disease and one verified target; '
+                             'no discovered candidates or Cartesian product')
+        disease, target = diseases[0]['id'], targets[0]
+        spec = getattr(s, 'evidence_query', None)
+        relation = spec.relation if spec else 'direct'
+        contract = effective_collection(s)[0]
+        limit = contract['applied_limit'] if contract['applied_scope'] == 'bounded' else None
+        size = min(contract['page_size'], limit) if limit is not None else contract['page_size']
+        rows, collections = [], [
+            {'disease_id': disease, 'target_id': target, 'datasource_id': ds, 'relation_request': relation,
+             'enable_indirect': relation == 'direct_and_indirect', 'source_ref': None, 'source_refs': [], 'pages': [],
+             'total_count': None, 'returned_count': 0, 'truncated': None, 'requested_scope': contract['requested_scope'],
+             'applied_scope': contract['applied_scope'], 'applied_limit': limit, 'page_size': size,
+             'complete_native_collection': False, 'pagination_state': 'not_queried', 'failed_call_id': None,
+             'relation_counts': {}, 'datasource_counts': {}}
+            for ds in ((spec.datasource_ids if spec else None) or [None])]
+        result = {'pair_evidence': rows, 'evidence_collections': collections,
+                  'schema_release': ot.PAIR_EVIDENCE_SCHEMA_RELEASE, 'molecular_level': 'gene',
+                  'limitations': [
+                      'Native disease.evidences rows only; scores are source-specific native values, not recomputed, '
+                      'not probabilities and not efficacy.',
+                      'Rows are in the server\'s score-descending order; bounded = the first rows in that order.',
+                      'Indirect rows belong to ontology descendants of the queried disease by the source contract; the '
+                      'descendant set is not re-verified here and indirect rows are never counted as direct.',
+                      'Legacy Open Targets API at ' + ot.ENDPOINT + ' (' + ot.ENDPOINT_DATA_RELEASE + ' data; not the '
+                      '26.12 API, whose evidences contract differs).',
+                      'Fixed field selection pinned to ' + ot.PAIR_EVIDENCE_SCHEMA_RELEASE + '; unselected native fields '
+                      'are absent from the raw response, not empty.',
+                      'Target records are gene-level (Ensembl gene); they never satisfy an isoform or variant request.']}
+        try:
+            for collection in collections:
+                collection['pagination_state'] = 'running'
+                try:
+                    self._page_evidence(s, collection, limit, size, rows)
+                except Exception:
+                    collection.update(pagination_state='failed', complete_native_collection=False, truncated=True)
+                    raise
+                complete = collection['returned_count'] == collection['total_count']
+                collection.update(truncated=not complete, complete_native_collection=complete,
+                                  pagination_state='complete' if complete else
+                                  collection['pagination_state'] if collection['pagination_state'] != 'running'
+                                  else 'limit_reached')
+        except Exception as exc:
+            # Every failure here follows a source call (_call records it first): states stay with the step.
+            raise PartialStepError(exc, result) from exc
+        return result
+
+    def _page_evidence(self, s, collection, limit, size, rows):
+        """Cursor pages to the collection scope. Changed count, repeated or foreign row, empty page or ended cursor
+        before the wanted rows -> PaginationError (bounded: an ended cursor is `source_short_page`, never complete)."""
+        disease, target, datasource = collection['disease_id'], collection['target_id'], collection['datasource_id']
+        seen, cursor = set(), None
+        while True:
+            variables = {'efoId': disease, 'ensemblId': target, 'enableIndirect': collection['enable_indirect'],
+                         'datasourceIds': [datasource] if datasource else None, 'size': size, 'cursor': cursor}
+            try:
+                raw, ref = self._graphql(s, ot.PAIR_EVIDENCE_QUERY, variables)
+            except Exception:
+                collection['failed_call_id'] = self.report['calls'][-1]['call_id']  # _call appended it, then raised
+                raise
+            page_record = {'call_id': ref, 'page_index': len(collection['pages']), 'cursor': cursor, 'rows_used': 0}
+            collection['source_refs'].append(ref)
+            collection['source_ref'] = collection['source_ref'] or ref
+            collection['pages'].append(page_record)
+            record = raw.get('disease')
+            if not record or record.get('id') != disease:
+                raise PaginationError('Disease identity mismatch')
+            data = record.get('evidences')
+            count, page = (data or {}).get('count'), (data or {}).get('rows')
+            next_cursor = (data or {}).get('cursor')
+            if (isinstance(count, bool) or not isinstance(count, int) or count < 0 or not isinstance(page, list)
+                    or len(page) > size):
+                raise PaginationError('Invalid evidences page')
+            if collection['total_count'] is not None and collection['total_count'] != count:
+                raise PaginationError(f'evidences count changed during pagination: {collection["total_count"]} -> {count}')
+            collection['total_count'] = count
+            if collection['returned_count'] + len(page) > count:
+                raise PaginationError('evidences rows exceed the native count')
+            wanted = count if limit is None else min(limit, count)
+            if not page and collection['returned_count'] < wanted:
+                raise PaginationError('evidences page returned no rows before the native count')
+            for offset, row in enumerate(page):
+                if collection['returned_count'] >= wanted:
+                    break  # bounded: rows past the limit stay only in the raw page
+                rows.append(self._evidence_row(collection, row, ref, offset, seen))
+                collection['returned_count'] += 1
+                page_record['rows_used'] += 1
+            if collection['returned_count'] >= wanted:
+                break
+            if not next_cursor or next_cursor == cursor:
+                if limit is None:
+                    raise PaginationError('evidences cursor ended before the native count')
+                collection['pagination_state'] = 'source_short_page'
+                break
+            cursor = next_cursor
+
+    @staticmethod
+    def _evidence_row(collection, row, ref, offset, seen):
+        """Index entry of one native evidence row: identity checks + direct/indirect/undetermined label, native values
+        copied unchanged (the record itself stays in the call's raw_response at `pointer`)."""
+        if not isinstance(row, dict):
+            raise PaginationError('Evidence row is not an object')
+        disease, target, datasource = collection['disease_id'], collection['target_id'], collection['datasource_id']
+        if (row.get('target') or {}).get('id') != target:
+            raise PaginationError('Evidence row target identity mismatch')
+        if datasource and row.get('datasourceId') != datasource:
+            raise PaginationError(f'Evidence row datasource {row.get("datasourceId")!r} outside requested {datasource!r}')
+        evidence_id = row.get('id')
+        if not isinstance(evidence_id, str) or not evidence_id:
+            raise PaginationError('Evidence row without native id')
+        if evidence_id in seen:
+            raise PaginationError(f'Repeated evidence {evidence_id} across evidences pages')
+        seen.add(evidence_id)
+        row_disease = (row.get('disease') or {}).get('id')
+        if not isinstance(row_disease, str) or not row_disease:
+            relation, basis = 'undetermined', 'row_disease_missing'
+        elif row_disease == disease:
+            relation, basis = 'direct', 'row_disease_equals_queried_disease'
+        elif collection['enable_indirect']:
+            relation, basis = 'indirect', 'row_disease_differs_indirect_requested'
+        else:
+            relation, basis = 'undetermined', 'row_disease_differs_indirect_not_requested'
+        counts = collection['relation_counts']
+        counts[relation] = counts.get(relation, 0) + 1
+        by_source = collection['datasource_counts']
+        by_source[row.get('datasourceId')] = by_source.get(row.get('datasourceId'), 0) + 1
+        return {'disease_id': disease, 'target_id': target, 'evidence_id': evidence_id,
+                'datasource_id': row.get('datasourceId'), 'datatype_id': row.get('datatypeId'),
+                'row_disease_id': row_disease, 'relation': relation, 'relation_basis': basis,
+                'native_score': row.get('score'), 'native_resource_score': row.get('resourceScore'),
+                'source_ref': ref, 'pointer': f'/disease/evidences/rows/{offset}'}
+
     def _normal_tissue_expression(self, s, entities, upstream):
         _, _, targets = self._bound_inputs(s, entities, upstream)
         if not targets:
@@ -459,9 +601,87 @@ class PlanExecutor:
                 results.append({'target_id': target, 'source_ref': ref,
                                 'pointer': '/target/tractability', 'records': record['tractability']})
         chembl_material = self._chembl_drugs(s, targets) if 'chembl' in s.sources else None
-        return {'target_material': results, 'chembl_material': chembl_material,
-                'limitations': ['Source attributes are not disease efficacy or approval.',
-                                'Open Targets drugAndClinicalCandidates has no pagination argument; native response retained.']}
+        result = {'target_material': results, 'chembl_material': chembl_material,
+                  'limitations': ['Source attributes are not disease efficacy or approval.',
+                                  'Open Targets drugAndClinicalCandidates has no pagination argument; native response retained.']}
+        if chembl_material is not None and getattr(s, 'chembl_query', None):
+            try:
+                self._chembl_on_demand(s, chembl_material)
+            except Exception as exc:
+                # Raised only after mechanisms were fetched: fetched material and per-kind states stay with the step.
+                raise PartialStepError(exc, result) from exc
+        return result
+
+    def _chembl_on_demand(self, s, material):
+        """First native page of each Plan-requested ChEMBL kind (chembl_query.records), IDs only from returned records.
+
+        activities: mechanism molecule + parent molecule IDs AND mechanism target IDs; assays: assay IDs of returned
+        activities; drug_indications: mechanism parent molecule IDs only (the resource aggregates on the parent) --
+        a mechanism without a parent ID is listed in `parent_gaps`, never queried with a child ID, never read as
+        no indication. No ID -> `no_source_ids` / `parent_unconfirmed` (not queried, not empty). First failure stops:
+        that kind `failed`, later kinds `not_queried`.
+        """
+        mechanisms = material.get('records') or []
+        kinds = [k for k in chembl.ON_DEMAND if k in s.chembl_query.records]
+        entries = material['on_demand'] = {k: {
+            'kind': k, 'tool': chembl.ON_DEMAND[k]['tool'], 'status': 'not_queried', 'request_ids': None,
+            'id_basis': None, 'source_ref': None, 'pointer': '/' + chembl.ON_DEMAND[k]['key'], 'records': [],
+            'total_count': None, 'returned_count': 0, 'truncated': None, 'next_offset': None,
+            'failed_call_id': None, 'error': None} for k in kinds}
+        material['limitations'] = material.get('limitations', []) + [
+            'On-demand ChEMBL records: first page of up to 20 per kind, ordered by the native identity field (not a '
+            'ranking); truncation and next_offset kept, no further page requested.',
+            'Activity, assay and indication fields are native values: no score, threshold, unit conversion, efficacy '
+            'reading or verdict. confidence_score and max_phase_for_ind are source fields.',
+            'An indication query uses parent molecule IDs only; parent_gaps lists mechanisms whose parent is unconfirmed '
+            '(their indications are not queried, not absent).']
+        mech_basis = ('first mechanism page' + (' (truncated: IDs of unreturned mechanisms are not queried)'
+                                               if material.get('truncated') else ''))
+        if 'drug_indications' in entries:
+            entries['drug_indications']['parent_gaps'] = [
+                {'molecule_chembl_id': r.get('molecule_chembl_id'), 'source_ref': material.get('source_ref'),
+                 'pointer': f'/mechanisms/{i}', 'reason': 'parent_molecule_chembl_id absent or not a ChEMBL ID'}
+                for i, r in enumerate(mechanisms) if not chembl.native_ids([r], 'parent_molecule_chembl_id')]
+        for kind in kinds:
+            entry = entries[kind]
+            if kind == 'activities':
+                molecules = sorted(set(chembl.native_ids(mechanisms, 'molecule_chembl_id'))
+                                   | set(chembl.native_ids(mechanisms, 'parent_molecule_chembl_id')))
+                targets = chembl.native_ids(mechanisms, 'target_chembl_id')
+                ids = {'molecule_chembl_id': molecules, 'target_chembl_id': targets} if molecules and targets else None
+                entry['id_basis'] = 'molecule_chembl_id + parent_molecule_chembl_id AND target_chembl_id of the ' + mech_basis
+            elif kind == 'assays':
+                activities = entries['activities']
+                assays = chembl.native_ids(activities['records'], 'assay_chembl_id')
+                ids = {'assay_chembl_id': assays} if assays else None
+                entry['id_basis'] = ('assay_chembl_id of the returned activity page' +
+                                     (' (activities truncated: assays of unreturned activities are not queried)'
+                                      if activities['truncated'] else ''))
+            else:
+                parents = chembl.native_ids(mechanisms, 'parent_molecule_chembl_id')
+                ids = {'molecule_chembl_id': parents} if parents else None
+                entry['id_basis'] = 'parent_molecule_chembl_id of the ' + mech_basis
+            if ids is None:
+                entry['status'] = ('parent_unconfirmed' if kind == 'drug_indications' and mechanisms
+                                   else 'no_source_ids')
+                continue
+            args = chembl.page_request(kind, ids)
+            entry['request_ids'] = ids
+            entry['status'] = 'running'
+            try:
+                raw, ref = self._call(s, 'chembl', entry['tool'], args, chembl._get)
+            except Exception as exc:
+                entry.update(status='failed', failed_call_id=self.report['calls'][-1]['call_id'],
+                             error=f'{type(exc).__name__}: {exc}')
+                raise
+            entry['source_ref'] = ref
+            try:
+                page = chembl.read_page(kind, args, raw)
+            except ValueError as exc:
+                entry.update(status='failed', error=f'{type(exc).__name__}: {exc}')
+                raise
+            entry.update(status=page['status'], records=page['records'], total_count=page['total_count'],
+                         returned_count=page['returned'], truncated=page['truncated'], next_offset=page['next_offset'])
 
     def _target_inventory(self, s, entities, upstream):
         _, diseases, _ = self._bound_inputs(s, entities, upstream)
@@ -548,6 +768,7 @@ class PlanExecutor:
     # Registry handler id -> step function; keys == ids operation_registry assigns (tested). Not one-to-one:
     # exact_pair + discover_targets share _disease_target_association, which branches on the operation.
     HANDLERS = {
+        'pair_evidence': _pair_evidence,
         'resolve': _resolve_step,
         'exact_pair': _disease_target_association,
         'discover_targets': _disease_target_association,
@@ -682,9 +903,9 @@ class PlanExecutor:
                     record['result'] = self._execute_step(s, selected, upstream)
                     record['status'] = 'success'
                 except PartialStepError as exc:
-                    record.update(status='error', error=f'{type(exc.cause).__name__}: {exc.cause}')
-                    if exc.partial_result.get('targets') or exc.partial_result.get('collections'):
-                        record['partial_result'] = exc.partial_result
+                    # Raised only after a source call (pair evidence) or fetched material (association discovery).
+                    record.update(status='error', error=f'{type(exc.cause).__name__}: {exc.cause}',
+                                  partial_result=exc.partial_result)
                 except Exception as exc:
                     record.update(status='error', error=f'{type(exc).__name__}: {exc}')
             record['finished_at'] = now()

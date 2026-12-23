@@ -164,7 +164,7 @@ OPERATION_SEMANTICS: dict[str, str] = {
     "retrieve_associated_diseases": "輸入已解析 target，取得 target-associated diseases 與關聯證據。",
     "retrieve_clinical_stage": "依同一步 entity_refs 的共同條件搜尋臨床試驗，保留原生 phase；不彙整藥物計畫最高階段，也不推論核准。",
     "retrieve_clinical_trials": "依同一步 entity_refs 的共同條件搜尋臨床試驗與狀態、日期及來源；獨立問題使用不同步驟。",
-    "retrieve_datasource_evidence": "取得 exact pair 的 datasource-level 原始證據與證據類型。",
+    "retrieve_datasource_evidence": "對一個已驗證 disease-target 配對取得 Open Targets 單筆來源證據紀錄（原生分數、識別碼、datasource/datatype）；預設只取直接證據；不重算分數、不做科學判定。",
     "retrieve_datasource_scores": "對一個已解析疾病與明示的已解析標的逐一查詢 exact pairs，回傳總關聯分數與 datasource-level scores；分數不等於紀錄數或機率。",
     "retrieve_disease_drugs": "取得與疾病用途相關的藥物紀錄，並區分核准、試驗與關聯。",
     "retrieve_drug_targets": "輸入已解析藥物，取得其已知作用標的與 mechanism evidence。",
@@ -244,6 +244,7 @@ _OPERATION_CONTRACTS: dict[str, dict] = {
     "retrieve_exact_pair": {"requires_all": ["resolved_disease", "resolved_target"], "provides": ["disease_target_association"], "required_safeguards": ["association_score_not_probability", "association_does_not_imply_efficacy"]},
     "retrieve_exact_pairs": {"requires_all": ["resolved_disease", "resolved_target"], "provides": ["disease_target_association"], "required_safeguards": ["association_score_not_probability", "association_does_not_imply_efficacy"]},
     "retrieve_datasource_scores": {"requires_all": ["resolved_disease", "resolved_target"], "provides": ["disease_target_association"], "required_safeguards": ["association_score_not_probability", "association_does_not_imply_efficacy"]},
+    "retrieve_datasource_evidence": {"requires_all": ["resolved_disease", "resolved_target"], "provides": ["disease_target_evidence"], "required_safeguards": ["association_score_not_probability", "association_does_not_imply_efficacy"]},
     "retrieve_target_drugs": {"requires_any": ["resolved_target", "target_candidates"], "provides": ["target_drug_evidence"]},
     "retrieve_drug_targets": {"requires_all": ["resolved_drug"], "provides": ["target_drug_evidence"]},
     "retrieve_tractability": {"requires_any": ["resolved_target", "target_candidates"], "provides": ["tractability_evidence"], "required_safeguards": ["tractability_not_efficacy"]},
@@ -289,6 +290,7 @@ _EXECUTABLE_BINDINGS: dict[str, dict] = {
     "retrieve_exact_pair": {"handler": "exact_pair", "sources": ["open_targets"]},
     "retrieve_exact_pairs": {"handler": "exact_pair", "sources": ["open_targets"]},
     "retrieve_datasource_scores": {"handler": "exact_pair", "sources": ["open_targets"]},
+    "retrieve_datasource_evidence": {"handler": "pair_evidence", "sources": ["open_targets"]},
     "discover_targets": {"handler": "discover_targets", "sources": ["open_targets"]},
     "discover_targets_per_disease": {"handler": "discover_targets", "sources": ["open_targets"]},
     "retrieve_target_drugs": {"handler": "target_material", "sources": ["open_targets", "chembl"]},
@@ -441,7 +443,10 @@ def operations_with_source(source: str) -> set[str]:
 
 RESOLVE_OPERATIONS = operations_with_handler("resolve")
 EXACT_PAIR_OPERATIONS = operations_with_handler("exact_pair")
+PAIR_EVIDENCE_OPERATIONS = operations_with_handler("pair_evidence")
 SEARCH_OPERATIONS = operations_with_handler("text_search")
+# Operations whose ChEMBL binding accepts chembl_query (extra on-demand record kinds, plan_execution._chembl_on_demand).
+CHEMBL_QUERY_OPERATIONS = {"retrieve_target_drugs"} & operations_with_source("chembl")
 
 # Planner catalog views.
 OPERATION_GROUPS: dict[str, list[str]] = {
@@ -507,6 +512,12 @@ ASSOCIATION_PAGE_SIZE = 500
 TEXT_SEARCH_PAGE_SIZE = 20
 # Existing first-round discovery policy (top 10 candidates per disease).
 DISCOVERY_DEFAULT_LIMIT = 10
+# Open Targets disease.evidences: server default size 25, max 3000 (platform-api v26.9.0 Arguments.scala `pageSize`).
+# Bounded default = the server's own default page; page size 500 as for the other Open Targets pagers.
+EVIDENCE_DEFAULT_LIMIT = 25
+EVIDENCE_PAGE_SIZE = 500
+# Handlers whose executor pages to any bounded limit; the others serve a fixed window or upstream rows unchanged.
+_PAGED_LIMIT_HANDLERS = {"discover_targets", "pair_evidence"}
 
 _ASSOCIATION_FIELDS = ("/score", "/datasourceScores", "/target/id", "/target/approvedSymbol")
 _EXPRESSION_FIELDS = ("/median", "/datasourceId", "/datatypeId", "/unit", "/tissueBiosample",
@@ -514,8 +525,15 @@ _EXPRESSION_FIELDS = ("/median", "/datasourceId", "/datatypeId", "/unit", "/tiss
 _TRIAL_FIELDS = ("/protocolSection/identificationModule", "/protocolSection/statusModule",
                  "/protocolSection/conditionsModule", "/protocolSection/armsInterventionsModule",
                  "/protocolSection/descriptionModule", "/protocolSection/designModule",
-                 "/protocolSection/eligibilityModule", "/resultsSection/adverseEventsModule", "/hasResults")
-_PUBLICATION_FIELDS = ("/abstractText", "/title", "/pubYear", "/authorString", "/journalTitle", "/pmid", "/doi")
+                 "/protocolSection/eligibilityModule", "/resultsSection/adverseEventsModule", "/hasResults",
+                 "/protocolSection/statusModule/whyStopped", "/protocolSection/outcomesModule",
+                 "/resultsSection/outcomeMeasuresModule", "/resultsSection/participantFlowModule",
+                 "/resultsSection/baselineCharacteristicsModule", "/resultsSection/moreInfoModule")
+_EVIDENCE_FIELDS = ("/id", "/score", "/datasourceId", "/datatypeId", "/disease/id", "/target/id", "/resourceScore",
+                    "/literature", "/pubMedCentralIds", "/urls", "/studyId", "/diseaseFromSource",
+                    "/diseaseFromSourceId", "/targetFromSourceId", "/confidence", "/releaseVersion")
+_PUBLICATION_FIELDS = ("/abstractText", "/title", "/pubYear", "/authorString", "/journalTitle", "/pmid", "/doi",
+                       "/pubTypeList", "/fullTextUrlList", "/isOpenAccess", "/pmcid", "/inEPMC", "/hasPDF")
 
 
 class CollectionCapability(BaseModel):
@@ -539,6 +557,13 @@ def _collection_capability(operation: str, source: str | None) -> CollectionCapa
     if handler == "exact_pair":
         return CollectionCapability(scopes=["exact"], default_scope="exact", fields=list(_ASSOCIATION_FIELDS),
                                     limitation="Native exact disease/target row; no ranking window.")
+    if handler == "pair_evidence":
+        return CollectionCapability(
+            scopes=["bounded", "complete"], default_scope="bounded", default_limit=EVIDENCE_DEFAULT_LIMIT,
+            page_size=EVIDENCE_PAGE_SIZE, fields=list(_EVIDENCE_FIELDS),
+            default_fields=["/id", "/score", "/datasourceId", "/datatypeId"],
+            limitation="Native disease.evidences rows of one verified pair, score-descending, cursor-paged per requested "
+                       "datasource (or all); complete = every page, checked against the native count.")
     if handler == "discover_targets":
         return CollectionCapability(
             scopes=["bounded", "complete"], default_scope="bounded", default_limit=DISCOVERY_DEFAULT_LIMIT,
@@ -636,7 +661,7 @@ def effective_collection(step) -> list[dict]:
             applied_limit = None
         elif scope != "bounded":
             applied_limit = capability.default_limit
-        elif OPERATION_TABLE[step.operation].executor_handler != "discover_targets" and limit != capability.default_limit:
+        elif OPERATION_TABLE[step.operation].executor_handler not in _PAGED_LIMIT_HANDLERS and limit != capability.default_limit:
             # These handlers use a fixed source window or consume their upstream rows unchanged.
             applied_limit = capability.default_limit
             if state == "supported":

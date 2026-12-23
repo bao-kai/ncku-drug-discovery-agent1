@@ -17,7 +17,8 @@ _DELIVERY_METADATA = ('producer', 'source_run_id', 'preparation_file', 'executio
                       'source_context_pointer', 'source_collections_pointer', 'source_record_count', 'scope')
 # query_context keys Agent 2 reads (directly or via inventory / group scope / Plan status / identities).
 _CONTEXT_INPUTS = ('manifest', 'execution_calls', 'native_target_scopes', 'executed_filters', 'assessed_filters',
-                   'execution_coverage', 'uniprot_targets', 'human_confirmed_context', 'research_clarification')
+                   'execution_coverage', 'uniprot_targets', 'human_confirmed_context', 'research_clarification',
+                   'native_record_identities')
 
 
 def _verify_saved_copy(saved, recomputed):
@@ -187,14 +188,20 @@ class Agent2MaterialReader:
             record = self.records[basic['snapshot_id']]
             sid = record['snapshot_id']
             record_scopes = {g: deepcopy(scopes[g]) for g in basic['group_ids'] if g in scopes}
+            # Re-derived from the raw page (native ID field; pair evidence requested vs row disease + relation).
+            identity = context.get('native_record_identities', {}).get(sid)
             view['materials'][sid] = dict(source=record['source'], native_target_id=basic['native_target_id'],
                 raw_record=deepcopy(record['raw_record']), group_scopes=record_scopes)
+            if identity is not None:
+                view['materials'][sid]['native_identity'] = deepcopy(identity)
             view['references'][sid] = dict(source_run_id=self.run_id, snapshot_id=sid,
                 source=record['source'], source_url=record['source_url'], retrieved_at=record['retrieved_at'],
                 call_id=basic['call_id'], native_pointer=basic['native_pointer'],
                 native_target_id=basic['native_target_id'], group_scopes=record_scopes,
                 preparation_pointer=basic['record_pointer'], execution_file=self.delivery['execution_file'],
                 preparation_file=self.delivery['preparation_file'])
+            if identity is not None:
+                view['references'][sid]['native_identity'] = deepcopy(identity)
         view['context'] = dict(
             plan_steps=[{k: s[k] for k in ('step_id', 'operation', 'description') if k in s}
                         for s in context.get('manifest', {}).get('plan_steps', []) if s['step_id'] in step_ids],

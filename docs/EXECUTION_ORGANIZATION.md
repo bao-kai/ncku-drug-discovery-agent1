@@ -59,6 +59,19 @@ approval. Verification can still be `needs_review`. Group-local missing-material
 flags are not globally confirmed gaps. Only explicitly selected, source-grounded
 requests can trigger the bounded follow-up flow after checking collected records.
 
+## Research-content classification (`research_content_v1`)
+
+Added 2026-12-23 in `research_classification.py`; used by `evidence_preparation.selection_input`, `evidence_organizer.run_prepared_group` / `assemble_organizer_selection`, `organizer_wire.prepare_selection_request` and `evidence_verification.verify_evidence_result`.
+
+- Axes, kept apart: data source (Python, from the record: adapter, native `datasource_id` (never inferred from a call ID), `record_id`, `snapshot_id`, run, URL, `call_id`, origin pointer); study type (model: `original_research`, `review`, `trial_registration`, `database_record`, `undetermined`); evidence types (model, multi-label subset of `mutation`, `rna`, `protein`, `functional`, `clinical`).
+- Model output: `research_classifications[]`, one item per `record_index` (packet `records.rows` order). Every label cites `support[]` = native catalog `evidence_id` + verbatim `quote`.
+- Python verification per support: populated `raw_record` unit, unit contains that record, quote (whitespace-normalised, case-sensitive) found in a string leaf of that record's native field, leaf key not a source/locator key (`PROVENANCE_KEYS`: `id`, `source`, `pmid`, `doi`, `nctId`, `datasourceId`, `datatypeId`, ...), quote not contained in a string argument of the retrieving call (search terms). Output keeps `field_pointer`, record-relative `quote_pointers` and `origin_quote_pointers` (= `execution_origin.json_pointer` + leaf pointer).
+- Failed support -> label dropped into `rejected_model_labels` with a reason code; a study type without verified support becomes `undetermined` (`support_failed_verification` / `model_label_without_support`). Every group record gets an entry: unclassified ones carry `not_classified_by_model` or `no_quotable_native_text_in_packet`. Unlisted evidence types mean "not established from cited text", never a negative finding.
+- Structural errors (record index outside the packet, duplicate record, duplicate evidence type, unknown evidence ID) make the response `invalid_response`.
+- Python checks traceability only; label semantics stay model interpretation. No source-name, datasource or search-hit inference, no efficacy judgment, no ranking, no score.
+- Contract: default on for `references_v1` preparations; the model result records `research_classification_contract`; verification replays with the saved value (absent = legacy output). Ablation: `query_context['research_classification_contract'] = None` before `selection_input` -> legacy schema, prompt and assembly without classification; the setting is never sent to the model.
+- Known limit: a database row (e.g. Open Targets association) usually has no native text that states its study type, so it stays `undetermined` unless a non-locator field says so.
+
 ## Tests and real runs
 
 - Final full offline suite: **288 passed in 5.51 seconds**.

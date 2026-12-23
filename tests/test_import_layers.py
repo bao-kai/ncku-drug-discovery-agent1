@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LAYERS = [
     ['evidence_models'],
     ['evidence_selection', 'evidence_packet', 'organizer_wire'],
-    ['execution_coverage', 'automatic_followup', 'filter_assessment'],
+    ['execution_coverage', 'automatic_followup', 'filter_assessment', 'research_classification'],
     ['local_material'],
     ['evidence_preparation'],
     ['evidence_organizer'],

@@ -20,14 +20,19 @@ from execution_coverage import bind_coverage_selections, validate_coverage_selec
 from filter_assessment import group_assessed_result
 from local_material import candidates_for_group, coverage_for_group, expression_inventory, local_enabled, python_expression_group
 from nim_inference import stream_nim_completion
+import research_classification as classification_module
 
 
 
-def assemble_organizer_selection(raw, preparation, group, units, *, research_question=None):
-    """Model selects/interprets; source identities and field tuples come from records."""
+def assemble_organizer_selection(raw, preparation, group, units, *, research_question=None, research_classification=None):
+    """Model selects/interprets; source identities and field tuples come from records.
 
-    chosen = OrganizerSelection.model_validate(raw)
-    data = chosen.model_dump()
+    research_classification: saved contract (`research_classification.CONTRACT`) or None = legacy selection.
+    """
+
+    chosen = (classification_module.ResearchOrganizerSelection if research_classification
+              else OrganizerSelection).model_validate(raw)
+    data = chosen.model_dump(exclude={'research_classifications'})
     coverage = preparation.query_context.get('execution_coverage', [])
     local=local_enabled(preparation)
     if local:coverage=coverage_for_group(preparation,group)
@@ -76,6 +81,9 @@ def assemble_organizer_selection(raw, preparation, group, units, *, research_que
                 for k in ['source_run_id','native_target_id','native_scope']}
         # Native IDs establish source identity, not synonymy with a Planner mention.
         annotation['entity_ref'] = None
+    if research_classification:
+        assembled['research_classifications'] = classification_module.assemble_research_classifications(
+            chosen.research_classifications, preparation, group, units)
     return assembled
 
 
@@ -93,7 +101,8 @@ def run_prepared_group(
                     output_contract='python_expression_inventory_v1',research_question=question,
                     structured_output=expression_inventory(preparation,groups[0]),
                     validation_scope='native_measurements_and_existing_Python_ranking_only')
-    prepared, units = selection_input(preparation, groups[0], question)
+    contract = classification_module.configured_contract(preparation)
+    prepared, units = selection_input(preparation, groups[0], question, research_classification=contract)
     result: dict[str, Any] = {
         **stream_nim_completion(client, 'organizer', prepared.messages, prepared.response_schema),
         "source_run_id": preparation.source_run_id,
@@ -104,13 +113,16 @@ def run_prepared_group(
         "validation_scope": "source_assembly_and_references_only",
         "structured_output": None,
     }
+    if contract:
+        result['research_classification_contract'] = contract
     if result["status"] != "response_received":
         return result
     try:
         raw = (result["selection_output"] if "selection_output" in result
                else parse_organized_group_json(result["response_text"]))
         if prepared.input_contract=='references_v1':
-            result['structured_output'] = assemble_organizer_selection(raw,preparation,groups[0],units,research_question=question)
+            result['structured_output'] = assemble_organizer_selection(raw,preparation,groups[0],units,research_question=question,
+                                                                       research_classification=contract)
             result['status'] = 'references_validated'
             return result
         selection = ScopedMaterialHandoff.model_validate(raw)

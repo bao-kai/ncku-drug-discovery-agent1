@@ -21,7 +21,8 @@ from automatic_followup import (
     followup_catalog, execute_followups, matching_records, planned_candidates, validate_organization_run,
 )
 from execution_coverage import coverage_index, collection_contract_recorded, native_pages, paged_collections, reconcile_gap
-from filter_assessment import already_assessed_filter_input, assessed_filters, filter_answer, group_assessed_result
+from filter_assessment import (already_assessed_filter_input, assessed_filters, filter_answer, group_assessed_result,
+                               selection_audit_ledger)
 from human_entity_context import HumanConfirmedEntityContext, HumanResearchClarification
 from local_material import (
     basic_record_inventory, gap_availability_report, local_enabled, plan_followup_report, plan_gap_followup,
@@ -69,6 +70,15 @@ def _native_identity(page, record):
     evidence requested vs row disease + relation. Source facts only; never an Organizer label."""
     return dict(material_kind=page['material_kind'], subject_ref=page['subject_ref'],
                 **{k: v for k, v in record.items() if k != 'json_pointer'})
+
+
+def _executed_filters(execution):
+    """Successful filter_targets results; a stored selection_audit is left in the execution (ledger: selection_audits).
+
+    Every model packet receives query_context: per-row audits copied here would repeat for each group.
+    """
+    return [dict(step_id=s['step_id'],result={k:v for k,v in s['result'].items() if k!='selection_audit'})
+            for s in execution['steps'] if s['status']=='success' and s.get('operation')=='filter_targets']
 
 
 def prepare_execution(execution: dict, *, pre_contract: bool = False) -> EvidencePreparation:
@@ -222,12 +232,14 @@ def prepare_execution(execution: dict, *, pre_contract: bool = False) -> Evidenc
         subject_scope=p['subject_scope'], **({'search_scope': p['search_scope']} if 'search_scope' in p else {}))
         for s in execution['steps'] if s['status']=='success'
         for p in s.get('result',{}).get('source_material',[]) if 'subject_scope' in p]
-    preparation.query_context['executed_filters']=[dict(step_id=s['step_id'],result=s['result'])
-        for s in execution['steps'] if s['status']=='success' and s.get('operation')=='filter_targets']
+    preparation.query_context['executed_filters']=_executed_filters(execution)
     preparation.query_context['native_target_scopes']=deepcopy(target_scopes)
     preparation.query_context['native_record_identities']=deepcopy(identities)
     preparation.query_context['uniprot_targets']=deepcopy(execution.get('uniprot_targets',[]))
     preparation.query_context['assessed_filters']=assessed_filters(execution, pre_contract)
+    audits=selection_audit_ledger(execution)
+    if audits:  # opt-in: only steps that stored selection_audit; none -> key absent, legacy copy and model input unchanged
+        preparation.query_context['selection_audits']=audits
     preparation.query_context['baseline_expression_collections']=[c for s in execution['steps']
         if s['status']=='success' for c in s.get('result',{}).get('expression_collections',[])]
     preparation.query_context['relative_expression_rankings']=[dict(step_id=s['step_id'],result=s['result']['expression_ranking'])
@@ -246,7 +258,7 @@ def prepare_execution(execution: dict, *, pre_contract: bool = False) -> Evidenc
 def verify_execution_preparation(preparation, execution, pre_contract=False):
     """Verify copied values and provenance against the saved execution, not the LLM.
 
-    Missing identity/version = mismatch. Execution-derived context copies (target map, executed/assessed filters,
+    Missing identity/version = mismatch. Execution-derived context copies (target map, executed/assessed filters, selection audit ledger,
     coverage) always compared, missing = empty: omitting a nonempty copy would silently drop it. Human context keys
     must be absent iff the execution lacks them (prepare_execution rule). Manifest, call ledger, collections and groups
     are not checked here (supplement deltas regroup); Agent2MaterialReader compares those against prepare_execution.
@@ -270,11 +282,11 @@ def verify_execution_preparation(preparation, execution, pre_contract=False):
         if target:expected[record.snapshot_id]=target
     if not same_json(preparation.query_context.get('native_target_scopes',{}),expected):
         raise ValueError('Native target scope map differs from source execution')
-    expected=[dict(step_id=s['step_id'],result=s['result']) for s in execution['steps']
-              if s['status']=='success' and s.get('operation')=='filter_targets']
-    if not same_json(preparation.query_context.get('executed_filters',[]),expected):raise ValueError('Selection ledger differs from execution')
+    if not same_json(preparation.query_context.get('executed_filters',[]),_executed_filters(execution)):raise ValueError('Selection ledger differs from execution')
     if not same_json(preparation.query_context.get('assessed_filters',[]),assessed_filters(execution, pre_contract)):
         raise ValueError('Filter assessment differs from source evaluation')
+    if not same_json(preparation.query_context.get('selection_audits',[]),selection_audit_ledger(execution)):
+        raise ValueError('Selection audit ledger differs from source recomputation')
     verified = native_pages(execution)
     expected = {}
     by_call = defaultdict(list)

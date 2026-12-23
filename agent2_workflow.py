@@ -365,6 +365,7 @@ class Agent2EvidenceWorkflow:
                 parsed=self._call('extract',self._text_payload(units),Extraction)
                 findings=validate_extraction(parsed,units)
                 self.calls[-1]['absent']=list(parsed.absent)  # batch-scoped audit notes; never reach cards or synthesis
+                save(self.run_dir/'model_calls.json',self.calls)  # _call saved the row before absent -> resave, an interrupted run keeps it
                 for finding in findings:self.cards[finding['spans'][0]['record_id']]['findings'].append(finding)
                 extracted={key for f in parsed.findings for key in f.quotes}
                 for unit in units:

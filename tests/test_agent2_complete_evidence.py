@@ -574,8 +574,27 @@ def test_a_dir_written_under_the_pre_absence_extraction_schema_is_refused_and_it
         patch.setattr(NimAgent2Adapter,'request',lambda self,stage,payload,schema:real(self,stage,payload,old if stage=='extract' else schema))
         if scheme=='dir_identity':runner(NIM()).run(Agent2MaterialReader(material_run),out)
         else:_main_scheme_dir(reader,runner(NIM()).adapter,tmp_path/'done',out)
+    if scheme=='dir_identity':
+        saved=out/'run_001'/'report.json';data=json.loads(saved.read_text(encoding='utf-8'))
+        for call in data['calls']:call.pop('absent',None)  # a real pre-absence report has no such key
+        saved.write_text(json.dumps(data,ensure_ascii=False),encoding='utf-8')
     before={p.relative_to(out):p.read_bytes() for p in out.rglob('*') if p.is_file()}
     client=NIM()
     with pytest.raises(ValueError,match='incompatible'):runner(client).run(Agent2MaterialReader(material_run),out)
     assert not client.requests and {p.relative_to(out):p.read_bytes() for p in out.rglob('*') if p.is_file()}==before
     if scheme=='dir_identity':assert load_agent2_report(out/'run_001'/'report.json').status=='completed_selected_scope'
+
+
+def test_absence_notes_survive_a_run_interrupted_after_extraction(material_run,tmp_path,monkeypatch):
+    """Hard stop after the extract calls, before any later call re-saves the rows -> model_calls.json already holds the notes."""
+    import agent2_workflow
+    def respond(data,client):
+        return dict(accounts={u['unit_id']:'Read source text' for u in data['text_units']},absent=[ABSENT],
+                    findings=[dict(result='Observation',quotes={u['unit_id']:u['text']}) for u in data['text_units']])
+    def stop(findings):raise KeyboardInterrupt
+    monkeypatch.setattr(agent2_workflow,'exact_findings',stop)
+    out=tmp_path/'flow'
+    with pytest.raises(KeyboardInterrupt):runner(NIM(respond)).run(Agent2MaterialReader(material_run),out)
+    calls=[c for p in out.rglob('model_calls.json') for c in json.loads(p.read_text(encoding='utf-8'))]
+    extract=[c for c in calls if c['stage']=='extract']
+    assert extract and all(c.get('absent')==[ABSENT] for c in extract)

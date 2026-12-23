@@ -13,7 +13,7 @@ import operation_registry as registry
 import query_opentargets as ot
 from execution_capabilities import runtime_findings
 from operation_rules import evaluate_operation_rules
-from plan_execution import PlanExecutor
+from plan_execution import PartialStepError, PlanExecutor
 from schemas import QueryManifestV2
 from target_evidence_inventory import validate_numeric_filters
 from test_natural_language_planner import _valid_payload
@@ -179,7 +179,7 @@ def _dispatch(monkeypatch, operation, sources):
     calls = []
 
     def fake_call(self, step, source, tool, args, fn):
-        self.report["calls"].append({})
+        self.report["calls"].append({"call_id": f"{step.step_id}:call_{len(self.report['calls']) + 1}"})
         if tool == "graphql" and "proteinIds" in args["query"]:  # ChEMBL path maps proteins first
             return {"target": {"id": args["variables"]["id"],
                                "proteinIds": [{"id": "P00001", "source": "uniprot_swissprot"}]}}, "ot:1"
@@ -195,6 +195,10 @@ def _dispatch(monkeypatch, operation, sources):
     try:
         result = executor._execute_step(step, [_DISEASE, _TARGET], _UPSTREAM)
     except _Stop:
+        result = None
+    except PartialStepError as exc:  # pair evidence keeps collection states after any source call
+        if not isinstance(exc.cause, _Stop):
+            raise
         result = None
     return (calls[0] if calls else None), result
 

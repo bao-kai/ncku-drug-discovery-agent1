@@ -37,6 +37,22 @@ def paged_collections(execution):
     return pages
 
 
+def _evidence_calls(execution):
+    """call_id -> evidence collection for every disease.evidences call, the failed one included.
+
+    A pair-evidence page carries `disease {id name}` too; this map, never the response shape, keeps it out of the
+    disease-identity path.
+    """
+    calls = {}
+    for step in execution['steps']:
+        for result in (step.get('result'), step.get('partial_result')):
+            for collection in (result or {}).get('evidence_collections', []):
+                for ref in collection.get('source_refs', []) + [collection.get('failed_call_id')]:
+                    if ref:
+                        calls[ref] = collection
+    return calls
+
+
 def coverage_index(execution, records, groups):
     by_call = defaultdict(list)
     owners = defaultdict(list)
@@ -47,7 +63,7 @@ def coverage_index(execution, records, groups):
             owners[sid].append(group.group_id)
     index = []
 
-    def add(call, subject, material, pointer, rows, total=None, partial=False, status=None):
+    def add(call, subject, material, pointer, rows, total=None, partial=False, status=None, returned=None):
         ids = [r.snapshot_id for r in rows]
         state = status or ('partial' if partial else 'empty_result' if total == 0 else 'collected')
         index.append(dict(
@@ -56,19 +72,31 @@ def coverage_index(execution, records, groups):
             state=state, call_id=call['call_id'], json_pointer=pointer,
             source_url=call.get('source_url'), snapshot_ids=ids,
             group_ids=sorted({g for sid in ids for g in owners[sid]}),
-            returned_count=len(rows), total_count=total,
+            returned_count=len(rows) if returned is None else returned, total_count=total,
             record_pointers=[r.execution_origin['json_pointer'] for r in rows],
             scope='Native returned collection only; field completeness and scientific sufficiency are unverified.'))
         index[-1]['field_options'] = _field_options(index[-1]['coverage_id'], rows, execution['run_id'])
 
     steps = {s['step_id']: s for s in execution['manifest'].get('plan_steps', [])}
     paged = paged_collections(execution)
+    evidence = _evidence_calls(execution)
     for call in execution['calls']:
         raw = call.get('raw_response') or {}
         rows = by_call[call['call_id']]
         variables = call.get('arguments', {}).get('variables', {})
         disease, target = raw.get('disease') or {}, raw.get('target') or {}
-        if call['status'] != 'success':
+        if call['call_id'] in evidence:
+            # One page of one pair's evidence collection. Pages are not snapshotted as records yet, so rows come from
+            # the page's native rows_used (bounded: rows past the limit stay raw-only and are not counted).
+            collection = evidence[call['call_id']]
+            subject = 'pair:' + collection['disease_id'] + ':' + collection['target_id']
+            if call['status'] != 'success':
+                add(call, subject, 'pair_evidence', '', [], status='source_error')
+                continue
+            used = paged[call['call_id']][1] if call['call_id'] in paged else None
+            add(call, subject, 'pair_evidence', '/disease/evidences', rows, collection['total_count'],
+                not collection['complete_native_collection'], returned=used if not rows else None)
+        elif call['status'] != 'success':
             subject = ('target:' + variables['ensemblId'] if variables.get('ensemblId') else
                        'disease:' + variables['efoId'] if variables.get('efoId') else 'call:' + call['call_id'])
             add(call, subject, steps.get(call['step_id'], {}).get('operation', call['tool']), '', [],

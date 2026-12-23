@@ -169,9 +169,61 @@ def test_failure_keeps_fetched_pages_and_lists_unqueried_datasources(monkeypatch
     assert ledger_row(report)['collection_state'] == 'partial_failed'
 
 
-def test_first_call_failure_is_a_plain_step_error(monkeypatch):
-    report = run(monkeypatch, pair_plan(), server(evidence(1), calls=[], fail_on=0))
-    assert step(report)['status'] == 'error' and 'partial_result' not in step(report)
+def test_first_page_failure_keeps_failed_and_not_queried_states(monkeypatch):
+    report = run(monkeypatch, pair_plan(None, {'datasource_ids': ['chembl', 'eva']}),
+                 server(evidence(1), calls=[], fail_on=0))
+    record = step(report)
+    assert (record['status'], record['error']) == ('error', 'ConnectionError: network down')
+    chembl, eva = record['partial_result']['evidence_collections']
+    (failed_call,) = [c for c in report['calls'] if c['step_id'] == 'ev']
+    assert (chembl['pagination_state'], chembl['source_refs'], chembl['failed_call_id']) == (
+        'failed', [], failed_call['call_id'])
+    assert (eva['pagination_state'], eva['failed_call_id']) == ('not_queried', None)
+    assert record['partial_result']['pair_evidence'] == []
+    row = ledger_row(report)
+    assert (row['state'], row['collection_state'], row['call_ids']) == (
+        'source_failed', 'partial_failed', [failed_call['call_id']])
+    (entry,) = coverage(report)
+    assert (entry['subject_ref'], entry['material_kind'], entry['state'], entry['call_id']) == (
+        f'pair:{DISEASE}:{TARGET}', 'pair_evidence', 'source_error', failed_call['call_id'])
+
+
+def coverage(report):
+    """Coverage entries of the evidence step's calls."""
+    calls = {c['call_id'] for c in report['calls'] if c['step_id'] == 'ev'}
+    return [c for c in prepare_execution(report).query_context['execution_coverage'] if c['call_id'] in calls]
+
+
+def test_coverage_complete_collection_is_pair_evidence_not_disease_identity(monkeypatch):
+    report = run(monkeypatch, pair_plan({'scope': 'complete'}), server(evidence(3), calls=[]), page_size=2)
+    entries = coverage(report)
+    assert [(e['subject_ref'], e['material_kind'], e['json_pointer'], e['state'], e['returned_count'],
+             e['total_count']) for e in entries] == [
+        (f'pair:{DISEASE}:{TARGET}', 'pair_evidence', '/disease/evidences', 'collected', 2, 3),
+        (f'pair:{DISEASE}:{TARGET}', 'pair_evidence', '/disease/evidences', 'collected', 1, 3)]
+    assert not any(e['subject_ref'].startswith(('disease:', 'call:')) for e in entries)
+    assert ledger_row(report)['state'] == 'retrieved'
+
+
+def test_coverage_empty_collection(monkeypatch):
+    report = run(monkeypatch, pair_plan(), server([], calls=[]))
+    (entry,) = coverage(report)
+    assert (entry['state'], entry['returned_count'], entry['total_count']) == ('empty_result', 0, 0)
+    assert ledger_row(report)['state'] == 'empty_result'
+
+
+def test_coverage_bounded_limit_counts_only_used_rows(monkeypatch):
+    report = run(monkeypatch, pair_plan({'scope': 'bounded', 'limit': 3}), server(evidence(10), calls=[]),
+                 page_size=2)
+    assert [(e['state'], e['returned_count'], e['total_count']) for e in coverage(report)] == [
+        ('partial', 2, 10), ('partial', 1, 10)]
+
+
+def test_coverage_failed_collection_keeps_fetched_pages_partial(monkeypatch):
+    report = run(monkeypatch, pair_plan({'scope': 'complete'}, {'datasource_ids': ['chembl', 'eva']}),
+                 server(evidence(5) + evidence(2, 'eva'), calls=[], fail_on=1), page_size=2)
+    assert [(e['state'], e['returned_count'], e['total_count']) for e in coverage(report)] == [
+        ('partial', 2, 5), ('source_error', 0, None)]
 
 
 @pytest.mark.parametrize('kwargs, error', [

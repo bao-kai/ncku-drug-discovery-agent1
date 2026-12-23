@@ -26,7 +26,8 @@ from target_evidence_inventory import target_inventory, rank_inventory, filter_i
 
 
 class PartialStepError(Exception):
-    """A step failed after collecting some material; `partial_result` keeps it traceable (never success)."""
+    """A step failed after a source call; `partial_result` keeps fetched material and collection states traceable
+    (never success)."""
 
     def __init__(self, cause, partial_result):
         super().__init__(f'{type(cause).__name__}: {cause}')
@@ -399,7 +400,8 @@ class PlanExecutor:
         """Open Targets disease.evidences of one verified pair: one collection per requested datasource (or all).
 
         Only explicit, upstream-verified disease + target IDs; never discovered candidates. A failed collection stops
-        the step: fetched pages stay in partial_result, unqueried datasources are listed `not_queried`.
+        the step: partial_result keeps fetched pages, the failed collection (`failed`, its failed call in
+        `failed_call_id`) and unqueried datasources (`not_queried`), also when the first page call fails.
         """
         _, diseases, targets = self._bound_inputs(s, entities, upstream)
         if len(diseases) != 1 or len(targets) != 1:
@@ -416,7 +418,7 @@ class PlanExecutor:
              'enable_indirect': relation == 'direct_and_indirect', 'source_ref': None, 'source_refs': [], 'pages': [],
              'total_count': None, 'returned_count': 0, 'truncated': None, 'requested_scope': contract['requested_scope'],
              'applied_scope': contract['applied_scope'], 'applied_limit': limit, 'page_size': size,
-             'complete_native_collection': False, 'pagination_state': 'not_queried',
+             'complete_native_collection': False, 'pagination_state': 'not_queried', 'failed_call_id': None,
              'relation_counts': {}, 'datasource_counts': {}}
             for ds in ((spec.datasource_ids if spec else None) or [None])]
         result = {'pair_evidence': rows, 'evidence_collections': collections,
@@ -427,6 +429,8 @@ class PlanExecutor:
                       'Rows are in the server\'s score-descending order; bounded = the first rows in that order.',
                       'Indirect rows belong to ontology descendants of the queried disease by the source contract; the '
                       'descendant set is not re-verified here and indirect rows are never counted as direct.',
+                      'Legacy Open Targets API at ' + ot.ENDPOINT + ' (' + ot.ENDPOINT_DATA_RELEASE + ' data; not the '
+                      '26.12 API, whose evidences contract differs).',
                       'Fixed field selection pinned to ' + ot.PAIR_EVIDENCE_SCHEMA_RELEASE + '; unselected native fields '
                       'are absent from the raw response, not empty.',
                       'Target records are gene-level (Ensembl gene); they never satisfy an isoform or variant request.']}
@@ -444,8 +448,7 @@ class PlanExecutor:
                                   collection['pagination_state'] if collection['pagination_state'] != 'running'
                                   else 'limit_reached')
         except Exception as exc:
-            if not any(c['source_refs'] for c in collections):
-                raise
+            # Every failure here follows a source call (_call records it first): states stay with the step.
             raise PartialStepError(exc, result) from exc
         return result
 
@@ -457,7 +460,11 @@ class PlanExecutor:
         while True:
             variables = {'efoId': disease, 'ensemblId': target, 'enableIndirect': collection['enable_indirect'],
                          'datasourceIds': [datasource] if datasource else None, 'size': size, 'cursor': cursor}
-            raw, ref = self._graphql(s, ot.PAIR_EVIDENCE_QUERY, variables)
+            try:
+                raw, ref = self._graphql(s, ot.PAIR_EVIDENCE_QUERY, variables)
+            except Exception:
+                collection['failed_call_id'] = self.report['calls'][-1]['call_id']  # _call appended it, then raised
+                raise
             page_record = {'call_id': ref, 'page_index': len(collection['pages']), 'cursor': cursor, 'rows_used': 0}
             collection['source_refs'].append(ref)
             collection['source_ref'] = collection['source_ref'] or ref
@@ -818,7 +825,7 @@ class PlanExecutor:
                     record['result'] = self._execute_step(s, selected, upstream)
                     record['status'] = 'success'
                 except PartialStepError as exc:
-                    # Raised only after material was fetched (each handler re-raises the plain error otherwise).
+                    # Raised only after a source call (pair evidence) or fetched material (association discovery).
                     record.update(status='error', error=f'{type(exc.cause).__name__}: {exc.cause}',
                                   partial_result=exc.partial_result)
                 except Exception as exc:

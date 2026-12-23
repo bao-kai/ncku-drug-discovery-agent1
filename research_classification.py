@@ -25,7 +25,7 @@ EVIDENCE_TYPES = ('mutation', 'rna', 'protein', 'functional', 'clinical')
 # by source name or identifier. Matched on the nearest dict key of the quoted string leaf.
 PROVENANCE_KEYS = frozenset({
     'id', 'source', 'pmid', 'pmcid', 'doi', 'nctId', 'datasourceId', 'datatypeId', 'datasourceName',
-    'targetId', 'diseaseId', 'targetFromSourceId', 'diseaseFromSourceId', 'url', 'source_url', 'journalIssn',
+    'literature', 'studyId', 'variantId', 'variantRsId', 'targetId', 'diseaseId', 'targetFromSourceId', 'diseaseFromSourceId', 'url', 'source_url', 'journalIssn',
 })
 UNLABELED_MEANING = 'not_established_from_cited_text; never a negative finding'
 VERIFICATION_SCOPE = ('Python verified record, native field, record ID and verbatim quote only; '
@@ -129,7 +129,8 @@ def _search_terms(preparation, record) -> list[str]:
 def _unit_leaves(record, unit):
     """String leaves of the unit's native value; a scalar unit keeps its own field name as key."""
     pointer = unit['json_pointer']
-    name = pointer.rsplit('/', 1)[-1].replace('~1', '/').replace('~0', '~') if pointer else None
+    name = next((part.replace('~1', '/').replace('~0', '~')
+                 for part in reversed(pointer.split('/')) if part and not part.isdigit()), None)
     return _string_leaves(resolve_json_pointer(record.raw_record, pointer), '', name)
 
 
@@ -170,8 +171,11 @@ def _reason(code: str, model_text: str | None = None) -> dict:
 
 def _data_source(index: int, record) -> dict[str, Any]:
     origin = record.execution_origin or {}
+    source_id = record.raw_record.get('datasourceId')
+    if not source_id and record.datasource_id != origin.get('call_id'):
+        source_id = record.datasource_id
     return dict(record_index=index, snapshot_id=record.snapshot_id, record_id=record.record_id,
-                adapter=record.source, datasource_id=record.datasource_id, source_run_id=record.source_run_id,
+                adapter=record.source, datasource_id=source_id, source_run_id=record.source_run_id,
                 source_url=record.source_url, call_id=origin.get('call_id'), origin_pointer=origin.get('json_pointer'))
 
 

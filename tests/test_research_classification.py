@@ -97,6 +97,17 @@ def test_verified_labels_keep_record_field_quote_and_origin_pointers():
     assert first['rejected_model_labels'] == [] and first['classification_basis'] == 'organizer_model_interpretation'
 
 
+def test_source_identity_is_distinct_from_call_and_identifiers_are_not_quotes():
+    record = preparation().source_records[0]
+    record.datasource_id = 'c1'
+    assert rc._data_source(0, record)['datasource_id'] is None
+    record.raw_record.update(datasourceId='native_source', literature=['111'])
+    source = rc._data_source(0, record)
+    assert (source['datasource_id'], source['call_id']) == ('native_source', 'c1')
+    for pointer in ('/literature', '/literature/0'):
+        assert not rc._eligible_leaves(record, {'json_pointer': pointer})
+
+
 def test_nested_list_quote_resolves_to_leaf_pointer():
     out, _ = assemble(preparation(), lambda u: [dict(
         record_index=1, study_type='review', study_type_support=[support(u, 's1', '/pubTypeList', 'review')],

@@ -3,6 +3,7 @@ import json
 from target_evidence_inventory import validate_numeric_filters
 from operation_registry import (
     CHEMBL_QUERY_OPERATIONS,
+    COMPARISON_REQUEST_OPERATIONS,
     EXACT_PAIR_OPERATIONS,
     EXECUTABLE_SOURCES,
     METRIC_ALIASES,
@@ -12,6 +13,7 @@ from operation_registry import (
     POCKET_EVIDENCE_FIELD,
     PREDICTED_POCKET_FIELD,
     RANKING_METRICS,
+    RESEARCH_MATERIAL_OPERATIONS,
     RESOLVE_OPERATIONS,
     SEARCH_OPERATIONS,
     collection_capability,
@@ -19,6 +21,63 @@ from operation_registry import (
 )
 
 INVENTORY_AGGREGATION = {'target_translation_layer': {'method': 'source_evidence_inventory_v1'}}
+COMPARISON_REQUEST_CONTRACT = 'evidence_type_comparison_request_v1'
+
+
+def comparison_scope(plan, step):
+    """Input scope of one compare_evidence_types step, from the Plan alone (no execution state).
+
+    Own step of target T = approved research-material ancestor whose only target ref is T; a step naming several
+    targets is joint material, never attributed to either. Condition = everything but the target ref (operation,
+    sources, other refs = disease scope, collection, evidence_query, filters): every compared target must carry the
+    same set of conditions, else the counts would not describe the same search. -> dict with `problems` (empty = valid).
+    """
+    by_id = {s.step_id: s for s in plan.plan_steps}
+    entities = {e.entity_ref: e for e in plan.entities}
+    ancestors, stack = set(), list(step.depends_on)
+    while stack:
+        dep = stack.pop()
+        if dep in by_id and dep not in ancestors:
+            ancestors.add(dep)
+            stack.extend(by_id[dep].depends_on)
+    targets = list(dict.fromkeys(r for r in step.entity_refs if r in entities and entities[r].entity_type == 'target'))
+    diseases = [r for r in step.entity_refs if r in entities and entities[r].entity_type == 'disease']
+    problems = []
+    if len(targets) < 2:
+        problems.append(f'compare_evidence_types needs at least two distinct target entity_refs; got {targets}')
+    own, conditions, joint = {t: [] for t in targets}, {t: set() for t in targets}, []
+    for dep in sorted(ancestors):
+        d = by_id[dep]
+        if d.operation_status != 'approved' or d.operation not in RESEARCH_MATERIAL_OPERATIONS:
+            continue
+        named = [r for r in d.entity_refs if r in entities and entities[r].entity_type == 'target']
+        if len(set(named)) > 1 and set(named) & set(targets):
+            joint.append(dep)
+            continue
+        if len(named) == 1 and named[0] in own:
+            own[named[0]].append(dep)
+            conditions[named[0]].add(json.dumps(dict(
+                operation=d.operation, sources=sorted(d.sources),
+                other_entity_refs=sorted(r for r in d.entity_refs if r != named[0]),
+                collection=d.collection.model_dump(mode='json') if d.collection else None,
+                evidence_query=d.evidence_query.model_dump(mode='json') if d.evidence_query else None,
+                filters=d.filters), sort_keys=True, ensure_ascii=False))
+    missing = [t for t in targets if not own[t]]
+    if missing:
+        problems.append(f'compared targets {missing} have no upstream literature/trial/pair-evidence retrieval of their own '
+                        f'(an ancestor in {sorted(RESEARCH_MATERIAL_OPERATIONS)} naming only that target); '
+                        f'joint steps {joint} name several targets and count for none')
+    distinct = {frozenset(c) for t, c in conditions.items() if own[t]}
+    if len(distinct) > 1:
+        problems.append('compared targets differ in upstream retrieval conditions (operation, sources, disease scope, '
+                        'collection, evidence_query): ' + json.dumps({t: own[t] for t in targets}))
+    shared = sorted(next(iter(distinct))) if len(distinct) == 1 else []
+    scoped_diseases = {r for c in shared for r in json.loads(c)['other_entity_refs']}
+    unscoped = [r for r in diseases if r not in scoped_diseases]
+    if unscoped and not missing:
+        problems.append(f'disease refs {unscoped} of the comparison are not in the compared targets\' upstream retrieval scope')
+    return dict(target_refs=targets, disease_refs=diseases, own_steps=own, joint_steps=joint,
+                shared_conditions=[json.loads(c) for c in shared], problems=problems)
 
 
 def validate_runtime_repair(base, candidate):
@@ -113,6 +172,9 @@ def runtime_findings(plan, human_confirmed_context=None):
                 if missing_refs:
                     issue(f'Exact pair requires upstream {capability} for {missing_refs}',
                           [capability], missing_refs)
+        if s.operation in COMPARISON_REQUEST_OPERATIONS:
+            for problem in comparison_scope(plan, s)['problems']:
+                issue(problem)
         if s.operation in SEARCH_OPERATIONS and not s.entity_refs:
             issue('Search requires explicit entity_refs')
         uses_drug_count = False
@@ -223,6 +285,15 @@ def runtime_contract_prompt():
         'preserves original drug indications and source pointers, and retains missing data as unknown. '
         'ChEMBL protein-component mappings remain separately labelled context, not confirmed single-gene drug binding. '
         'No efficacy/approval/support tier or clinical strength is inferred. No extra aggregation keys are executable. '
+        '\nUse compare_evidence_types only when the original question explicitly asks to compare research evidence '
+        'between two or more named targets. Its entity_refs name at least two distinct target refs (plus, optionally, '
+        'the shared disease ref); sources=[]; no filters, ranking or aggregation. Each compared target needs its own '
+        'upstream retrieval step (' + _english_list(sorted(RESEARCH_MATERIAL_OPERATIONS)) + ') whose only target ref '
+        'is that target, among the comparison step\'s ancestors: one search naming two targets is joint material and '
+        'never counts as evidence of either. Every compared target\'s own retrieval steps must use the same operation, '
+        'sources, other entity_refs (disease scope), collection and evidence_query. The step saves the comparison '
+        'request and its input scope only; classification and counts happen after organization, with no extra '
+        'retrieval, score, weight or threshold. '
         'Other operations use aggregation=null. Analysis steps have sources=[]. '
         'Each step may state collection={"required":true|false,"scope":"bounded"|"complete"|"exact","limit":N,'
         '"required_fields":[native record pointers]}; omitted = the binding default. bounded = first limit native records; '

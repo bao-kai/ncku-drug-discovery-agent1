@@ -130,7 +130,7 @@ OPERATION_SEMANTICS: dict[str, str] = {
     "classify_termination_reasons": "將明確的試驗或計畫終止原因分類為安全性、療效或其他。",
     "compare_association_evidence": "以相同維度並列比較多個 disease-target 關聯證據，不建立未定義的綜合分數。",
     "compare_disease_rates": "比較各疾病已計算的比率，必須使用一致分母定義。",
-    "compare_evidence_types": "比較不同證據類型的分布或貢獻，不把紀錄數直接當 datasource score。",
+    "compare_evidence_types": "僅在原題明確要求比較兩個以上標的之研究證據時使用；各標的須有各自且條件相同的上游擷取。本步只記錄比較要求與輸入範圍，分類與計數由整理階段完成；不額外查詢、不評分，紀錄數不是 datasource score。",
     "compare_pdac_rank": "檢查 PDAC 在已排序疾病中的相對位置，不重新查詢疾病清單。",
     "compare_targets": "依一致比較維度並列多個標的的證據，不把缺失值視為零。",
     "define_coverage_denominators": "在計算覆蓋率前明確定義符合資格的總體、分子與分母。",
@@ -258,6 +258,7 @@ _OPERATION_CONTRACTS: dict[str, dict] = {
     "stratify_target_evidence_layers": {"requires_all": ["disease_target_association", "target_drug_evidence", "tractability_evidence"], "provides": ["stratified_target_evidence"], "requires_aggregation": True, "reserved_outputs": ["target_translation_layer"]},
     "aggregate_category_distribution": {"requires_aggregation": True, "reserved_outputs": ["category_distribution"]},
     "rank_targets": {"requires_any": ["disease_target_association", "target_candidates", "stratified_target_evidence"]},
+    "compare_evidence_types": {"allowed_entity_types": ["disease", "target"]},
 }
 
 
@@ -306,6 +307,7 @@ _EXECUTABLE_BINDINGS: dict[str, dict] = {
     "filter_targets": {"handler": "target_inventory", "sources": []},
     "rank_targets": {"handler": "target_inventory", "sources": []},
     "stratify_target_evidence_layers": {"handler": "target_inventory", "sources": []},
+    "compare_evidence_types": {"handler": "comparison_request", "sources": []},
 }
 
 # Planner grouped-compact catalog: dict order = prompt section order; first matching prefix wins.
@@ -331,6 +333,7 @@ _PLANNER_GROUP_PREFIXES: dict[str, tuple[str, ...]] = {
 # Easily confused operations: the grouped-compact catalog repeats their full meaning.
 _COMPACT_BOUNDARY_OPERATIONS = {
     "aggregate_category_distribution",
+    "compare_evidence_types",
     "discover_targets",
     "filter_phase2_not_pdac_approved",
     "rank_targets",
@@ -445,6 +448,10 @@ RESOLVE_OPERATIONS = operations_with_handler("resolve")
 EXACT_PAIR_OPERATIONS = operations_with_handler("exact_pair")
 PAIR_EVIDENCE_OPERATIONS = operations_with_handler("pair_evidence")
 SEARCH_OPERATIONS = operations_with_handler("text_search")
+# Upstream retrievals a research-evidence comparison may attribute per target: their rows can carry a study citation
+# (Europe PMC / ClinicalTrials.gov records, Open Targets evidence rows with literature).
+RESEARCH_MATERIAL_OPERATIONS = SEARCH_OPERATIONS | PAIR_EVIDENCE_OPERATIONS
+COMPARISON_REQUEST_OPERATIONS = operations_with_handler("comparison_request")
 # Operations whose ChEMBL binding accepts chembl_query (extra on-demand record kinds, plan_execution._chembl_on_demand).
 CHEMBL_QUERY_OPERATIONS = {"retrieve_target_drugs"} & operations_with_source("chembl")
 
@@ -595,6 +602,11 @@ def _collection_capability(operation: str, source: str | None) -> CollectionCapa
             max_limit=TEXT_SEARCH_PAGE_SIZE, page_size=TEXT_SEARCH_PAGE_SIZE, fields=list(fields),
             default_fields=default,
             limitation="First native page of up to 20 records with total and continuation; no executor pagination.")
+    if handler == "comparison_request":
+        return CollectionCapability(
+            scopes=["exact"], default_scope="exact",
+            limitation="Comparison request over the named targets' own upstream steps; no source call, no records "
+                       "of its own; classification and counts belong to the organizer.")
     if handler == "target_inventory":
         return CollectionCapability(
             scopes=["bounded", "complete"], default_scope="bounded",

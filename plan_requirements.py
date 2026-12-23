@@ -7,7 +7,7 @@ import unicodedata
 from typing import Literal
 
 from operation_registry import (
-    EXECUTABLE_SOURCES, OPERATION_TABLE, POCKET_EVIDENCE_FIELD, PREDICTED_POCKET_FIELD, collection_capability,
+    COMPARISON_REQUEST_OPERATIONS, EXECUTABLE_SOURCES, OPERATION_TABLE, POCKET_EVIDENCE_FIELD, PREDICTED_POCKET_FIELD, collection_capability,
     operations_with_handler,
 )
 
@@ -54,7 +54,12 @@ _EXPLICIT_VARIANT = re.compile(
 )
 _COMPARE = re.compile(r'(?:比較\s*|\bcompare\s+)' + _NAME
                       + r'\s*(?:和|與|\band\b|\bvs\.?\s*)\s*' + _NAME, re.I)
-_CONDITIONED_TARGETS = re.compile(r'抑制\s*' + _NAME + r'\s*(?:或|和|與)\s*' + _NAME, re.I)
+# Comparison verb + research-evidence noun in one clause (no clause boundary between them), either order.
+_EVIDENCE_NOUN = r'(?:研究證據|研究|證據|文獻|research|evidence|stud(?:y|ies)|literature|publications?)'
+_COMPARE_VERB = r'(?:比較|對比|\bcompar(?:e|ing|ison)\b|\bversus\b|\bvs\.?)'
+_EVIDENCE_COMPARISON = re.compile(
+    _COMPARE_VERB + r'[^;；!?。！？]*?' + _EVIDENCE_NOUN + '|' + _EVIDENCE_NOUN + r'[^;；!?。！？]*?' + _COMPARE_VERB, re.I)
+_CONDITIONED_TARGETS =re.compile(r'抑制\s*' + _NAME + r'\s*(?:或|和|與)\s*' + _NAME, re.I)
 _CLAUSE_BOUNDARY = re.compile(r'[;；!?。！？]|\.(?=\s|$)')
 _UNCLEAR_REQUEST = re.compile(
     r'["“”‘’「」『』]|\b(?:if|unless|whether|never|not|without|except|exclude|avoid|skip|only if)\b|'
@@ -345,6 +350,17 @@ def assess_plan_requirements(plan, clarification=None, confirmed=None):
             f'Missing explicit comparison subjects in retrieval: {missing}' if missing else 'Both subjects reach an executable consumer.',
             'Preserve both original comparison subjects in their retrieval branches.',
         ))
+    comparisons = [s for s in steps if s.operation in COMPARISON_REQUEST_OPERATIONS]
+    if comparisons:
+        request = _EVIDENCE_COMPARISON.search(question)
+        checks.append(Requirement(
+            'evidence_comparison_request', request.group() if request else plan.original_question,
+            # Conditional or quoted framing: scope of the request undetermined -> review, not covered.
+            'violated' if request is None else 'uncertain' if _UNCLEAR_REQUEST.search(question) else 'covered',
+            'The question explicitly asks to compare research evidence.' if request else
+            'compare_evidence_types is used, but the question does not ask to compare research evidence.',
+            'Remove compare_evidence_types; keep the per-target retrievals the question asks for.',
+            comparisons[0].operation, comparisons[0].step_id))
     molecular = _ISOFORM.search(question)
     molecular_request = re.compile(r'^\s*(?:查找|搜尋|列出|比較|查詢|find\b|search\b|list\b|compare\b|retrieve\b|show\b)', re.I)
     if molecular and not _affirmative(question, molecular, molecular_request):

@@ -4,10 +4,11 @@ import json
 
 import pytest
 
-import execution_organization
 from evidence_models import resolve_json_pointer
 from execution_coverage import EditedCopyError, native_pages
-from execution_organization import prepare_execution
+from execution_organization import prepare_execution, verify_execution_preparation
+from agent2_material import Agent2MaterialReader
+from test_run_layout import manifest_run
 import test_chembl_query_execution as cq
 import test_pair_evidence as pe
 from test_pair_evidence import CHILD, DISEASE, TARGET
@@ -246,48 +247,245 @@ def test_edited_chembl_copy_is_detected(monkeypatch, edit):
         native_pages(report)
 
 
-# --- Handoff to prepare_execution (this test's monkeypatch only) ---------------------------------------------------
+# --- prepare_execution: verified pages are the Organizer records ----------------------------------------------------
 
-def _wire(monkeypatch, report):
-    """Integration as proposed for prepare_execution: verified pages replace _native_rows for their calls."""
-    pages = native_pages(report)
-    original = execution_organization._native_rows
-    monkeypatch.setattr(execution_organization, '_native_rows', lambda call: (
-        (pages[call['call_id']] or {}).get('native') if call['call_id'] in pages else original(call)))
-    return pages
+PAIR_IDENTITY = {'material_kind', 'subject_ref', 'record_id', 'evidence_id', 'datasource_id', 'datatype_id', 'target_id',
+                 'requested_disease_id', 'row_disease_id', 'relation_request', 'relation', 'relation_basis'}
 
 
-def test_handoff_feeds_only_verified_used_rows_to_the_organizer(monkeypatch):
+def by_call(preparation):
+    records = {}
+    for record in preparation.source_records:
+        records.setdefault(record.execution_origin['call_id'], []).append(record)
+    return records
+
+
+def coverage(preparation, kind):
+    return [c for c in preparation.query_context['execution_coverage'] if c['material_kind'] == kind]
+
+
+def assert_page_records(preparation, report, pages):
+    """Every verified page = exactly its rows as records: pointer, native record ID, raw row, identity copy."""
+    records, identities = by_call(preparation), preparation.query_context['native_record_identities']
+    calls = {c['call_id']: c for c in report['calls']}
+    for ref, page in pages.items():
+        rows = records.get(ref, [])
+        if page is None:
+            assert rows == []
+            continue
+        assert [r.execution_origin['json_pointer'] for r in rows] == [r['json_pointer'] for r in page['records']]
+        assert [r.record_id for r in rows] == [r['record_id'] for r in page['records']]
+        for record, row in zip(rows, page['records']):
+            assert record.raw_record == resolve_json_pointer(calls[ref]['raw_response'], row['json_pointer'])
+            assert identities[record.snapshot_id] == dict(
+                material_kind=page['material_kind'], subject_ref=page['subject_ref'],
+                **{k: v for k, v in row.items() if k != 'json_pointer'})
+
+
+def test_bounded_pair_evidence_prepares_only_used_rows(monkeypatch):
     report = pe.run(monkeypatch, pe.pair_plan({'scope': 'bounded', 'limit': 3}), pe.server(pe.evidence(10), calls=[]),
                     page_size=2)
-    pages = _wire(monkeypatch, report)
     preparation = prepare_execution(report)  # verify_execution_preparation included
-    by_call = {}
-    for record in preparation.source_records:
-        by_call.setdefault(record.execution_origin['call_id'], []).append(record)
-    for call in ev_calls(report):
-        records = by_call[call['call_id']]
-        assert [r.execution_origin['json_pointer'] for r in records] == [
-            r['json_pointer'] for r in pages[call['call_id']]['records']]
-        assert [r.record_id for r in records] == [r['record_id'] for r in pages[call['call_id']]['records']]
-    coverage = [c for c in preparation.query_context['execution_coverage'] if c['material_kind'] == 'pair_evidence']
-    assert [(c['state'], c['returned_count'], c['total_count']) for c in coverage] == [('partial', 2, 10),
-                                                                                        ('partial', 1, 10)]
-    assert all(c['snapshot_ids'] for c in coverage)
+    assert_page_records(preparation, report, native_pages(report))
+    assert [r.record_id for c in ev_calls(report) for r in by_call(preparation)[c['call_id']]] == [
+        'chembl-0', 'chembl-1', 'chembl-2']
+    assert [(c['state'], c['returned_count'], c['total_count']) for c in coverage(preparation, 'pair_evidence')] == [
+        ('partial', 2, 10), ('partial', 1, 10)]
+    assert all(c['snapshot_ids'] for c in coverage(preparation, 'pair_evidence'))
+    collections = [c for c in preparation.source_collections if c['datasource_id'] in {
+        c['call_id'] for c in ev_calls(report)}]
+    assert [(c['fetched_evidence_count'], c['total_evidence_count'], c['truncated']) for c in collections] == [
+        (2, 10, True), (1, 10, True)]
 
 
-def test_handoff_chembl_pages_reach_the_organizer(monkeypatch):
-    report = cq.run(monkeypatch, cq.query_plan(['activities', 'assays', 'drug_indications']), cq.chembl_server([]))
-    pages = _wire(monkeypatch, report)
+def test_complete_pair_evidence_prepares_every_row_with_identity(monkeypatch):
+    report = pe.run(monkeypatch, pe.pair_plan({'scope': 'complete'}), pe.server(pe.evidence(5), calls=[]), page_size=2)
     preparation = prepare_execution(report)
-    ref = on_demand(report)['activities']['source_ref']
-    records = [r for r in preparation.source_records if r.execution_origin['call_id'] == ref]
-    assert [r.execution_origin['json_pointer'] for r in records] == ['/activities/0', '/activities/1']
-    # Current record_id fallback reads molecule_chembl_id; the native identity is in pages[...]['records'].
-    assert [r['record_id'] for r in pages[ref]['records']] == ['1', '2']
-    (collection,) = [c for c in preparation.source_collections if c['datasource_id'] == ref]
+    assert_page_records(preparation, report, native_pages(report))
+    identities = preparation.query_context['native_record_identities']
+    pair = [identities[r.snapshot_id] for c in ev_calls(report) for r in by_call(preparation)[c['call_id']]]
+    assert len(pair) == 5 and all(set(i) == PAIR_IDENTITY for i in pair)
+    assert {c['state'] for c in coverage(preparation, 'pair_evidence')} == {'collected'}
+    # Native target ID groups pair evidence with the target's other Open Targets material.
+    assert {preparation.query_context['native_target_scopes'][r.snapshot_id]
+            for c in ev_calls(report) for r in by_call(preparation)[c['call_id']]} == {TARGET}
+
+
+def test_failed_pair_page_prepares_nothing_and_keeps_fetched_rows_partial(monkeypatch):
+    report = pe.run(monkeypatch, pe.pair_plan({'scope': 'complete'}, {'datasource_ids': ['chembl', 'eva']}),
+                    pe.server(pe.evidence(5) + pe.evidence(2, 'eva'), calls=[], fail_on=1), page_size=2)
+    preparation = prepare_execution(report)
+    fetched, failed = ev_calls(report)
+    assert_page_records(preparation, report, native_pages(report))
+    assert failed['call_id'] not in by_call(preparation) and len(by_call(preparation)[fetched['call_id']]) == 2
+    states = {c['call_id']: c['state'] for c in coverage(preparation, 'pair_evidence')}
+    assert states == {fetched['call_id']: 'partial', failed['call_id']: 'source_error'}
+
+
+def test_invalid_pair_page_keeps_its_validated_prefix_only(monkeypatch):
+    bad = lambda page: [page[0], {**page[1], 'target': {'id': 'ENSG_OTHER'}}]
+    report = pe.run(monkeypatch, pe.pair_plan({'scope': 'complete'}), pe.server(pe.evidence(5), calls=[], mutate=(0, bad)),
+                    page_size=2)
+    preparation = prepare_execution(report)
+    (call,) = ev_calls(report)
+    assert [r.record_id for r in by_call(preparation)[call['call_id']]] == ['chembl-0']
+    assert 'ENSG_OTHER' not in json.dumps([r.raw_record for r in preparation.source_records])
+
+
+def test_indirect_and_undetermined_rows_keep_their_relation_in_the_preparation(monkeypatch):
+    rows = pe.evidence(1, 'eva') + pe.evidence(1, 'eva', disease=CHILD, prefix='child') + pe.evidence(
+        1, 'eva', disease=None, prefix='nodisease')
+    report = pe.run(monkeypatch, pe.pair_plan({'scope': 'complete'}, {'datasource_ids': ['eva'],
+                                                                      'relation': 'direct_and_indirect'}),
+                    pe.server(rows, calls=[]))
+    preparation = prepare_execution(report)
+    identities = preparation.query_context['native_record_identities']
+    (call,) = ev_calls(report)
+    assert [(r.record_id, identities[r.snapshot_id]['requested_disease_id'], identities[r.snapshot_id]['row_disease_id'],
+             identities[r.snapshot_id]['relation']) for r in by_call(preparation)[call['call_id']]] == [
+        ('eva-0', DISEASE, DISEASE, 'direct'), ('child-0', DISEASE, CHILD, 'indirect'),
+        ('nodisease-0', DISEASE, None, 'undetermined')]
+
+
+def test_chembl_records_use_the_native_identity_field_including_zero(monkeypatch):
+    activities = [cq.activity(0), cq.activity(2, 'CHEMBL11', 'CHEMBL101')]
+    report = cq.run(monkeypatch, cq.query_plan(['activities', 'assays', 'drug_indications']),
+                    cq.chembl_server([], activities=activities))
+    preparation = prepare_execution(report)
+    pages = native_pages(report)
+    assert_page_records(preparation, report, pages)
+    records, identities = by_call(preparation), preparation.query_context['native_record_identities']
+    entries = on_demand(report)
+    act, assays, ind = (records[entries[k]['source_ref']] for k in ('activities', 'assays', 'drug_indications'))
+    assert [r.record_id for r in act] == ['0', '2']  # never molecule_chembl_id, also for activity_id 0
+    assert identities[act[0].snapshot_id] == dict(
+        material_kind='chembl_activities', subject_ref='call:' + entries['activities']['source_ref'], record_id='0',
+        identity_field='activity_id', activity_id=0, molecule_chembl_id='CHEMBL10', target_chembl_id='CHEMBL5',
+        assay_chembl_id='CHEMBL100')
+    assert [r.record_id for r in assays] == ['CHEMBL100', 'CHEMBL101'] and [r.record_id for r in ind] == ['7']
+    assert identities[ind[0].snapshot_id]['identity_field'] == 'drugind_id'
+    (collection,) = [c for c in preparation.source_collections if c['datasource_id'] == entries['activities']['source_ref']]
     assert (collection['total_evidence_count'], collection['fetched_evidence_count'], collection['truncated']) == (
         45, 2, True)
+    assert [(c['state'], c['returned_count']) for c in coverage(preparation, 'chembl_activities')] == [('partial', 2)]
+    # Mechanism records keep the existing (non-verified-page) path and get no identity copy.
+    mechanisms = [r for r in preparation.source_records if r.execution_origin['json_pointer'].startswith('/mechanisms/')]
+    assert mechanisms and not set(identities) & {r.snapshot_id for r in mechanisms}
+
+
+def test_chembl_page_outside_requested_ids_prepares_nothing(monkeypatch):
+    foreign = {'drug_indications': [{'drugind_id': 8, 'molecule_chembl_id': 'CHEMBL999'}], 'page_meta': cq.meta(1)}
+    report = cq.run(monkeypatch, cq.query_plan(['drug_indications']),
+                    cq.chembl_server([], overrides={'drug_indication.json': foreign}))
+    preparation = prepare_execution(report)
+    ref = on_demand(report, 'partial_result')['drug_indications']['source_ref']
+    assert ref not in by_call(preparation)
+    assert [c['state'] for c in coverage(preparation, 'chembl_drug_indications')] == ['source_error']
+
+
+def test_chembl_transport_failure_prepares_fetched_kinds_only(monkeypatch):
+    report = cq.run(monkeypatch, cq.query_plan(['activities', 'assays', 'drug_indications']),
+                    cq.chembl_server([], fail='assay.json'))
+    preparation = prepare_execution(report)
+    entries = on_demand(report, 'partial_result')
+    assert [r.record_id for r in by_call(preparation)[entries['activities']['source_ref']]] == ['1', '2']
+    assert entries['assays']['failed_call_id'] not in by_call(preparation)
+    assert any('partial' in w for c in preparation.source_collections for w in c['collection_warnings']
+               if c['datasource_id'] == entries['activities']['source_ref'])
+
+
+def _pair_and_preparation(monkeypatch):
+    rows = pe.evidence(1, 'eva') + pe.evidence(1, 'eva', disease=CHILD, prefix='child')
+    report = saved(pe.run(monkeypatch, pe.pair_plan({'scope': 'complete'}, {'datasource_ids': ['eva'],
+                                                                            'relation': 'direct_and_indirect'}),
+                          pe.server(rows, calls=[])))
+    return report, prepare_execution(report)
+
+
+def _evidence_record(report, preparation, index):
+    return by_call(preparation)[ev_calls(report)[0]['call_id']][index]
+
+
+@pytest.mark.parametrize('edit', [
+    lambda r, p: p.query_context['native_record_identities'][_evidence_record(r, p, 1).snapshot_id].update(
+        relation='direct'),                                                          # indirect relabelled direct
+    lambda r, p: p.query_context['native_record_identities'][_evidence_record(r, p, 1).snapshot_id].update(
+        row_disease_id=DISEASE),
+    lambda r, p: p.query_context['native_record_identities'].pop(_evidence_record(r, p, 0).snapshot_id),
+    lambda r, p: setattr(_evidence_record(r, p, 0), 'record_id', 'other'),
+    lambda r, p: p.source_records.remove(_evidence_record(r, p, 1)),                 # verified row dropped
+])
+def test_reverification_rejects_edited_identity_or_records(monkeypatch, edit):
+    report, preparation = _pair_and_preparation(monkeypatch)
+    edit(report, preparation)
+    with pytest.raises(ValueError):
+        verify_execution_preparation(preparation, report)
+
+
+def test_prepare_refuses_an_edited_step_copy(monkeypatch):
+    report, _ = _pair_and_preparation(monkeypatch)
+    ev_result(report)['pair_evidence'][1]['relation'] = 'direct'
+    with pytest.raises(EditedCopyError):
+        prepare_execution(report)
+
+
+# --- Saved run -> Agent2MaterialReader ---------------------------------------------------------------------------
+
+def test_agent2_reader_delivers_traceable_pair_evidence_with_relation(monkeypatch, tmp_path):
+    report, _ = _pair_and_preparation(monkeypatch)
+    reader = Agent2MaterialReader(manifest_run(report, tmp_path / 'run'))
+    view = reader.select(target_id=TARGET)
+    saved_execution = json.loads((tmp_path / 'run' / 'execution.json').read_text(encoding='utf-8'))
+    calls = {c['call_id']: c for c in saved_execution['calls']}
+    ref = ev_calls(report)[0]['call_id']
+    evidence = {sid: m for sid, m in view['materials'].items() if view['references'][sid]['call_id'] == ref}
+    assert [(m['native_identity']['record_id'], m['native_identity']['row_disease_id'], m['native_identity']['relation'])
+            for m in evidence.values()] == [('eva-0', DISEASE, 'direct'), ('child-0', CHILD, 'indirect')]
+    for sid, material in evidence.items():
+        reference = view['references'][sid]
+        assert reference['native_identity'] == material['native_identity']
+        assert material['raw_record'] == resolve_json_pointer(calls[ref]['raw_response'], reference['native_pointer'])
+        assert material['native_identity']['requested_disease_id'] == DISEASE
+    (entry,) = [c for c in view['context']['collections'] if c['datasource_id'] == ref]
+    assert (entry['fetched_evidence_count'], entry['total_evidence_count'], entry['truncated']) == (2, 2, False)
+    # Records outside verified pages carry no identity copy.
+    assert all('native_identity' not in m for sid, m in view['materials'].items()
+               if view['references'][sid]['call_id'] != ref)
+
+
+def test_agent2_reader_delivers_bounded_scope_only(monkeypatch, tmp_path):
+    report = saved(pe.run(monkeypatch, pe.pair_plan({'scope': 'bounded', 'limit': 3}),
+                          pe.server(pe.evidence(10), calls=[]), page_size=2))
+    view = Agent2MaterialReader(manifest_run(report, tmp_path / 'run')).select(target_id=TARGET)
+    refs = {c['call_id'] for c in ev_calls(report)}
+    ids = [m['native_identity']['record_id'] for sid, m in view['materials'].items()
+           if view['references'][sid]['call_id'] in refs]
+    assert ids == ['chembl-0', 'chembl-1', 'chembl-2']
+    assert [c['truncated'] for c in view['context']['collections'] if c['datasource_id'] in refs] == [True, True]
+
+
+def test_agent2_reader_delivers_chembl_native_ids(monkeypatch, tmp_path):
+    report = saved(cq.run(monkeypatch, cq.query_plan(['activities', 'assays', 'drug_indications']),
+                          cq.chembl_server([], activities=[cq.activity(0), cq.activity(2, 'CHEMBL11', 'CHEMBL101')])))
+    view = Agent2MaterialReader(manifest_run(report, tmp_path / 'run')).select(source='chembl')
+    found = sorted((m['native_identity']['material_kind'], m['native_identity']['record_id'])
+                   for m in view['materials'].values() if 'native_identity' in m)
+    assert found == [('chembl_activities', '0'), ('chembl_activities', '2'), ('chembl_assays', 'CHEMBL100'),
+                     ('chembl_assays', 'CHEMBL101'), ('chembl_drug_indications', '7')]
+
+
+def test_agent2_reader_rejects_a_saved_identity_edit(monkeypatch, tmp_path):
+    report, _ = _pair_and_preparation(monkeypatch)
+    summary = manifest_run(report, tmp_path / 'run')
+    path = tmp_path / 'run' / 'organization.1.preparation.json'
+    data = json.loads(path.read_text(encoding='utf-8'))
+    for identity in data['query_context']['native_record_identities'].values():
+        identity['relation'] = 'direct'
+    # Bypass write-once for the test: the sealed file is edited after the run was committed.
+    path.chmod(0o644)
+    path.write_text(json.dumps(data), encoding='utf-8')
+    with pytest.raises(ValueError):
+        Agent2MaterialReader(summary)
 
 
 def test_missing_mapping_does_not_require_a_mechanism_call(monkeypatch):

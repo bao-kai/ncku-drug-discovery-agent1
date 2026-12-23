@@ -24,16 +24,16 @@ class Requirement:
     origin: str = 'original_question'
 
 
+_NUMBER = r'[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?'
 _ASSOCIATION = re.compile(
-    r'(?:關聯分數|association score)\s*(>=|<=|!=|==|>|<|=|≥|≧|≤|≠|'
-    r'嚴格大於|大於或等於|大於等於|大於|小於|至少|at least|greater than or equal(?: to)?|greater than|less than)\s*'
-    r'([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)'
-    r'(?![\d.eE%％])', re.I,
+    r'(?:關聯分數|association score)\s*(?:(>=|<=|!=|==|>|<|=|≥|≧|≤|≠|'
+    r'嚴格大於|大於或等於|大於等於|大於|小於|至少|不低於|at least|greater than or equal(?: to)?|greater than|less than)\s*'
+    rf'({_NUMBER})(?![\d.eE%％])|({_NUMBER})\s*(以上))', re.I,
 )
 # Stated association operator (casefolded) -> executable filter operator; any other stays unsupported, never coerced.
 _THRESHOLD_OPERATORS = {
     **dict.fromkeys(('>', '嚴格大於', '大於', 'greater than'), 'gt'),
-    **dict.fromkeys(('>=', '≥', '≧', '大於或等於', '大於等於', '至少', 'at least',
+    **dict.fromkeys(('>=', '≥', '≧', '大於或等於', '大於等於', '至少', '不低於', '以上', 'at least',
                      'greater than or equal', 'greater than or equal to'), 'gte'),
 }
 _POCKET = re.compile(r'小分子結合口袋|small[- ]molecule binding pocket', re.I)
@@ -125,7 +125,7 @@ def _filter_requirements(question, clarification, steps, ancestors, diseases):
         return [Requirement('filter_logic', span, 'uncertain',
                             'A threshold or pocket mention alone does not establish an inclusion filter.')]
     # The stated operator itself ("greater than or equal to", 大於或等於) is not a disjunction.
-    logic_clause = clause.replace(thresholds[0][1], ' ') if thresholds else clause
+    logic_clause = clause.replace(thresholds[0].group(), ' ', 1) if thresholds else clause
     if len(thresholds) > 1 or _BOOLEAN_UNCLEAR.search(logic_clause) or (
         thresholds and len(_OTHER_THRESHOLD.findall(clause)) > 1
     ) or (pocket and _request_clause(question, pocket) != clause):
@@ -160,10 +160,10 @@ def _filter_requirements(question, clarification, steps, ancestors, diseases):
     expected = []
     if thresholds:
         threshold = thresholds[0]
-        operator = _THRESHOLD_OPERATORS.get(threshold[1].casefold())
+        operator = _THRESHOLD_OPERATORS.get((threshold[1] or threshold[4]).casefold())
         if operator:
             expected.append(('association_threshold', threshold.group(),
-                             ('overall_association_score', operator, Decimal(threshold[2])), 'original_question'))
+                             ('overall_association_score', operator, Decimal(threshold[2] or threshold[3])), 'original_question'))
         else:
             return [Requirement('association_threshold', threshold.group(), 'unsupported',
                                 'Association filtering implements strict gt (>) and inclusive gte (>=) only.',

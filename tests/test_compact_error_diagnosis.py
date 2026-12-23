@@ -92,9 +92,15 @@ def test_organization_failure_selects_steps_using_saved_group_provenance(tmp_pat
     assert 'DO_NOT_SEND' not in json.dumps(material)
 
 
+def commit(run, status, **extra):
+    """What a fake _run_query leaves: one committed layout 1.1 manifest."""
+    run.commit({**dict(schema_version='1.1', run_id='run-a', question='SYNTHETIC_A', status=status,
+                       elapsed_seconds=0.0, stages={}, files={}, material=None, working={}), **extra})
+
+
 @pytest.mark.parametrize('status',['references_validated','no_material'])
 def test_success_does_not_diagnose(monkeypatch,tmp_path,status):
-    monkeypatch.setattr(workflow,'_run_query',lambda *a,**k: {'status':status})
+    monkeypatch.setattr(workflow,'_run_query',lambda run,*a,**k: commit(run,status))
     def forbidden(*a,**k):raise AssertionError('success must not diagnose')
     monkeypatch.setattr(workflow,'diagnose_failure',forbidden)
     result=workflow.run_query('q',object(),tmp_path)
@@ -102,12 +108,12 @@ def test_success_does_not_diagnose(monkeypatch,tmp_path,status):
 
 
 def test_diagnosis_failure_preserves_original_status_and_only_calls_once(monkeypatch,tmp_path):
-    s=failed_run(tmp_path/'run')
-    # Build artifacts inside the workflow, as an empty output directory is required.
-    original=tmp_path/'run'/'execution.json'
-    saved=original.read_bytes(); original.unlink()
-    def run(*a,**k):
-        original.write_bytes(saved);write(tmp_path/'run'/'summary.json',s);return s
+    failed_run(tmp_path/'source')
+    saved=(tmp_path/'source'/'execution.json').read_text(encoding='utf-8')
+    def run(r,*a,**k):
+        r.seal('execution.json',saved)
+        commit(r,'blocked_at_execution',files=dict(execution='execution.json'),
+               material=dict(execution='execution.json',preparation=None))
     monkeypatch.setattr(workflow,'_run_query',run)
     calls=[]
     def fail(*args):calls.append(1);raise TimeoutError('diagnostic failure')
@@ -115,18 +121,51 @@ def test_diagnosis_failure_preserves_original_status_and_only_calls_once(monkeyp
     result=workflow.run_query('q',object(),tmp_path/'run')
     assert result['status']=='blocked_at_execution'
     assert result['diagnosis']['status']=='diagnosis_failed'
-    assert calls==[1] and original.read_bytes()==saved
+    assert run_records.read(tmp_path/'run'/'summary.json')['diagnosis']['status']=='diagnosis_failed'
+    assert calls==[1] and (tmp_path/'run'/'execution.json').read_text(encoding='utf-8')==saved
 
 
 def test_workflow_exception_identity_preserved_on_failed_diagnosis(monkeypatch,tmp_path):
     original=RuntimeError('original source failure')
-    def run(*a,**k):write(tmp_path/'summary.json',summary());raise original
+    def run(r,*a,**k):commit(r,'running');raise original
     monkeypatch.setattr(workflow,'_run_query',run)
     def fail(*a):raise ValueError('diagnostic parse failure')
     monkeypatch.setattr(workflow,'diagnose_failure',fail)
     with pytest.raises(RuntimeError) as caught:workflow.run_query('q',object(),tmp_path)
     assert caught.value is original
-    assert run_records.read(tmp_path/'summary.json')['original_error']['type']=='RuntimeError'
+    saved=run_records.read(tmp_path/'summary.json')
+    assert saved['original_error']['type']=='RuntimeError' and saved['status']=='workflow_error'
+
+
+def test_exception_before_the_first_commit_leaves_no_run_and_no_diagnosis(monkeypatch,tmp_path):
+    def run(*a,**k):raise RuntimeError('before any commit')
+    monkeypatch.setattr(workflow,'_run_query',run)
+    monkeypatch.setattr(workflow,'diagnose_failure',lambda *a:pytest.fail('no run to diagnose'))
+    with pytest.raises(RuntimeError,match='before any commit'):workflow.run_query('q',object(),tmp_path)
+    assert list(tmp_path.iterdir())==[]
+
+
+def test_layout_1_1_diagnosis_reads_the_files_its_manifest_names(tmp_path):
+    # Attempt 2 failed (working); attempt 1 and a stray legacy-named organization.json must not be read.
+    s=failed_run(tmp_path)
+    execution=run_records.read(tmp_path/'execution.json')
+    execution['steps'][0]['status']='success';execution['calls'][0]['status']='success'
+    write(tmp_path/'execution.json',execution)
+    failed=dict(groups=[dict(group_id='g',result=dict(status='invalid_response',error={'message':'invalid reference'}),
+        verification=dict(status='passed'))])
+    write(tmp_path/'organization.2.json',failed)
+    write(tmp_path/'organization.2.preparation.json',dict(groups=[dict(group_id='g',snapshot_ids=['r'])],
+        source_records=[dict(snapshot_id='r',execution_origin={'call_id':'c1'})]))
+    for decoy in ('organization.json','organization.1.json'):
+        write(tmp_path/decoy,dict(groups=[dict(group_id='decoy',result=dict(status='api_error'),verification={})]))
+    manifest=dict(s,schema_version='1.1',status='workflow_error',files=dict(execution='execution.json',
+        organization='organization.1.json'),material=None,working=dict(organization='organization.2.json'))
+    assert diagnosis.run_files(manifest)['organization']=='organization.2.json'
+    material,refs=diagnosis.build_materials(manifest,tmp_path)
+    assert [e['origin'] for e in material['known_errors'] if 'group_id' in e]==['organization.2.json#/groups/0/result']
+    assert material['tool_parameters'][0]['call_id']=='c1'  # via organization.2.preparation.json provenance
+    assert {r['path'] for r in refs}=={'execution.json','organization.2.json','organization.2.preparation.json'}
+    assert diagnosis.run_files({**s,'files':{}})==diagnosis.LEGACY_FILES  # legacy summary: fixed names
 
 
 def emit_proposal(directory,limit):

@@ -9,7 +9,8 @@ from pydantic import ValidationError
 
 from execution_organization import prepare_execution
 from run_layout import MANIFEST, RunDirectory
-from stage_artifacts import ArtifactVersionError, RunManifest, check_manifest, run_file_name, save_summary
+from stage_artifacts import ArtifactVersionError, RunManifest, check_manifest, run_file_name
+from legacy_summary import write_legacy_summary
 from test_execution_organization import execution
 
 
@@ -119,7 +120,7 @@ def test_create_refuses_a_used_directory(tmp_path):
 
 
 def test_open_reads_only_a_manifest(tmp_path):
-    save_summary(dict(schema_version='1.0', run_id='r', question='Q', status='running', output_dir=str(tmp_path),
+    write_legacy_summary(dict(schema_version='1.0', run_id='r', question='Q', status='running', output_dir=str(tmp_path),
                       elapsed_seconds=0.0, stages={}), tmp_path / MANIFEST)
     with pytest.raises(ArtifactVersionError):
         RunDirectory.open(tmp_path)

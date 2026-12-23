@@ -82,6 +82,16 @@ python agent.py run-query --question "List targets associated with asthma." --ou
 This command calls NVIDIA NIM and the sources selected by the Plan. The local
 output directory receives the Plan, retrieval and organization records. To
 run the offline regression suite, follow [Tests](#tests).
+
+`--output-dir` must be new or empty: it becomes a run directory (layout 1.1).
+Files are written once; `summary.json` (the run manifest, Agent 2's entry point)
+is replaced atomically and names the effective files, so a stopped run keeps its
+last committed state. Re-organize a run as a new organizer attempt with
+`python agent.py organize-evidence --run outputs/asthma`; execute a saved Plan
+into a new run with `python agent.py execute-plan --plan PLAN.json --run DIR [--organize]`.
+Runs written before layout 1.1 and bare files keep the in-place forms
+`organize-evidence --execution DIR/execution.json --output DIR/organization.json`
+and `execute-plan --plan PLAN.json --output FILE [--organize]`.
 Replay fixtures live in `tests/fixtures/`.
 
 Organizer uses NVIDIA-hosted `nvidia/nemotron-3.5-lightning-30b-a3b` with

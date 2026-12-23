@@ -444,11 +444,14 @@ def parse_args() -> argparse.Namespace:
         "execute-plan", help="Execute a saved QueryManifestV2 using deterministic source bindings"
     )
     execute_plan.add_argument("--plan", required=True)
-    execute_plan.add_argument("--output", required=True)
+    execute_target = execute_plan.add_mutually_exclusive_group(required=True)
+    execute_target.add_argument("--run", help="New empty run directory: execution (and organization) as a layout 1.1 run")
+    execute_target.add_argument("--output", help="Bare execution file; --organize writes legacy files beside it")
     execute_plan.add_argument("--organize", action="store_true", help="Organize collected source material with hosted NIM")
     organize = subparsers.add_parser("organize-evidence", help="Organize a saved V2 execution without re-fetching tools")
-    organize.add_argument("--execution", required=True)
-    organize.add_argument("--output", required=True)
+    organize.add_argument("--run", help="Layout 1.1 run directory: a new organizer attempt on its base execution")
+    organize.add_argument("--execution", help="Bare execution file (with --output): legacy in-place organization files")
+    organize.add_argument("--output")
     run_query = subparsers.add_parser("run-query", help="Hosted NIM natural language -> executable Plan -> tools -> organization and one-round follow-up")
     run_query.add_argument("--question", required=True)
     run_query.add_argument("--output-dir", required=True)
@@ -456,18 +459,28 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def _organize_execution_with_nim(execution, output_path, execution_path):
+def _organize_with_nim(organize, location):
+    """organize(client) -> organization report; `location` = where it was written, for the console."""
     import os
-    from execution_organization import organize_execution
     from model_roles import nim_client
     key = os.getenv('NVIDIA_API_KEY', '').strip()
     if not key:
         raise ValueError('Set NVIDIA_API_KEY in the project .env')
     with nim_client(('organizer',), key) as client:
-        result = organize_execution(execution, client, output_path, execution_path=execution_path)
-    console.print(f"Organization: {result['status']}; {len(result['groups'])} groups; {output_path}")
+        result = organize(client)
+    console.print(f"Organization: {result['status']}; {len(result['groups'])} groups; {location}")
     if result['status'] not in {'references_validated', 'no_material'}:
         raise SystemExit(1)
+
+
+def _open_run(directory):
+    from run_layout import RunDirectory
+    from stage_artifacts import ArtifactVersionError
+    try:
+        return RunDirectory.open(directory)
+    except ArtifactVersionError as exc:
+        raise ValueError(f'{exc}. A legacy run is re-organized in place with --execution DIR/execution.json --output '
+                         'DIR/organization.json') from exc
 
 
 def main() -> None:
@@ -491,26 +504,47 @@ def main() -> None:
             raise SystemExit(1)
         return
     if args.command == "organize-evidence":
+        from execution_organization import organize_execution
+        if args.run is not None:
+            if args.execution is not None or args.output is not None:
+                raise ValueError("organize-evidence takes --run DIR, or --execution FILE --output FILE")
+            run = _open_run(args.run)
+            _organize_with_nim(lambda client: organize_execution(run, client), run.directory / 'summary.json')
+            return
+        if args.execution is None or args.output is None:
+            raise ValueError("organize-evidence takes --run DIR, or --execution FILE --output FILE")
         if Path(args.execution).resolve() == Path(args.output).resolve():
             raise ValueError("Execution and organization report must use different files")
         from stage_artifacts import load_execution
         execution = load_execution(args.execution).document()
-        _organize_execution_with_nim(execution, args.output, args.execution)
+        _organize_with_nim(lambda client: organize_execution(execution, client, args.output,
+                                                             execution_path=args.execution), args.output)
         return
     if args.command == "execute-plan":
-        from plan_execution import PlanExecutor
         from schemas import QueryManifestV2
-        if Path(args.plan).resolve() == Path(args.output).resolve():
+        if args.output is not None and Path(args.plan).resolve() == Path(args.output).resolve():
             raise ValueError("Plan and execution report must use different files")
         plan = QueryManifestV2.model_validate_json(Path(args.plan).read_text(encoding="utf-8"))
-        report = PlanExecutor().run(plan, args.output)
-        console.print(f"{report['status']}: {len(report['calls'])} calls; {args.output}")
+        if args.run is not None:
+            from agent1_workflow import execute_plan_run, organize_run
+            run, started, report = execute_plan_run(plan, args.run)
+            output = run.directory / 'summary.json'
+        else:
+            from plan_execution import PlanExecutor
+            output = args.output
+            report = PlanExecutor().run(plan, args.output)
+        console.print(f"{report['status']}: {len(report['calls'])} calls; {output}")
         for issue in report['preflight_issues']:
             console.print(issue)
         if report['status'] != "completed":
             raise SystemExit(1)
-        if args.organize:
-            _organize_execution_with_nim(report, str(Path(args.output).with_suffix('.organization.json')), args.output)
+        if args.organize and args.run is not None:
+            _organize_with_nim(lambda client: organize_run(run, client, started), output)
+        elif args.organize:
+            from execution_organization import organize_execution
+            organization = str(Path(args.output).with_suffix('.organization.json'))
+            _organize_with_nim(lambda client: organize_execution(report, client, organization,
+                                                                 execution_path=args.output), organization)
         return
     if args.command == "plan-query-staged":
         checkpoint_path = (

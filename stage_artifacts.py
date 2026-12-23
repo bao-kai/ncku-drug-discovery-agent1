@@ -3,7 +3,8 @@
 Artifacts: ExecutionReport (`execution.json`, `*.followup.execution.json`), Agent2Report (Agent 2 `run_*/report.json`);
 run layout 1.1 (run_layout.RunDirectory): RunManifest (`summary.json`, the Agent 1 -> Agent 2 handoff entry naming the
 run's effective files), OrganizationReport 1.1 (`organization.<r>.json`); legacy layout (unversioned / 1.0):
-LegacyRunSummary (`summary.json`), LegacyOrganizationReport (`organization.json`).
+LegacyRunSummary (`summary.json`, read only: no writer), LegacyOrganizationReport (`organization.json`, written only by
+the bare-file organize commands).
 Writers build JSON documents (dicts): execution/organization are cited by file + JSON Pointer and compared raw by
 Agent2MaterialReader. save_* validates the document against the current model, then writes it unchanged.
 load_* applies the version gate and returns the typed model; `.document()` = the saved JSON values.
@@ -397,7 +398,7 @@ def execution_text(document) -> str:
     return _encoded(ExecutionReport, document, 'execution report')[1]
 
 
-# --- Run summary: agent1_workflow._run_query, patched by run_query on error ---
+# --- Legacy run summary: read only (written by agent1_workflow before layout 1.1) ---
 
 class PlannerStage(_Model):
     NULLABLE = frozenset()  # null only in prior summaries; current = planner report total_duration_seconds (float)
@@ -477,10 +478,6 @@ class LegacyRunSummary(_Artifact):
 
 def load_summary(path) -> LegacyRunSummary:
     return _load(LegacyRunSummary, path)
-
-
-def save_summary(document, path):
-    return _save(LegacyRunSummary, document, path)
 
 
 # --- Run manifest (layout 1.1): run_layout.RunDirectory.commit ---

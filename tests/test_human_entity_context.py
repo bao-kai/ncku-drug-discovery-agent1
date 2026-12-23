@@ -178,5 +178,6 @@ def test_run_query_preserves_original_confirmation_and_propagates_to_organizer(m
     assert saved['manifest']['original_question']==p['original_question']
     assert saved['run_id']==result['run_id']==saved['human_confirmed_context']['run_id']
     assert (tmp_path/'run/human_confirmed_context.json').exists()
-    assert result['stages']['organization']['followup']['status']=='not_needed'
+    assert result['stages']['organization']['followup_status']=='not_needed'
+    assert result['files']['human_confirmed_context']=='human_confirmed_context.json'
     assert c.run_id is None  # Caller record was not turned into reusable shared state.

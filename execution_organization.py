@@ -347,9 +347,10 @@ def native_material_delivery(preparation, prepared_path, execution_path=None):
 
 
 class _LegacyFiles:
-    """Legacy in-place layout beside output_path: bare-file organize (organize-evidence --execution, execute-plan
-    --organize; Q2 b), run_query until it writes layout 1.1, retries of legacy runs. Absolute links; the report carries
-    the material_delivery copy the legacy pair rule reads. Write order pinned by tests/test_interrupt_matrix."""
+    """Legacy in-place layout beside output_path: bare-file organize (organize-evidence --execution --output,
+    execute-plan --output --organize; Q2 b) and retries of legacy runs (finish_followup). Absolute links; the report
+    carries the material_delivery copy the legacy pair rule reads. Hard stops at each write pinned by
+    tests/test_interrupt_matrix (seeded from legacy fixtures)."""
     schema_version = LegacyOrganizationReport.CURRENT
     directory = None  # links absolute (or as a legacy writer recorded them)
 

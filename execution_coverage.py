@@ -27,7 +27,8 @@ def paged_collections(execution):
     for step in execution['steps']:
         for result in (step.get('result'), step.get('partial_result')):
             result = result or {}
-            for collection in result.get('collections', []) + result.get('expression_collections', []):
+            for collection in (result.get('collections', []) + result.get('expression_collections', [])
+                               + result.get('evidence_collections', [])):
                 if 'complete_native_collection' not in collection:
                     continue
                 used = {p['call_id']: p['rows_used'] for p in collection.get('pages', [])}

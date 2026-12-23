@@ -7,6 +7,7 @@ from operation_registry import (
     METRIC_ALIASES,
     NUMERIC_FILTER_FIELDS,
     OPERATION_TABLE,
+    PAIR_EVIDENCE_OPERATIONS,
     POCKET_EVIDENCE_FIELD,
     PREDICTED_POCKET_FIELD,
     RANKING_METRICS,
@@ -84,13 +85,17 @@ def runtime_findings(plan, human_confirmed_context=None):
                 if not providers or partial:
                     issue('collection.scope=complete on an analysis step requires every upstream discover step to '
                           f'declare collection.scope=complete; association providers {providers}, not complete {partial}')
-        if s.operation in EXACT_PAIR_OPERATIONS:
+        if s.evidence_query is not None and s.operation not in PAIR_EVIDENCE_OPERATIONS:
+            issue('evidence_query has no executable binding for this operation; only '
+                  f'{sorted(PAIR_EVIDENCE_OPERATIONS)} accept it')
+        if s.operation in EXACT_PAIR_OPERATIONS | PAIR_EVIDENCE_OPERATIONS:
             disease_refs = [ref for ref in s.entity_refs if entity_types[ref] == 'disease']
             target_refs = [ref for ref in s.entity_refs if entity_types[ref] == 'target']
             if len(disease_refs) != 1 or not target_refs or (
-                s.operation == 'retrieve_exact_pair' and len(target_refs) != 1
+                s.operation in {'retrieve_exact_pair', *PAIR_EVIDENCE_OPERATIONS} and len(target_refs) != 1
             ):
-                issue('Exact pair binding requires one disease and explicit target(s); retrieve_exact_pair requires exactly one target')
+                issue('Exact pair binding requires one disease and explicit target(s); retrieve_exact_pair and '
+                      f'{", ".join(sorted(PAIR_EVIDENCE_OPERATIONS))} require exactly one target')
             for kind, refs in [('disease', disease_refs), ('target', target_refs)]:
                 capability = f'resolved_{kind}'
                 bound = {
@@ -176,6 +181,12 @@ def runtime_contract_prompt():
         'each verified by a resolver in that step\'s ancestors. retrieve_exact_pair requires one target; '
         'retrieve_exact_pairs and retrieve_datasource_scores allow multiple targets and return overall and datasource scores. '
         'Discovery candidates do not replace explicit exact-pair target bindings. '
+        'retrieve_datasource_evidence returns native Open Targets evidence records (one row per source evidence item, '
+        'native score and IDs) for one disease ref and one target ref, both verified by an upstream resolver; use it only '
+        'when the question asks for underlying evidence records, not for association or datasource scores. '
+        'Optional evidence_query={"datasource_ids":[native Open Targets datasource IDs],"relation":"direct"|"direct_and_indirect"}: '
+        'datasource_ids [] or omitted = every datasource; relation direct (default) = evidence annotated to that disease only, '
+        'direct_and_indirect adds its ontology descendants, labelled per row. Other steps must omit evidence_query. '
         'Each trial or literature step uses its entity_refs as jointly required search constraints (AND). '
         'A disease and target can constrain one scope; use separate steps for independent subjects. '
         'Description and completion_criteria do not generate keywords, status filters, or limits. ' +

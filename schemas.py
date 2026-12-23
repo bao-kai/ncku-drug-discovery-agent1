@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import re
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
@@ -181,6 +182,29 @@ class CollectionSpecV2(BaseModel):
         return self
 
 
+class EvidenceQuerySpecV2(BaseModel):
+    """Source-query arguments of a pair-evidence step (retrieve_datasource_evidence); no other step accepts them.
+
+    datasource_ids: native Open Targets datasource IDs, one collection each; [] = every datasource in one collection.
+    relation: direct = evidence annotated to the queried disease only; direct_and_indirect = also evidence of its
+    ontology descendants (Open Targets enableIndirect). Rows stay labelled direct / indirect / undetermined.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    datasource_ids: list[str] = Field(default_factory=list)
+    relation: Literal["direct", "direct_and_indirect"] = "direct"
+
+    @model_validator(mode="after")
+    def native_ids_only(self) -> "EvidenceQuerySpecV2":
+        if len(set(self.datasource_ids)) != len(self.datasource_ids):
+            raise ValueError("evidence_query.datasource_ids must be unique")
+        bad = [d for d in self.datasource_ids if not re.fullmatch(r"[a-z0-9_]+", d)]
+        if bad:
+            raise ValueError(f"evidence_query.datasource_ids must be native lowercase IDs; got {bad}")
+        return self
+
+
 class RankingSpecV2(BaseModel):
     """Deterministic ranking contract with conservative legacy normalization."""
 
@@ -278,6 +302,8 @@ class ResearchPlanStepV2(BaseModel):
     safeguards: list[str] = Field(default_factory=list)
     # None = the binding's registered default (operation_registry.collection_capability).
     collection: CollectionSpecV2 | None = None
+    # Pair-evidence source arguments; None = every datasource, direct evidence only.
+    evidence_query: EvidenceQuerySpecV2 | None = None
 
     @model_validator(mode="after")
     def validate_operation_review_state(self) -> "ResearchPlanStepV2":

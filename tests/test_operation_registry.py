@@ -74,7 +74,7 @@ def test_executable_bindings_are_a_subset_of_the_table():
 
 
 def test_handler_ids_match_the_executor_and_one_function_serves_two_ids():
-    # Not a bijection: 7 handler ids -> 6 functions; exact_pair and discover_targets share
+    # Not a bijection: 8 handler ids -> 7 functions; exact_pair and discover_targets share
     # _disease_target_association, which branches on the operation (EXACT_PAIR_OPERATIONS).
     used = {registry.OPERATION_TABLE[op].executor_handler for op in EXECUTABLE}
     assert used == set(PlanExecutor.HANDLERS)
@@ -82,7 +82,7 @@ def test_handler_ids_match_the_executor_and_one_function_serves_two_ids():
     for handler_id, function in PlanExecutor.HANDLERS.items():
         functions.setdefault(function, set()).add(handler_id)
     assert sorted(map(sorted, functions.values())) == [
-        ["discover_targets", "exact_pair"], ["normal_tissue_expression"], ["resolve"],
+        ["discover_targets", "exact_pair"], ["normal_tissue_expression"], ["pair_evidence"], ["resolve"],
         ["target_inventory"], ["target_material"], ["text_search"]]
 
 
@@ -126,7 +126,7 @@ _UPSTREAM = [
 ]
 _FILTER = {"all": [{"field": "overall_association_score", "operator": "gt", "value": 0.5}]}
 
-_OT_QUERY = {"resolve": ot.SEARCH_QUERY, "pair": ot.DISEASE_TARGET_PAIR_QUERY,
+_OT_QUERY = {"resolve": ot.SEARCH_QUERY, "pair": ot.DISEASE_TARGET_PAIR_QUERY, "pair_evidence": ot.PAIR_EVIDENCE_QUERY,
              "associations": ot.DISEASE_TARGET_ASSOCIATION_QUERY, "expression": ot.BASELINE_EXPRESSION_QUERY}
 _PAIR = ("open_targets", "graphql", "pair", {"efoId": "EFO_1", "ensemblId": "ENSG1"})
 _EPMC = '"pancreatic cancer" AND "KRAS"'
@@ -145,6 +145,10 @@ EXPECTED = {
                                               "retrieve_datasource_scores"]},
     **{(op, "open_targets"): ("open_targets", "graphql", "associations", {"efoId": "EFO_1", "pageSize": 10, "pageIndex": 0})
        for op in ["discover_targets", "discover_targets_per_disease"]},
+    # Default: direct evidence only, every datasource, first page of the server's own default size 25.
+    ("retrieve_datasource_evidence", "open_targets"): ("open_targets", "graphql", "pair_evidence", {
+        "efoId": "EFO_1", "ensemblId": "ENSG1", "enableIndirect": False, "datasourceIds": None, "size": 25,
+        "cursor": None}),
     ("retrieve_target_drugs", "open_targets"): ("open_targets", "graphql", "drugAndClinicalCandidates",
                                                 {"ensemblId": "ENSG1"}),
     ("retrieve_target_drugs", "chembl"): ("chembl", "get_targets_by_accession", None, {

@@ -74,7 +74,12 @@ Added 2026-12-23 in `research_classification.py`; used by `evidence_preparation.
 
 ## Cross-target comparison (`research_target_comparison_v1`)
 
-Added 2026-12-23 in `research_comparison.compare_targets(execution, preparation, organization, target_refs)`; pure Python, no model or source call. Not yet called by any command: Plan/Organizer/handoff wiring is a later batch.
+Added 2026-12-23 in `research_comparison.compare_targets(execution, preparation, organization, target_refs)`; pure Python, no model or source call.
+
+- Trigger: only an explicit Plan step `compare_evidence_types`. `research_comparison.plan_comparisons`, called by `execution_organization._complete` after the follow-up (every organize path: run-query, `organize-evidence`, `execute-plan --organize`, layout 1.1 attempts, `resume_organization`), writes one entry per such step into the organization report key `target_comparisons`; no such step -> key absent, report unchanged. Targets = the step's `entity_refs` of Plan type `target` (other refs ignored).
+- Entry: `step_id`, `target_refs`, `execution_step_status`, `status` (`compared` + `comparison`, or `not_run` + `reason`: executor step not `success`, or `compare_targets` rejected the refs/inputs), `material_scope` and `followup_material_not_compared` (follow-up status, accepted/failed supplement and network-call counts). Compared on the first-pass pair (base execution + its preparation) only; follow-up material is never counted.
+- Resume: `target_comparisons` is a follow-up-stage key -> a resumed attempt drops the interrupted attempt's copy and recomputes it.
+- Open: the executor binding for `compare_evidence_types` (another batch). Until it records the step `success`, `PlanExecutor` rejects such a Plan and run-query stops at execution.
 
 - Inputs, one run (run IDs must match, else `ValueError`): the saved execution dict (resolved entities in `steps[].result.entities`, step status), its first-pass `EvidencePreparation` (or dict), the organization report dict (`groups[].result` + `groups[].verification`), and >= 2 Plan `entity_refs` of type `target` with distinct resolved native IDs. Callers pass a pair already verified by the existing readers (`Agent2MaterialReader` / organization pair); this function does not recompute the preparation. `supplements` (follow-up material) are not compared and appear as a gap.
 - Record -> target: Open Targets via `query_context['native_target_scopes']` (native target ID = the target's resolved ID); other sources via `retrieval_subject_scopes` of the record's call naming exactly one target. A call naming two compared targets -> `shared_records_not_attributed`; a Plan step naming two -> `shared_steps_not_attributed` (its gaps and profile not attributed). Never from names in text.

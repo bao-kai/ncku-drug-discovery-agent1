@@ -431,98 +431,29 @@ def test_output_dir_identity_binds_derived_inputs_and_prompt_text(material_run,t
     with pytest.raises(ValueError,match='incompatible'):runner(NIM()).run(Agent2MaterialReader(material_run),out)
 
 
-def _main_scheme_dir(reader,adapter,done,directory,question=None,build=None,cards=True,request=lambda text:text):
-    """Dir as an old-scheme build (code-file hashes; default: the 78bfc52 checkout) left it when stopped before synthesis:
-    manifest, completed cards keyed by its input_hash (none if `cards` is false), an interrupted run_001 with the
-    extraction requests it logged; `request` edits each logged request's text (None: not logged). Cards and requests
-    transplanted from a completed run `done`."""
-    import hashlib
-    from agent2_nim import digest
-    from agent2_workflow import MAIN_SCHEME_BUILDS
-    view=reader.select()
-    files={k:view['material_delivery'].get(k) for k in ('preparation_file','execution_file')}
-    files.update(summary_file=str(reader.summary_path),organization_file=reader.organization_path)
-    manifest=dict(source_run_id=reader.run_id,question=question or view['original_question'],scope=view['scope'],
-        sources={k:dict(path=p,sha256=hashlib.sha256(Path(p).read_bytes()).hexdigest()) for k,p in files.items() if p and Path(p).is_file()},
-        model_contract=adapter.contract,extraction_contract=digest(adapter.request('extract',{},Extraction)),
-        synthesis_contract=Synthesis.model_json_schema(),implementation_hashes=build or {k:min(v) for k,v in MAIN_SCHEME_BUILDS.items()})
-    old=digest(manifest)
-    (directory/'completed_cards').mkdir(parents=True);(directory/'run_001'/'cards').mkdir(parents=True)
-    for request_file in (done/'run_001'/'model_calls').glob('*_extract/request.json'):
-        text=request(request_file.read_text(encoding='utf-8'))
-        target=directory/'run_001'/'model_calls'/request_file.parent.name;target.mkdir(parents=True)
-        if text is not None:(target/'request.json').write_text(text,encoding='utf-8')
-    (directory/'manifest.json').write_text(json.dumps(dict(input_hash=old,**manifest)),encoding='utf-8')
-    done_cards={c['card']['record_id']:c for c in (json.loads(p.read_text(encoding='utf-8')) for p in (done/'completed_cards').glob('*.json'))}
-    for i,sid in enumerate(view['materials'] if cards else ()):
-        rid=f'R{i+1:06d}';card,texts=native_card(rid,view['materials'][sid],view['references'][sid])
-        key=digest([old,rid,card,texts])
-        (directory/'completed_cards'/f'{key[:16]}.json').write_text(json.dumps(dict(done_cards[rid],cache_key=key)),encoding='utf-8')
-    return old
+def test_a_dir_of_the_code_file_hash_scheme_is_refused_before_any_call_or_write(material_run,tmp_path):
+    """Old dir identity (input_hash over code-file sha256s, no today's identity fields): never resumed or migrated."""
+    out=tmp_path/'old';(out/'completed_cards').mkdir(parents=True);(out/'run_001').mkdir()
+    (out/'manifest.json').write_text(json.dumps(dict(input_hash='a'*64,question='q',implementation_hashes={'agent2_workflow.py':'b'*64})),encoding='utf-8')
+    (out/'completed_cards'/f'{"c"*16}.json').write_text('{"cache_key": "%s"}'%('c'*64),encoding='utf-8')
+    before={p.relative_to(out):p.read_bytes() for p in out.rglob('*') if p.is_file()}
+    client=NIM()
+    with pytest.raises(ValueError,match='incompatible.*earlier identity scheme'):runner(client).run(Agent2MaterialReader(material_run),out)
+    assert not client.requests and {p.relative_to(out):p.read_bytes() for p in out.rglob('*') if p.is_file()}==before
+    assert sorted(p.name for p in out.iterdir())==['completed_cards','manifest.json','run_001']
 
 
-def test_a_dir_interrupted_under_the_code_file_hash_scheme_resumes_with_its_cards(material_run,tmp_path):
-    reader=Agent2MaterialReader(material_run);runner(NIM()).run(reader,tmp_path/'done')
-    old=_main_scheme_dir(reader,runner(NIM()).adapter,tmp_path/'done',tmp_path/'main')
-    client=NIM();report=runner(client).run(Agent2MaterialReader(material_run),tmp_path/'main')
-    assert report['status']=='completed_selected_scope' and len(report['reused_cards'])==5
-    assert all('text_units' not in json.loads(r['messages'][1]['content']) for r in client.requests)
-    assert json.loads((tmp_path/'main/manifest.json').read_text(encoding='utf-8'))['migrated_from']==old
-    assert len(runner(NIM()).run(Agent2MaterialReader(material_run),tmp_path/'main')['reused_cards'])==5  # after migration
-    # What that scheme refused stays refused: here a different question.
-    _main_scheme_dir(reader,runner(NIM()).adapter,tmp_path/'done',tmp_path/'other',question='different question')
-    with pytest.raises(ValueError,match='incompatible'):runner(NIM()).run(Agent2MaterialReader(material_run),tmp_path/'other')
-
-
-@pytest.mark.parametrize('stop',['first_request_cut','requests_not_logged','request_with_trace_metadata'])
-def test_old_scheme_resume_needs_no_request_log(material_run,tmp_path,stop):
-    """A known old-scheme build resumes as it did under its own build, whatever its optional request logs hold."""
-    reader=Agent2MaterialReader(material_run);fresh=NIM();runner(fresh).run(reader,tmp_path/'done')
-    first=[True]
-    def cut(text):  # stopped 100 characters into its first request, before any model call or card
-        if not first[0]:return None
-        first[0]=False;return text[:100]
-    edit=dict(first_request_cut=cut,requests_not_logged=lambda text:None,
-              request_with_trace_metadata=lambda text:json.dumps(dict(json.loads(text),trace=dict(attempt=1))))[stop]
-    _main_scheme_dir(reader,runner(NIM()).adapter,tmp_path/'done',tmp_path/'main',cards=stop!='first_request_cut',request=edit)
-    client=NIM();report=runner(client).run(Agent2MaterialReader(material_run),tmp_path/'main')
-    assert report['status']=='completed_selected_scope'
-    if stop=='first_request_cut':  # retried from scratch: every call a fresh run makes
-        assert not report['reused_cards'] and len(client.requests)==len(fresh.requests)
-    else:assert len(report['reused_cards'])==5
-
-
-@pytest.mark.parametrize('manifest',['{}','null','[]','{"input_hash": 1}','{"input_hash": "0"}','migrated_from_not_text'])
+@pytest.mark.parametrize('manifest',['{}','null','[]','{"input_hash": 1}','{"input_hash": "0"}'])
 def test_a_present_malformed_manifest_is_refused_before_any_call_or_write(material_run,tmp_path,manifest):
     """A manifest.json that exists is never treated as absent or overwritten, whatever it holds (main refused the
     first five too, by KeyError/TypeError/mismatch)."""
     out=tmp_path/'flow'
-    if manifest=='migrated_from_not_text':  # today's own hash, broken migration record
-        runner(NIM()).run(Agent2MaterialReader(material_run),out)
-        manifest=json.dumps(dict(json.loads((out/'manifest.json').read_text(encoding='utf-8')),migrated_from=5))
-    out.mkdir(exist_ok=True);(out/'manifest.json').write_text(manifest,encoding='utf-8')
+    out.mkdir();(out/'manifest.json').write_text(manifest,encoding='utf-8')
     before=sorted(p.relative_to(out) for p in out.rglob('*'))
     client=NIM()
     with pytest.raises(ValueError,match='manifest|incompatible'):runner(client).run(Agent2MaterialReader(material_run),out)
     assert not client.requests and sorted(p.relative_to(out) for p in out.rglob('*'))==before
     assert (out/'manifest.json').read_text(encoding='utf-8')==manifest
-
-
-def test_another_old_scheme_build_is_refused_before_any_call_or_write(material_run,tmp_path):
-    """Its requests may differ from today's (here: an extra shared instruction, logged), so its cards are not today's;
-    refused as every old-scheme build refused another one's dir."""
-    from agent2_workflow import MAIN_SCHEME_BUILDS
-    reader=Agent2MaterialReader(material_run);runner(NIM()).run(reader,tmp_path/'done')
-    def selection_policy(text):
-        request=json.loads(text);payload=json.loads(request['messages'][1]['content'])
-        payload['selection_policy']='Only consider the first result'
-        request['messages'][1]['content']=json.dumps(payload,ensure_ascii=False,separators=(',',':'));return json.dumps(request)
-    build={**{k:min(v) for k,v in MAIN_SCHEME_BUILDS.items()},'agent2_workflow.py':'0'*64}
-    _main_scheme_dir(reader,runner(NIM()).adapter,tmp_path/'done',tmp_path/'build',build=build,request=selection_policy)
-    before=sorted(p.relative_to(tmp_path/'build') for p in (tmp_path/'build').rglob('*'))
-    client=NIM()
-    with pytest.raises(ValueError,match='incompatible'):runner(client).run(Agent2MaterialReader(material_run),tmp_path/'build')
-    assert not client.requests and sorted(p.relative_to(tmp_path/'build') for p in (tmp_path/'build').rglob('*'))==before
 
 
 ABSENT='These units hold no dose-response data'
@@ -563,26 +494,21 @@ def _pre_absence_extraction():
     return Extraction
 
 
-@pytest.mark.parametrize('scheme',['dir_identity','code_file_hash'])
-def test_a_dir_written_under_the_pre_absence_extraction_schema_is_refused_and_its_report_still_loads(material_run,tmp_path,monkeypatch,scheme):
-    """Its completed cards lack batch absence notes -> not today's extraction: refused before any call or write, under
-    today's dir identity and under a MAIN_SCHEME_BUILDS build alike (all of those had the pre-absence schema)."""
+def test_a_dir_written_under_the_pre_absence_extraction_schema_is_refused_and_its_report_still_loads(material_run,tmp_path,monkeypatch):
+    """Its completed cards lack batch absence notes -> not today's extraction: refused before any call or write."""
     from stage_artifacts import load_agent2_report
     old=_pre_absence_extraction();real=NimAgent2Adapter.request;out=tmp_path/'flow'
-    reader=Agent2MaterialReader(material_run);runner(NIM()).run(reader,tmp_path/'done')
     with monkeypatch.context() as patch:
         patch.setattr(NimAgent2Adapter,'request',lambda self,stage,payload,schema:real(self,stage,payload,old if stage=='extract' else schema))
-        if scheme=='dir_identity':runner(NIM()).run(Agent2MaterialReader(material_run),out)
-        else:_main_scheme_dir(reader,runner(NIM()).adapter,tmp_path/'done',out)
-    if scheme=='dir_identity':
-        saved=out/'run_001'/'report.json';data=json.loads(saved.read_text(encoding='utf-8'))
-        for call in data['calls']:call.pop('absent',None)  # a real pre-absence report has no such key
-        saved.write_text(json.dumps(data,ensure_ascii=False),encoding='utf-8')
+        runner(NIM()).run(Agent2MaterialReader(material_run),out)
+    saved=out/'run_001'/'report.json';data=json.loads(saved.read_text(encoding='utf-8'))
+    for call in data['calls']:call.pop('absent',None)  # a real pre-absence report has no such key
+    saved.write_text(json.dumps(data,ensure_ascii=False),encoding='utf-8')
     before={p.relative_to(out):p.read_bytes() for p in out.rglob('*') if p.is_file()}
     client=NIM()
     with pytest.raises(ValueError,match='incompatible'):runner(client).run(Agent2MaterialReader(material_run),out)
     assert not client.requests and {p.relative_to(out):p.read_bytes() for p in out.rglob('*') if p.is_file()}==before
-    if scheme=='dir_identity':assert load_agent2_report(out/'run_001'/'report.json').status=='completed_selected_scope'
+    assert load_agent2_report(out/'run_001'/'report.json').status=='completed_selected_scope'
 
 
 def test_absence_notes_survive_a_run_interrupted_after_extraction(material_run,tmp_path,monkeypatch):

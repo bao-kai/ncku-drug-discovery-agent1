@@ -1,6 +1,5 @@
 """A single Agent2: complete material ledger, extraction and bounded hierarchical synthesis."""
 from copy import deepcopy
-import hashlib
 from pathlib import Path
 import json
 
@@ -11,26 +10,6 @@ from run_records import error_record
 from schemas import Agent2RequestDraft,EvidenceRequest
 from stage_artifacts import Agent2Report,save_agent2_report
 from agent2_scope import scope_catalog,validate_claims,citation_links
-
-# Builds of the old dir identity (main 861c5a1..4e59f1c: input_hash over these files' sha256). Equal hashes = reusable
-# extraction work only: same extraction contract, and each completed card is re-verified against today's native card
-# before reuse. Not identical synthesis: modules outside this table also shape synthesis input (local_material.plan_status:
-# a31bbc3 vs 4e59f1c -> 3 vs 4 Plan rows under one input_hash); main resumed across them the same way. Synthesis and
-# context cards are rebuilt every run -> their dirs resume here as they resumed under their own build. Per file: git blob
-# bytes and autocrlf checkout bytes (line endings leave Python semantics unchanged); schemas.py at 78bfc52 and at
-# 4e59f1c. Any other build's dir is refused, as each refused every other. All these builds predate Extraction.absent ->
-# their extraction contract != today's -> no real dir matches since that change.
-MAIN_SCHEME_BUILDS={
-    'agent2_workflow.py':{'ac122c2337ac97210b15f5ba6c0146447d2c8e1d68265efbfb6b193024343e51','2c244e14d63e916f732bf6c3401c6e1d650016061c89c7115244efa8929531ce'},
-    'agent2_evidence.py':{'a6904d2756e3d5f7fdf8599140547e10061a7e9a59f1c8667d4d4213b85a03e9','b5b52f0c939a9c9bae286f4a018e3127ffdf6255c4f75f9bb13b1e1e214ccf83'},
-    'agent2_nim.py':{'93c4b6ecc4ddf4e0b0267e079b762176bbec7d6b8fc47b76bd146f3a130cafae','6dc6cdf86b9245e1ecee0d0a9ffcf6aefa8a15105621689a29619438a19a32aa'},
-    'agent2_scope.py':{'b585a4407204f96e22c75802bd28888fc3b37e4840bbc9ee93cb6507beec87f8','b1cbcf7724825d99a3206ee22bd3d188eba36203f635642e8b043f68b4de3ab1'},
-    'agent2_material.py':{'741dab29670d80fe9aa579b1cbc699fb0e1b0cd7db0cdc32e8a3ef322b3f8ac0','9ec64dd35b03699d8372f714c938308c4d3ab5e18c826106f7c64a7bdba7f5fc'},
-    'schemas.py':{'0ac33fd7c9758aebd94085b3dbf4bd53cf16ac3e73b45445669b3074cd11cebc','62e00b12b84e5df2f23b2c837212e03440403adbbb4d555c24201d061c5b0cef',
-                  '1ebaf6de658e9ed2bf02bbf34153a52362e4210cf460f4aa5a82c840fc898b79','0fd03d7ea7cce41511576b336118b3597501ba9cc17054f8592a93f16bfa34d3'},
-    'strict_json.py':{'b0c0df12cc4aaaaffbfeb5b7b5f0835f116278184ab590dc91b3e50692e15892','2a7a4866e7e932405d712e92574124f6606d866e1ba2bfb7a85a5fa7c31a8a2e'},
-    'stage_artifacts.py':{'26d502213405e772b34a912eb95db44bdbee619137c326d7ac9d3365f8370618','171b90c17397ddf3a044bdb94314d51506b7c7b2b4a8c9ecf5420795fd39300a'},
-}
 
 
 class Agent2EvidenceWorkflow:
@@ -250,22 +229,6 @@ class Agent2EvidenceWorkflow:
         self.readback_outcomes=outcomes
         return nodes
 
-    def _main_scheme_hash(self,saved,reader,source_files):
-        """input_hash of a dir written by the code-file-hash scheme when this code would resume it exactly as its own
-        build did; None else (refused, as each build of that scheme refused every other).
-        Needs: a build in MAIN_SCHEME_BUILDS (same extraction contract as this code -> reusable extraction work, not
-        identical synthesis; no saved request log consulted: those are optional and may be cut mid-write) + the input_hash that build computed for today's run,
-        question, scope, source file bytes and contracts. Cards stay keyed by the old hash and are re-verified on reuse."""
-        hashes=saved.get('implementation_hashes')
-        if (not isinstance(hashes,dict) or hashes.keys()!=MAIN_SCHEME_BUILDS.keys()
-                or any(h not in MAIN_SCHEME_BUILDS[name] for name,h in hashes.items())):return None
-        sources={k:dict(path=p,sha256=hashlib.sha256(Path(p).read_bytes()).hexdigest())
-                 for k,p in source_files.items() if p and Path(p).is_file()}
-        main=dict(source_run_id=reader.run_id,question=self.view['original_question'],scope=self.view['scope'],sources=sources,
-            model_contract=self.adapter.contract,extraction_contract=digest(self.adapter.request('extract',{},Extraction)),
-            synthesis_contract=Synthesis.model_json_schema(),implementation_hashes=hashes)
-        return saved['input_hash'] if digest(main)==saved['input_hash'] else None
-
     def run(self,reader,output_dir,**scope):
         self.next_field=1
         self.reader=reader;self.view=reader.select(**scope);self.cards={};self.ledger={};self.calls=[]
@@ -298,19 +261,14 @@ class Agent2EvidenceWorkflow:
         present=manifest_path.exists()
         saved=json.loads(manifest_path.read_text(encoding='utf8')) if present else None
         # Present = owned by some run: a malformed one ({}, null, no hash) is refused, never overwritten as if absent.
-        if present and not (isinstance(saved,dict) and isinstance(saved.get('input_hash'),str)
-                                      and isinstance(saved.get('migrated_from',''),str)):
+        if present and not (isinstance(saved,dict) and isinstance(saved.get('input_hash'),str)):
             raise ValueError('Output directory manifest.json is not a valid Agent 2 manifest; '
                              'write this run to a new output directory')
-        legacy=saved.get('migrated_from') if saved is not None and saved['input_hash']==fingerprint else None
         if saved is not None and saved['input_hash']!=fingerprint:
-            legacy=self._main_scheme_hash(saved,reader,source_files)
-            if legacy is None:
-                raise ValueError('Output directory belongs to an incompatible material view/question/scope/model contract; '
-                                 'write this run to a new output directory')
-        if saved is None or saved['input_hash']!=fingerprint:
-            save(manifest_path,dict(input_hash=fingerprint,**identity,sources={k:p for k,p in source_files.items() if p},
-                                    **({'migrated_from':legacy} if legacy else {})))
+            raise ValueError('Output directory belongs to an incompatible material view/question/scope/model contract '
+                             '(or to an earlier identity scheme); write this run to a new output directory')
+        if saved is None:
+            save(manifest_path,dict(input_hash=fingerprint,**identity,sources={k:p for k,p in source_files.items() if p}))
         self.run_dir=out/f'run_{len(list(out.glob("run_*")))+1:03d}';self.run_dir.mkdir(exist_ok=False)
         for folder in ('cards','synthesis','model_calls'):(self.run_dir/folder).mkdir()
         save(self.run_dir/'material_context.json',self.context)
@@ -320,12 +278,10 @@ class Agent2EvidenceWorkflow:
             card,texts=native_card(rid,material,references[rid]);key=digest([fingerprint,rid,card,texts]);cache_keys[rid]=key
             self.ledger[rid]=dict(snapshot_id=self.record_map[rid],native_card='ready',extraction='pending' if texts else 'not_required',
                                   synthesis='pending',citation_status='not_cited',units={},unclassified_fields=card['unclassified_text_fields'],source_status=material.get('group_scopes',{}))
-            cache_path=cache/f'{key[:16]}.json';expected=key
-            if legacy and not cache_path.exists():  # completed under the main-scheme hash; re-verified below as any cached card
-                expected=digest([legacy,rid,card,texts]);cache_path=cache/f'{expected[:16]}.json'
+            cache_path=cache/f'{key[:16]}.json'
             if cache_path.exists():
                 cached=json.loads(cache_path.read_text(encoding='utf8'))
-                if cached['cache_key']!=expected:raise ValueError('Completed-card cache key collision')
+                if cached['cache_key']!=key:raise ValueError('Completed-card cache key collision')
                 if cached.get('card_hash')!=digest(cached['card']):raise ValueError('Completed-card cache content differs from its stored version')
                 if cached.get('unit_states_hash')!=digest(cached['unit_states']):raise ValueError('Cached extraction dispositions differ from their stored version')
                 if any(cached['card'][k]!=card[k] for k in ('record_id','kind','source','anchors','native_entries','facts','reference','unclassified_text_fields')):

@@ -1,5 +1,11 @@
 # Agent2：保存證據的分批抽取與綜合
 
+## Extraction absence notes (2026-12-23)
+
+`Extraction` has a batch-level `absent: list[str]` (each note non-empty; default empty) beside `accounts` / `irrelevant` / `unprocessed` / `findings`. The extract instruction: every finding quotes the text it reports; what the supplied units do not contain for the question goes in `absent` as short notes, never as a finding without quotes; `absent` describes only this batch and is not evidence. Findings keep `quotes` min_length 1 and exact-substring verification; a quote-less finding still fails the batch.
+
+`absent` is batch-level because an absence belongs to no unit (`accounts` maps a unit to its read account). Python stores the notes on that extract call's row (`calls[i].absent` in `report.json` and `model_calls.json`) for audit only. They never become findings, spans, card content, claims or citations, and synthesis never receives them: one batch's absence is not the material's, and synthesis already sees every node plus the unprocessed records. The output estimate (`_output_example`) does not include notes.
+
 ## Citation links and structured facts (2026-12-15)
 
 Staged synthesis uses Python-built batch-local `citation_links` for native facts, extracted findings, readbacks and individual child claims. Model evidence contains only `link_id`, `applies_to` (zero-based positions in that claim's subjects) and `role`. Source entities remain provenance; Python does not add them to claim subjects. Unknown links, invalid slots and known parent/isoform mismatches fail validation. Native subject IDs and child claim IDs are resolved by Python, not redeclared by the model.
@@ -67,7 +73,7 @@ Python 驗證原 run、來源紀錄、pointer、scope 與原生值，建立完�
 
 ## 回查與限制
 
-輸出保留 manifest、完整基本卡、逐筆／逐段狀態、各層綜合、來源 references、實際 request、raw response/partial、usage 原值與去敏錯誤。輸出目錄身分（`manifest.json` `input_hash`）= Agent 2 實際讀取的素材（驗證後 view + run context 的 digest）、問題、scope、模型契約，以及實際送出的抽取／綜合 request（指令全文、schema 與衍生輸入：subject catalog、identities、question context）；來源檔位元組與程式檔不計入，故不改變上述內容的程式修改或檔案重寫不使目錄失效。身分相同的目錄可續跑，已完成卡依完整 cache key、內容 hash 與原文位置再核對後重用；身分不同則在任何寫入或模型呼叫前拒絕，需改寫入新目錄。以舊方案（程式檔雜湊）建立的目錄：程式檔雜湊屬於 `agent2_workflow.MAIN_SCHEME_BUILDS` 所列版本（main 861c5a1..4e59f1c；相同雜湊只代表抽取契約相同、已完成的抽取卡可重用，不代表綜合相同：表外模組如 `local_material.plan_status` 也影響綜合輸入，a31bbc3 與 4e59f1c 雜湊相同但 Plan 列為 3 與 4；main 亦如此續跑；綜合與 context 卡每次執行重建），且該版本本會續跑（同 run、問題、scope、來源檔位元組與契約）時，manifest 改寫為新身分並記錄 `migrated_from`，以舊 key 存的卡經同樣核對後重用，缺卡（含寫到一半的 request）照常重抽；不讀保存的 `request.json`（非必要、可能中斷於寫入中）。其他版本的目錄如舊方案一律拒絕。舊目錄的 `report.json` 等皆仍可讀。歷史執行目錄不覆寫。
+輸出保留 manifest、完整基本卡、逐筆／逐段狀態、各層綜合、來源 references、實際 request、raw response/partial、usage 原值與去敏錯誤。輸出目錄身分（`manifest.json` `input_hash`）= Agent 2 實際讀取的素材（驗證後 view + run context 的 digest）、問題、scope、模型契約，以及實際送出的抽取／綜合 request（指令全文、schema 與衍生輸入：subject catalog、identities、question context）；來源檔位元組與程式檔不計入，故不改變上述內容的程式修改或檔案重寫不使目錄失效。身分相同的目錄可續跑，已完成卡依完整 cache key、內容 hash 與原文位置再核對後重用；身分不同則在任何寫入或模型呼叫前拒絕，需改寫入新目錄。以舊方案（程式檔雜湊）建立的目錄：程式檔雜湊屬於 `agent2_workflow.MAIN_SCHEME_BUILDS` 所列版本（main 861c5a1..4e59f1c；相同雜湊只代表抽取契約相同、已完成的抽取卡可重用，不代表綜合相同：表外模組如 `local_material.plan_status` 也影響綜合輸入，a31bbc3 與 4e59f1c 雜湊相同但 Plan 列為 3 與 4；main 亦如此續跑；綜合與 context 卡每次執行重建），且該版本本會續跑（同 run、問題、scope、來源檔位元組與契約）時，manifest 改寫為新身分並記錄 `migrated_from`，以舊 key 存的卡經同樣核對後重用，缺卡（含寫到一半的 request）照常重抽；不讀保存的 `request.json`（非必要、可能中斷於寫入中）。其他版本的目錄如舊方案一律拒絕。自 2026-12-23 `Extraction.absent` 起抽取契約改變：表列版本皆為舊契約，故實際舊方案目錄與此前以目前方案寫成的目錄都在任何寫入或模型呼叫前以 incompatible 拒絕，需寫入新目錄。舊目錄的 `report.json` 等皆仍可讀。歷史執行目錄不覆寫。
 
 DOI/PMID/NCT 只建立可確認的同來源識別碼關聯；保留每份報告與版本，不合併、不刪列，也不據此宣稱獨立研究數。父基因背景不變為異構型證據，未綁定仍未綁定。
 

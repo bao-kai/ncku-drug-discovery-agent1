@@ -82,6 +82,8 @@ class NimAgent2Adapter:
             'For extraction, cover every unit_id exactly once: accounts for read material, irrelevant for read and judged unrelated '
             '(give a reason even with no findings), or unprocessed for material not handled. Do not label read-irrelevant material unprocessed. '
             'Extraction quotes must be exact substrings of the supplied original text units. '
+            'Every finding quotes the text it reports. What these units do not contain for the question goes in absent as short notes, '
+            'never as a finding without quotes; absent describes only this batch and is not evidence. '
         ) if stage=='extract' else (
             'Synthesis outputs research claims with applicable structured subjects, evidence reference IDs and roles, and limitations. '
             'A claim may jointly compare multiple records and subjects. Select evidence link_id only from citation_links. '

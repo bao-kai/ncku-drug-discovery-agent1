@@ -47,6 +47,14 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-23 Agent 2 extraction absence notes
+
+- Failure: the authorized live Agent 2 run on saved Q6 (3014 records) halted at extraction call 1, `findings.1.quotes` too_short: the model reported what the batch lacks for the question as quote-less findings, the contract had no other place for it. Per-unit `accounts` does not fit (unit -> read status; an absence belongs to no unit).
+- `Extraction.absent: list[str]` (each non-empty, default empty) + extract instruction: every finding quotes its text; what the units do not contain goes in `absent`, never as a quote-less finding; it describes only this batch. `TextFinding.quotes` (min_length=1) and quote verification unchanged.
+- Kept on the extract call row (`calls[i].absent` in `report.json` / `model_calls.json`) for audit; never a finding, span, card, claim or citation, never sent to synthesis (one batch's absence is not the material's; synthesis sees every node and the unprocessed records).
+- Reuse: the extraction contract digest changed -> every saved Agent 2 dir is refused as incompatible before any call or write (write a new output dir); old `report.json` files still load. `MAIN_SCHEME_BUILDS` (all pre-absence) is now unreachable for real dirs; kept with its tests pending the maintainer's decision.
+- Evidence: offline tests in `tests/test_agent2_complete_evidence.py` (absence notes accepted and kept out of evidence, quote-less finding still rejected, pre-absence dirs of both schemes refused); each fails on the previous code. No live call.
+
 ## 2026-12-23 Organizer writes run layout 1.1 (R2 slice S2a)
 
 - `execution_organization.organize_execution(run, client)` (a `run_layout.RunDirectory`): new attempt r on the manifest's base execution `files.execution`; family `organization.<r>.preparation.json`, `.followup.execution.json`, `.followup.preparation.json`, `.supplement.<k>.preparation.json`, `.answer.md` (assessed filters; moved from `run_query` for 1.1) sealed; `organization.<r>.json` (`OrganizationReport` 1.1, bare links, no `material_delivery`) checkpointed as `working.organization`, sealed by the final commit (`files.organization`, `files.answer`, `stages.organization` attempt / groups / elapsed / `followup_status`, run `status`). No `upgrade_organization`, no delivery copy on this path.

@@ -523,3 +523,59 @@ def test_another_old_scheme_build_is_refused_before_any_call_or_write(material_r
     client=NIM()
     with pytest.raises(ValueError,match='incompatible'):runner(client).run(Agent2MaterialReader(material_run),tmp_path/'build')
     assert not client.requests and sorted(p.relative_to(tmp_path/'build') for p in (tmp_path/'build').rglob('*'))==before
+
+
+ABSENT='These units hold no dose-response data'
+
+
+def test_absence_notes_are_kept_on_their_extract_call_and_never_become_evidence(material_run,tmp_path):
+    """The batch's absence goes in `absent`; quoted findings still extract; the notes reach no card, claim or synthesis request."""
+    def respond(data,client):
+        if 'text_units' not in data:return None
+        return dict(accounts={u['unit_id']:'Read source text' for u in data['text_units']},absent=[ABSENT],
+                    findings=[dict(result='Observation',quotes={u['unit_id']:u['text']}) for u in data['text_units']])
+    client=NIM(respond);out=tmp_path/'flow';report=runner(client).run(Agent2MaterialReader(material_run),out)
+    extract=[c for c in report['calls'] if c['stage']=='extract']
+    assert report['status']=='completed_selected_scope' and extract and all(c['absent']==[ABSENT] for c in extract)
+    synthesis=[r for r in client.requests if 'text_units' not in json.loads(r['messages'][1]['content'])]
+    assert synthesis and not any(ABSENT in json.dumps(r,ensure_ascii=False) for r in synthesis)
+    assert ABSENT not in json.dumps([report['root'],report['graph'],report['ledger']],ensure_ascii=False)
+    assert not any(ABSENT in p.read_text(encoding='utf-8') for p in [*out.rglob('cards/*.json'),*out.glob('completed_cards/*.json')])
+
+
+def test_a_finding_without_quotes_is_still_rejected_beside_absence_notes():
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError) as caught:
+        Extraction.model_validate(dict(accounts={'T1':'Read'},absent=['No dosing data in these units'],
+            findings=[dict(result='Observation',quotes={'T1':'x'}),dict(result='No dosing data',quotes={})]))
+    assert [(e['loc'],e['type']) for e in caught.value.errors()]==[(('findings',1,'quotes'),'too_short')]
+    with pytest.raises(ValidationError,match='absent'):Extraction.model_validate(dict(accounts={'T1':'Read'},absent=['  ']))
+
+
+def _pre_absence_extraction():
+    from agent2_evidence import StageModel,TextFinding
+    from pydantic import Field
+    class Extraction(StageModel):  # the contract before `absent`: same title, fields and order
+        accounts: dict[str,str]
+        findings: list[TextFinding] = Field(default_factory=list)
+        irrelevant: dict[str,str] = Field(default_factory=dict)
+        unprocessed: dict[str,str] = Field(default_factory=dict)
+    return Extraction
+
+
+@pytest.mark.parametrize('scheme',['dir_identity','code_file_hash'])
+def test_a_dir_written_under_the_pre_absence_extraction_schema_is_refused_and_its_report_still_loads(material_run,tmp_path,monkeypatch,scheme):
+    """Its completed cards lack batch absence notes -> not today's extraction: refused before any call or write, under
+    today's dir identity and under a MAIN_SCHEME_BUILDS build alike (all of those had the pre-absence schema)."""
+    from stage_artifacts import load_agent2_report
+    old=_pre_absence_extraction();real=NimAgent2Adapter.request;out=tmp_path/'flow'
+    reader=Agent2MaterialReader(material_run);runner(NIM()).run(reader,tmp_path/'done')
+    with monkeypatch.context() as patch:
+        patch.setattr(NimAgent2Adapter,'request',lambda self,stage,payload,schema:real(self,stage,payload,old if stage=='extract' else schema))
+        if scheme=='dir_identity':runner(NIM()).run(Agent2MaterialReader(material_run),out)
+        else:_main_scheme_dir(reader,runner(NIM()).adapter,tmp_path/'done',out)
+    before={p.relative_to(out):p.read_bytes() for p in out.rglob('*') if p.is_file()}
+    client=NIM()
+    with pytest.raises(ValueError,match='incompatible'):runner(client).run(Agent2MaterialReader(material_run),out)
+    assert not client.requests and {p.relative_to(out):p.read_bytes() for p in out.rglob('*') if p.is_file()}==before
+    if scheme=='dir_identity':assert load_agent2_report(out/'run_001'/'report.json').status=='completed_selected_scope'

@@ -18,7 +18,8 @@ from agent2_scope import scope_catalog,validate_claims,citation_links
 # a31bbc3 vs 4e59f1c -> 3 vs 4 Plan rows under one input_hash); main resumed across them the same way. Synthesis and
 # context cards are rebuilt every run -> their dirs resume here as they resumed under their own build. Per file: git blob
 # bytes and autocrlf checkout bytes (line endings leave Python semantics unchanged); schemas.py at 78bfc52 and at
-# 4e59f1c. Any other build's dir is refused, as each refused every other.
+# 4e59f1c. Any other build's dir is refused, as each refused every other. All these builds predate Extraction.absent ->
+# their extraction contract != today's -> no real dir matches since that change.
 MAIN_SCHEME_BUILDS={
     'agent2_workflow.py':{'ac122c2337ac97210b15f5ba6c0146447d2c8e1d68265efbfb6b193024343e51','2c244e14d63e916f732bf6c3401c6e1d650016061c89c7115244efa8929531ce'},
     'agent2_evidence.py':{'a6904d2756e3d5f7fdf8599140547e10061a7e9a59f1c8667d4d4213b85a03e9','b5b52f0c939a9c9bae286f4a018e3127ffdf6255c4f75f9bb13b1e1e214ccf83'},
@@ -363,6 +364,7 @@ class Agent2EvidenceWorkflow:
             try:
                 parsed=self._call('extract',self._text_payload(units),Extraction)
                 findings=validate_extraction(parsed,units)
+                self.calls[-1]['absent']=list(parsed.absent)  # batch-scoped audit notes; never reach cards or synthesis
                 for finding in findings:self.cards[finding['spans'][0]['record_id']]['findings'].append(finding)
                 extracted={key for f in parsed.findings for key in f.quotes}
                 for unit in units:

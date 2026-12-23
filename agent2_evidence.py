@@ -1,6 +1,6 @@
 """Python native cards, textual positions and strict stage contracts for one Agent2."""
 from copy import deepcopy
-from typing import Literal
+from typing import Annotated,Literal
 from pydantic import BaseModel,ConfigDict,Field,StrictInt
 from agent2_nim import digest
 
@@ -20,6 +20,9 @@ class TextFinding(StageModel):
 class Extraction(StageModel):
     accounts: dict[str,str]
     findings: list[TextFinding] = Field(default_factory=list)
+    # Batch-level: what the read units do not contain for the question (no unit owns an absence -> not in accounts).
+    # Audit only: never a finding, span, claim or citation, never sent to synthesis (one batch's absence != the material's).
+    absent: list[Annotated[str,Field(min_length=1)]] = Field(default_factory=list)
     irrelevant: dict[str,str] = Field(default_factory=dict)
     unprocessed: dict[str,str] = Field(default_factory=dict)
 

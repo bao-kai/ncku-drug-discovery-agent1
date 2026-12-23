@@ -322,8 +322,8 @@ def _collection_state(step,contract,coverage,state):
     Analysis steps: complete / retrieved_subset / exact from the saved input_population; not_recorded without one.
     """
     if state in {'not_queried','not_computed','blocked'}:return 'not_collected'
-    collections=[c for key in ('result','partial_result') for c in (step.get(key) or {}).get('collections',[])
-                 if 'complete_native_collection' in c]
+    collections=[c for key in ('result','partial_result') for kind in ('collections','evidence_collections')
+                 for c in (step.get(key) or {}).get(kind,[]) if 'complete_native_collection' in c]
     if step.get('status')=='error' or state=='step_failed':return 'partial_failed'
     if collections:
         if all(c['complete_native_collection'] for c in collections):return 'complete'

@@ -13,7 +13,13 @@ from urllib3.exceptions import ReadTimeoutError
 from source_http import request, record_failure
 
 
+# Legacy Open Targets API (platform-api, Scala), 26.09 data: every query here is written for its schema. Release
+# 26.12 (2026-12-03) moved the Platform to a new, not backwards-compatible API (platform-api-nextgen) at
+# https://api.platform.opentargets.org/graphql; e.g. evidences there takes page:{index,size}, no cursor, no
+# enableIndirect, and enum datasourceIds. This address keeps serving 26.09 data until 2027-01-31 (Open Targets
+# "Platform GraphQL API changes" migration notes) -> no 26.12 data; it stops working after that date.
 ENDPOINT = "https://api.platform.opentargets.org/api/v4/graphql"
+ENDPOINT_DATA_RELEASE = "26.09"
 DEFAULT_TIMEOUT_SECONDS = 30
 
 SEARCH_QUERY = """
@@ -123,6 +129,49 @@ query KnownDrugs($ensemblId: String!) {
   }
 }
 """
+
+# disease.evidences for one verified pair, on ENDPOINT (legacy 26.09 schema; not the 26.12 API). Arguments and every
+# selected field checked against the public platform-api source at PAIR_EVIDENCE_SCHEMA_RELEASE
+# (app/models/gql/Objects.scala `evidences`, `evidenceImp`; app/models/gql/Arguments.scala;
+# app/models/entities/Evidences.scala); v26.9.1, the last 26.09 build, changes no evidence argument or field:
+#   evidences(ensemblIds:[String!]!, enableIndirect:Boolean (server default TRUE = query disease + descendants),
+#             datasourceIds:[String!] (null = all), size:Int (default 25, max 3000), cursor:String) -> {count cursor rows}
+#   rows ordered by native score desc (server-fixed). targetId/diseaseId/drugId/pmcIds are exposed only as
+#   target{}/disease{}/drug{}/pubMedCentralIds. Fixed selection, no introspection: no extra call per run; a field
+#   removed by a later release fails the call visibly (GraphQL error), never silently drops it.
+# Not selected (object lists needing per-type selections): biomarkers, diseaseCellLines, mutatedSamples,
+# textMiningSentences, pathways, diseaseModelAssociated*Phenotypes, biomarkerList, assays, validationReadouts,
+# credibleSet, variant, variantFunctionalConsequence*, drugResponse.
+PAIR_EVIDENCE_SCHEMA_RELEASE = "opentargets/platform-api v26.9.0"
+PAIR_EVIDENCE_ROW_FIELDS = (
+    "id score datasourceId datatypeId resourceScore "
+    "disease { id name } target { id approvedSymbol } drug { id name } "
+    "diseaseFromSource diseaseFromSourceId diseaseFromSourceMappedId targetFromSource targetFromSourceId "
+    "targetModulation literature pubMedCentralIds urls { niceName url } "
+    "studyId studyOverview studyStartDate projectId cohortId cohortShortName cohortDescription studySampleSize "
+    "studyCases studyCasesWithQualifyingVariants confidence clinicalStage clinicalReportId clinicalSignificances "
+    "trialWhyStopped trialStopReasonCategories allelicRequirements alleleOrigins variantRsId "
+    "variantAminoacidDescriptions biomarkerName drugFromSource oddsRatio oddsRatioConfidenceIntervalLower "
+    "oddsRatioConfidenceIntervalUpper beta betaConfidenceIntervalLower betaConfidenceIntervalUpper "
+    "pValueMantissa pValueExponent statisticalMethod statisticalMethodOverview ancestry ancestryId "
+    "directionOnTarget directionOnTrait publicationYear publicationFirstAuthor publicationDate evidenceDate "
+    "releaseVersion releaseDate warningMessage"
+)
+PAIR_EVIDENCE_QUERY = """
+query DiseaseTargetPairEvidence($efoId: String!, $ensemblId: String!, $enableIndirect: Boolean!,
+                                $datasourceIds: [String!], $size: Int!, $cursor: String) {
+  disease(efoId: $efoId) {
+    id
+    name
+    evidences(ensemblIds: [$ensemblId], enableIndirect: $enableIndirect, datasourceIds: $datasourceIds,
+              size: $size, cursor: $cursor) {
+      count
+      cursor
+      rows { %s }
+    }
+  }
+}
+""" % PAIR_EVIDENCE_ROW_FIELDS
 
 TYPE_INTROSPECTION_QUERY = """
 query TypeFields($typeName: String!) {

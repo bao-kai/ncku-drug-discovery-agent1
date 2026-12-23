@@ -14,6 +14,7 @@ Shared by both agents: Codex reads this file, Claude Code reads it through `CLAU
 - No live model (NVIDIA NIM, Ollama, Anthropic) or source API calls (Open Targets, ChEMBL, Europe PMC, ClinicalTrials.gov, UniProt) unless the manager authorizes that run: they cost quota and change saved evidence.
 - No numerical confidence scores and no case-specific rules written to pass one acceptance example (`docs/AGENT1_HANDOFF.md`).
 - A behaviour change updates `PROJECT_STATUS.md` (dated section, newest first) and the doc that owns the interface.
+- A research-relevant feature (a stage, check or strategy that changes answers) stays runnable when replaced, so the thesis ablation study can compare runs with and without it; deleting one is the maintainer's decision, per feature.
 
 ## Collaboration protocol
 

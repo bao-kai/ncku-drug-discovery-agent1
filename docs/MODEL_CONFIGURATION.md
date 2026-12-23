@@ -2,9 +2,7 @@
 
 2026-12-03 new Agent2 analysis entries use `agent2_nim.NimAgent2Adapter` with the
 existing NVIDIA endpoint and Nemotron550B generation settings. Agent1 choices and
-legacy `TargetEvidenceInterpreterAgent`/CLI factory remain unchanged. This adapter
-uses ordinary messages plus strict JSON parsing, not an assumed hosted schema
-feature, and makes one SDK-retries-zero request per stage. Full-request local
+legacy `TargetEvidenceInterpreterAgent`/CLI factory remain unchanged. Since 2026-12-24 the adapter sends hosted `response_format` `json_schema` by default (ordinary messages + strict JSON parsing kept as a per-run mode, see the `agent2` role below) and makes one SDK-retries-zero request per stage. Full-request local
 tokenizer estimates plus output reserve use the existing conservative project
 bound 262144; framing and actual hosted capacity remain unverified. No new model
 or research-source calls were made during implementation. See
@@ -20,11 +18,11 @@ Since 2026-12-19 every hosted NVIDIA NIM role is one entry in `model_roles.ROLES
 |---|---|---|---|---|
 | `planner` | `nvidia/nemotron-3-ultra-550b-a55b`, thinking on | ordinary JSON | 1 | `agent1_workflow.HostedPlannerModel` |
 | `organizer` | `nvidia/nemotron-3.5-lightning-30b-a3b`, thinking off | hosted `json_schema` (wire-encoded for reference catalogs) | 2 | `evidence_organizer.run_prepared_group` |
-| `agent2` | `nvidia/nemotron-3-ultra-550b-a55b`, thinking on | ordinary JSON | 1 | `agent2_nim.NimAgent2Adapter` (extract and synthesize) |
+| `agent2` | `nvidia/nemotron-3-ultra-550b-a55b`, thinking on | hosted `json_schema` (batch-keyed wire schema) by default; ordinary JSON per run | 1 | `agent2_nim.NimAgent2Adapter` (extract and synthesize) |
 | `semantic_checker` | `nvidia/nemotron-3-ultra-550b-a55b`, thinking on | ordinary JSON | 1 | retained `evidence_semantic_checker` |
 | `diagnoser` | `z-ai/glm-5.3-flash` | ordinary JSON | 1 | `compact_error_diagnosis` -> `diagnosis_stream.worker` subprocess, per-operation timeouts 30/1200/30/30 s |
 
-`nim_inference.stream_nim_completion(client, role, messages, response_schema=None)` takes the role by name; a `hosted_json_schema` role requires a schema and every other role refuses one. `model_roles.nim_client(roles, api_key)` is the only OpenAI SDK client constructor (`agent.py` run-query/organize-evidence, `run_nim_evidence.main`, `NimAgent2Adapter`, `diagnosis_stream.worker`); it refuses roles that would need different clients. Every saved stream result carries `model_role` (`name`, `output_mode`, `max_attempts`, `sdk_retries`) beside its existing `model`, `base_url` and `generation_parameters`; the diagnosis `manifest.json` and the Agent 2 model contract carry it too. Requests sent, saved request files and client construction were byte-identical before and after this binding on the offline fixtures for every role.
+`nim_inference.stream_nim_completion(client, role, messages, response_schema=None, *, output_mode=None, schema_name='organizer_selection')` takes the role by name; a `hosted_json_schema` role requires a schema and every other role refuses one. `output_mode` replaces the role's default for one call and is what the saved `model_role.output_mode` records; `schema_name` is the `response_format` `json_schema` name (organizer requests unchanged). Since 2026-12-24 the `agent2` role defaults to hosted; `NimAgent2Adapter(output_mode=ORDINARY_JSON)` runs the message-only ablation, and the mode is part of the Agent 2 model contract and output-dir identity ([Agent2 complete-evidence workflow](AGENT2_COMPLETE_EVIDENCE.md), capacity and output contract). `model_roles.nim_client(roles, api_key)` is the only OpenAI SDK client constructor (`agent.py` run-query/organize-evidence, `run_nim_evidence.main`, `NimAgent2Adapter`, `diagnosis_stream.worker`); it refuses roles that would need different clients. Every saved stream result carries `model_role` (`name`, `output_mode`, `max_attempts`, `sdk_retries`) beside its existing `model`, `base_url` and `generation_parameters`; the diagnosis `manifest.json` and the Agent 2 model contract carry it too. Requests sent, saved request files and client construction were byte-identical before and after this binding on the offline fixtures for every role.
 
 The local/LangChain model paths below use `model_factory.py` and `get_chat_model()`.
 The hosted `run-query` workflow uses the `planner` and `organizer` roles and

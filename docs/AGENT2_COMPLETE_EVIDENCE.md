@@ -62,11 +62,13 @@ Python 驗證原 run、來源紀錄、pointer、scope 與原生值，建立完�
 
 ## 容量與輸出契約
 
-使用普通 messages 內的 JSON 實例要求與 schema 文字，不假定 550B 支援託管 `json_schema`。模型、端點與參數來自 `model_roles.py` 的獨立 `agent2` 角色（自 2026-12-19；值與 Planner 相同，但改動 Planner 不再連帶改變 Agent 2），抽取與綜合共用同一角色；模型契約與每次 `raw_result.json` 記錄 `model_role`。嚴格解析單一 plain/fenced JSON 物件；重複鍵、雜文、未知引用、錯引文或中斷保留為失敗，沒有自動修復或重試。
+Output mode (2026-12-24) is a per-run adapter parameter: `NimAgent2Adapter(output_mode=...)`, default `model_roles.HOSTED_JSON_SCHEMA` (the `agent2` role default), `ORDINARY_JSON` kept for the ablation. Both modes send the same messages: JSON-instance instruction plus the plain pydantic schema text. Hosted mode adds `response_format` `json_schema` (name `agent2_extract` / `agent2_synthesize`) holding `agent2_nim.wire_schema(stage, payload, schema)`: the plain schema with every ID-keyed object closed to this batch's IDs (listed `properties` + `additionalProperties: false`; hosted llguidance rejects `propertyNames` and `not`). Extraction: `accounts`, `irrelevant`, `unprocessed` and each finding's `quotes` list exactly the batch's unit IDs. Synthesis: `not_used[].references` and `evidence_requests[].references` list the batch's node IDs, `evidence[].link_id` is an enum of `citation_links` keys; with no link, `claims` and `summary_claims` must be `{}`. Left plain: claim and readback keys and `summary_claims` keys (model-chosen; subset-of-own-claims needs `propertyNames`), readback `record_id` (any record of the run, wider than the payload). The grammar is a front guard only: `validate_extraction`, `validate_claims` and the strict local parse still run unchanged. The schema sits in the request, so `request.json`, the capacity count and the dir identity include it; `raw_result.json` records the sent `response_format`. Contract `model_role.output_mode` and `protocol` (`hosted_batch_schema_strict_json_links_v1` vs unchanged `ordinary_messages_strict_json_links_v3`) carry the mode, so hosted and ordinary runs never share an output dir; ordinary request and contract bytes equal the pre-2026-12-24 ones. Live basis (2026-12-23, Q6 batch 1): ordinary mode dropped one `}` -> JSONDecodeError; hosted with the plain schema and thinking on returned schema-valid JSON whose `quotes` used invented keys, which the batch-keyed wire schema now excludes.
+
+模型、端點與參數來自 `model_roles.py` 的獨立 `agent2` 角色（自 2026-12-19；值與 Planner 相同，但改動 Planner 不再連帶改變 Agent 2），抽取與綜合共用同一角色；模型契約與每次 `raw_result.json` 記錄 `model_role`。嚴格解析單一 plain/fenced JSON 物件；重複鍵、雜文、未知引用、錯引文或中斷保留為失敗，沒有自動修復或重試。
 
 自 2026-12-13 起，抽取與各層綜合在分批及送出前都使用專案既有的 Nemotron tokenizer 做兩項檢查。自 2026-12-19 起，tokenizer 是宣告的依賴：`tokenizers==0.23.3` 列在 `requirements.txt`，`tokenizer.json` 由 `python agent.py setup-tokenizer` 從固定 commit 的 Hugging Face 網址下載到 git 忽略的 `model_assets/`，SHA256 不符即拒收（`nemotron_tokenizer.py`）。Ultra 與 Lightning 共用同一個檔案。未注入計數器時，缺少套件、缺少檔案或雜湊不符都在建立 `NimAgent2Adapter` 時失敗，錯誤訊息指出安裝指令，不再逐批記為 `capacity_blocked`。
 
-1. 完整請求估值（含指令及 schema）加上 16,384 個輸出 tokens，須在專案工作界線 262,144 內。
+1. 完整請求估值（含指令、schema 及託管模式的 `response_format`）加上 16,384 個輸出 tokens，須在專案工作界線 262,144 內。
 2. 依本批內容估算的回覆須在 16,384 tokens 內。抽取按每段一則說明、一筆發現及該段完整引文估算；前三階段更新後，綜合示例按每節點一則有對象／引用用途／限制的主張估算，衍生節點另列子主張引用。實際允許共同主張及批次未採用理由。此範例只用來估算長度，不送給模型，也不要求每段必須有研究發現。超出時沿用分批或原文切段流程，單項仍放不下則明示未完成。
 
 抽取 ID 的格式為 `T欄位序號_起始位置`，僅在同一次執行中使用。依 `text_plan.json` 回查紀錄、原始欄位與起訖位置。Python 按實際回覆逐項核對，缺項不會自動算成已處理。
@@ -75,7 +77,7 @@ Python 驗證原 run、來源紀錄、pointer、scope 與原生值，建立完�
 
 ## 回查與限制
 
-輸出保留 manifest、完整基本卡、逐筆／逐段狀態、各層綜合、來源 references、實際 request、raw response/partial、usage 原值與去敏錯誤。輸出目錄身分（`manifest.json` `input_hash`）= Agent 2 實際讀取的素材（驗證後 view + run context 的 digest）、問題、scope、模型契約，以及實際送出的抽取／綜合 request（指令全文、schema 與衍生輸入：subject catalog、identities、question context）；來源檔位元組與程式檔不計入，故不改變上述內容的程式修改或檔案重寫不使目錄失效。身分相同的目錄可續跑，已完成卡依完整 cache key、內容 hash 與原文位置再核對後重用；身分不同則在任何寫入或模型呼叫前拒絕，需改寫入新目錄。以舊方案（程式檔雜湊，manifest 無目前身分）建立的目錄不續跑也不轉換：在任何寫入或模型呼叫前以 incompatible（earlier identity scheme）拒絕。自 2026-12-23 `Extraction.absent` 起抽取契約改變，此前以目前方案寫成的目錄同樣被拒絕；兩者皆需寫入新目錄。舊目錄的 `report.json` 等皆仍可讀。歷史執行目錄不覆寫。
+輸出保留 manifest、完整基本卡、逐筆／逐段狀態、各層綜合、來源 references、實際 request、raw response/partial、usage 原值與去敏錯誤。輸出目錄身分（`manifest.json` `input_hash`）= Agent 2 實際讀取的素材（驗證後 view + run context 的 digest）、問題、scope、模型契約，以及實際送出的抽取／綜合 request（指令全文、schema 與衍生輸入：subject catalog、identities、question context）；來源檔位元組與程式檔不計入，故不改變上述內容的程式修改或檔案重寫不使目錄失效。身分相同的目錄可續跑，已完成卡依完整 cache key、內容 hash 與原文位置再核對後重用；身分不同則在任何寫入或模型呼叫前拒絕，需改寫入新目錄。以舊方案（程式檔雜湊，manifest 無目前身分）建立的目錄不續跑也不轉換：在任何寫入或模型呼叫前以 incompatible（earlier identity scheme）拒絕。自 2026-12-23 `Extraction.absent` 起抽取契約改變，此前以目前方案寫成的目錄同樣被拒絕；兩者皆需寫入新目錄。Since the 2026-12-24 hosted default, a default run never resumes an `ordinary_json` dir; that dir resumes only under `output_mode=ORDINARY_JSON`.舊目錄的 `report.json` 等皆仍可讀。歷史執行目錄不覆寫。
 
 DOI/PMID/NCT 只建立可確認的同來源識別碼關聯；保留每份報告與版本，不合併、不刪列，也不據此宣稱獨立研究數。父基因背景不變為異構型證據，未綁定仍未綁定。
 

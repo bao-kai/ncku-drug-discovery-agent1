@@ -11,6 +11,7 @@ from agent2_material import Agent2MaterialReader
 from agent2_nim import NimAgent2Adapter,CapacityError
 from agent2_evidence import Extraction,Synthesis,native_card,validate_extraction
 from agent2_scope import citation_links
+from model_roles import HOSTED_JSON_SCHEMA,ORDINARY_JSON
 from test_agent2_material import material_run,persist_material_run
 from test_execution_organization import execution
 from test_nim_evidence import FakeStream,chunk
@@ -29,14 +30,14 @@ def claim_response(data,statement='Integrated source observations with limitatio
 class NIM:
     base_url='https://integrate.api.nvidia.com/v1/'
     max_retries=0
-    def __init__(self,respond=None):
-        self.requests=[];self.respond=respond
+    def __init__(self,respond=None,mode=HOSTED_JSON_SCHEMA):
+        self.requests=[];self.respond=respond;self.mode=mode
         self.chat=SimpleNamespace(completions=SimpleNamespace(create=self.create))
     def create(self,**request):
         self.requests.append(deepcopy(request))
         assert request['model']=='nvidia/nemotron-3-ultra-550b-a55b'
         assert request['stream'] is True and request['max_tokens']==16384
-        assert 'response_format' not in request
+        assert ('response_format' in request)==(self.mode==HOSTED_JSON_SCHEMA)
         assert 'schema' in request['messages'][0]['content']
         data=json.loads(request['messages'][1]['content'])
         if 'text_units' in data:assert 'summary_claims' not in request['messages'][0]['content']
@@ -55,7 +56,7 @@ class NIM:
         return FakeStream([chunk(json.dumps(response)),chunk(finish='stop')])
 
 
-def runner(client,bound=60000):return Agent2EvidenceWorkflow(NimAgent2Adapter(client,counter=len,bound=bound))
+def runner(client,bound=60000):return Agent2EvidenceWorkflow(NimAgent2Adapter(client,counter=len,bound=bound,output_mode=client.mode))
 
 
 @pytest.mark.parametrize('stage,schema',[('extract',Extraction),('synthesize',Synthesis)])
@@ -157,9 +158,12 @@ def papers(tmp_path,texts,ids=None):
     return Agent2MaterialReader(persist_material_run(e,tmp_path))
 
 
-def test_multiple_batches_contrary_evidence_and_limits_survive_hierarchy(tmp_path):
+# Hosted requests also carry the batch wire schema (node IDs, link enum) -> a larger bound for the same 2-extract,
+# multi-level shape as ordinary at 32000.
+@pytest.mark.parametrize('mode,bound',[(ORDINARY_JSON,32000),(HOSTED_JSON_SCHEMA,36000)])
+def test_multiple_batches_contrary_evidence_and_limits_survive_hierarchy(mode,bound,tmp_path):
     reader=papers(tmp_path,['POSITIVE '+('a'*3400),'NEGATIVE '+('b'*3400),'POSITIVE '+('c'*3400),'NEGATIVE '+('d'*3400)],ids=['7','7','8','9'])
-    client=NIM();report=runner(client,32000).run(reader,tmp_path/'flow',source='europe_pmc')
+    client=NIM(mode=mode);report=runner(client,bound).run(reader,tmp_path/'flow',source='europe_pmc')
     assert report['status']=='completed_selected_scope',report.get('error')
     extract=[json.loads(r['messages'][1]['content']) for r in client.requests if 'text_units' in json.loads(r['messages'][1]['content'])]
     synth=[json.loads(r['messages'][1]['content']) for r in client.requests if 'nodes' in json.loads(r['messages'][1]['content'])]
@@ -524,3 +528,83 @@ def test_absence_notes_survive_a_run_interrupted_after_extraction(material_run,t
     calls=[c for p in out.rglob('model_calls.json') for c in json.loads(p.read_text(encoding='utf-8'))]
     extract=[c for c in calls if c['stage']=='extract']
     assert extract and all(c.get('absent')==[ABSENT] for c in extract)
+
+
+def _stage_payloads():
+    nodes=[dict(id=k,record_ids=['R000001'],items=[dict(native_fact=dict(id='F0',fields=[],context_fact=None))]) for k in ('N1','N2')]
+    return (('extract',{'text_units':[dict(unit_id=k,record_id='R000001',text='Observation') for k in ('T1_0','T2_0')]},Extraction),
+            ('synthesize',dict(nodes={n['id']:n for n in nodes},citation_links=citation_links(nodes)),Synthesis))
+
+
+def test_hosted_wire_schema_lists_only_this_batch_ids_without_grammar_unsupported_keys():
+    from agent2_nim import wire_schema
+    (_,units,_),(_,nodes,_)=_stage_payloads()
+    extract=wire_schema('extract',units,Extraction)
+    for field in (*(extract['properties'][k] for k in ('accounts','irrelevant','unprocessed')),extract['$defs']['TextFinding']['properties']['quotes']):
+        # A foreign key (e.g. an invented quote label) is outside the grammar: listed IDs only, nothing else.
+        assert list(field['properties'])==['T1_0','T2_0'] and field['additionalProperties'] is False
+        assert 'invented_label' not in field['properties']
+    assert extract['$defs']['TextFinding']['properties']['quotes']['minProperties']==1
+    synth=wire_schema('synthesize',nodes,Synthesis)
+    for name in ('UnusedBatch','ResearchNeed'):
+        field=synth['$defs'][name]['properties']['references']
+        assert list(field['properties'])==['N1','N2'] and field['additionalProperties'] is False
+    assert synth['$defs']['CitationUse']['properties']['link_id']['enum']==['L0','L1']
+    empty=wire_schema('synthesize',dict(nodes=nodes['nodes'],citation_links={}),Synthesis)
+    assert all(empty['properties'][k]['additionalProperties'] is False and not empty['properties'][k]['properties']
+               for k in ('claims','summary_claims'))
+    text=json.dumps([extract,synth,empty])
+    assert '"propertyNames"' not in text and '"not"' not in text
+    # Plain schema unchanged: local validation still owns every rule.
+    assert Extraction.model_json_schema()['properties']['accounts']['additionalProperties']=={'type':'string'}
+
+
+@pytest.mark.parametrize('stage,payload,schema',_stage_payloads())
+def test_hosted_request_sends_and_records_the_batch_response_format(stage,payload,schema,tmp_path):
+    counted=[]
+    def counter(text):counted.append(text);return len(text)
+    response=dict(accounts={'T1_0':'Read','T2_0':'Read'}) if stage=='extract' else dict(claims={},
+        not_used=[dict(references={'N1':True,'N2':True},reason='No research content')])
+    client=NIM(lambda data,_:response);adapter=NimAgent2Adapter(client,counter=counter)
+    adapter.complete(stage,payload,schema,tmp_path/'call')
+    sent=client.requests[0]['response_format']
+    assert sent==dict(type='json_schema',json_schema=dict(name='agent2_'+stage,schema=json.loads(json.dumps(
+        __import__('agent2_nim').wire_schema(stage,payload,schema)))))
+    saved=json.loads((tmp_path/'call'/'request.json').read_text(encoding='utf8'))
+    raw=json.loads((tmp_path/'call'/'raw_result.json').read_text(encoding='utf8'))
+    assert saved['response_format']==raw['response_format']==sent
+    assert raw['model_role']['output_mode']==HOSTED_JSON_SCHEMA==adapter.contract['model_role']['output_mode']
+    assert json.dumps(sent['json_schema']['schema'],ensure_ascii=False,separators=(',',':')) in counted[0]  # capacity counts the schema
+
+
+# sha256 of the serialized request/contract built by the pre-hosted adapter (commit efa8091) for _stage_payloads()'s
+# first unit/node, counter=len: ordinary mode must stay byte-identical so earlier ordinary dirs and ablations compare.
+_ORDINARY_BYTES={'extract':'f0c08272ab73f7a50a42abc32644380d165492bd69838986007c594396c09e47',
+                 'synthesize':'05a049766f54a195bf01a92b6fecbcfb07fa8ef7ad266d9d9b8c9ea876a07754',
+                 'contract':'149e50159b3b877b9f6fc215059c68e1da53cff38a42320523bab826abe26fa2'}
+
+
+def test_ordinary_mode_sends_no_response_format_and_keeps_earlier_request_bytes(tmp_path):
+    import hashlib
+    def sha(value):return hashlib.sha256(json.dumps(value,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
+    adapter=NimAgent2Adapter(NIM(mode=ORDINARY_JSON),counter=len,output_mode=ORDINARY_JSON)
+    nodes=[dict(id='N1',record_ids=['R000001'],items=[dict(native_fact=dict(id='F0',fields=[],context_fact=None))])]
+    payloads={'extract':({'text_units':[dict(unit_id='T1_0',record_id='R000001',text='Observation')]},Extraction),
+              'synthesize':(dict(nodes={n['id']:n for n in nodes},citation_links=citation_links(nodes)),Synthesis)}
+    for stage,(payload,schema) in payloads.items():
+        request=adapter.request(stage,payload,schema)
+        assert 'response_format' not in request and sha(request)==_ORDINARY_BYTES[stage]
+    assert sha(adapter.contract)==_ORDINARY_BYTES['contract']
+    adapter.complete('extract',{'text_units':[dict(unit_id='T1_0',record_id='R000001',text='Observation')]},Extraction,tmp_path/'call')
+    raw=json.loads((tmp_path/'call'/'raw_result.json').read_text(encoding='utf8'))
+    assert 'response_format' not in raw and raw['model_role']['output_mode']==ORDINARY_JSON
+
+
+def test_output_mode_is_part_of_output_dir_identity(material_run,tmp_path):
+    out=tmp_path/'flow'
+    assert runner(NIM()).run(Agent2MaterialReader(material_run),out)['status']=='completed_selected_scope'
+    client=NIM(mode=ORDINARY_JSON)
+    with pytest.raises(ValueError,match='incompatible'):runner(client).run(Agent2MaterialReader(material_run),out)
+    assert not client.requests
+    assert runner(NIM(mode=ORDINARY_JSON)).run(Agent2MaterialReader(material_run),tmp_path/'ordinary')['status']=='completed_selected_scope'
+    with pytest.raises(ValueError,match='Unknown Agent2 output mode'):NimAgent2Adapter(NIM(),counter=len,output_mode='json_object')

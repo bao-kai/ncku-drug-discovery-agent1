@@ -2,12 +2,14 @@
 import hashlib
 import json
 import os
+from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 
 import nim_inference as nim
 import run_records
 import nemotron_tokenizer
-from model_roles import nim_client, role as nim_role
+from model_roles import HOSTED_JSON_SCHEMA, ORDINARY_JSON, nim_client, role as nim_role
 from strict_json import parse_json_object
 
 PROJECT_BOUND=262144  # Existing conservative project working bound, not verified hosted capacity.
@@ -58,9 +60,47 @@ def _output_example(payload):
     return None
 
 
+def _closed(field,keys):
+    """dict[str,X] field -> object whose only keys are `keys`, each with the field's value schema."""
+    value=field['additionalProperties']
+    return dict(field,properties={key:deepcopy(value) for key in keys},additionalProperties=False)
+
+
+def wire_schema(stage,payload,schema):
+    """Hosted grammar view of `schema` for one request: ID-keyed objects list exactly this batch's IDs.
+
+    Hosted llguidance rejects propertyNames and not ("Unimplemented keys", organizer_wire) -> listed properties +
+    additionalProperties false. Front guard only: validate_extraction / validate_claims still check every key, quote,
+    coverage and citation rule. Left plain, model-chosen or wider than the payload: claim/readback keys, summary_claims
+    (subset of own claim keys: not expressible without propertyNames), readback record_id (any record of the run).
+    """
+    wire=schema.model_json_schema()
+    if stage=='extract':
+        units=[u['unit_id'] for u in payload.get('text_units',[])]
+        for name in ('accounts','irrelevant','unprocessed'):wire['properties'][name]=_closed(wire['properties'][name],units)
+        quotes=wire['$defs']['TextFinding']['properties']
+        quotes['quotes']=_closed(quotes['quotes'],units)
+    elif stage=='synthesize':
+        nodes=list(payload.get('nodes',{}));links=list(payload.get('citation_links',{}))
+        for name in ('UnusedBatch','ResearchNeed'):
+            props=wire['$defs'][name]['properties'];props['references']=_closed(props['references'],nodes)
+        if links:
+            props=wire['$defs']['CitationUse']['properties'];props['link_id']=dict(props['link_id'],enum=links)
+        else:
+            # No citable link -> no valid claim; an empty enum is not a safe grammar input.
+            for name in ('claims','summary_claims'):wire['properties'][name]=_closed(wire['properties'][name],[])
+    return wire
+
+
 class NimAgent2Adapter:
-    """One ordinary-message JSON call, no hosted schema assumption or repair loop."""
-    def __init__(self,client=None,*,counter=None,bound=PROJECT_BOUND):
+    """One JSON call per stage, no repair loop.
+
+    output_mode: HOSTED_JSON_SCHEMA (default) sends response_format with the batch's wire_schema;
+    ORDINARY_JSON asks for JSON in message text only (ablation). Recorded in the contract -> dir identity.
+    """
+    def __init__(self,client=None,*,counter=None,bound=PROJECT_BOUND,output_mode=AGENT2.output_mode):
+        if output_mode not in (ORDINARY_JSON,HOSTED_JSON_SCHEMA):raise ValueError(f'Unknown Agent2 output mode {output_mode!r}')
+        self.role=replace(AGENT2,output_mode=output_mode)
         self.client=client
         self.bound=bound
         self.counter=counter
@@ -73,9 +113,11 @@ class NimAgent2Adapter:
 
     @property
     def contract(self):
+        # Ordinary contract bytes unchanged -> earlier ordinary_json dirs stay resumable.
+        protocol='ordinary_messages_strict_json_links_v3' if self.role.output_mode==ORDINARY_JSON else 'hosted_batch_schema_strict_json_links_v1'
         return dict(model=AGENT2.model,base_url=AGENT2.base_url,parameters=AGENT2.parameters(),
-                    protocol='ordinary_messages_strict_json_links_v3',bound=self.bound,counter_basis=self.counter_basis,
-                    model_role=AGENT2.record())
+                    protocol=protocol,bound=self.bound,counter_basis=self.counter_basis,
+                    model_role=self.role.record())
 
     def request(self,stage,payload,schema):
         stage_instruction=(
@@ -106,9 +148,13 @@ class NimAgent2Adapter:
             'Research needs remain proposed, not executed; any readback must name an available record/field/range. '
             'Return one JSON data instance matching the following schema, not its definition or Markdown.\n'
             +json.dumps(schema.model_json_schema(),ensure_ascii=False,separators=(',',':')))
-        return dict(model=AGENT2.model,messages=[dict(role='system',content=instruction),
+        request=dict(model=AGENT2.model,messages=[dict(role='system',content=instruction),
             dict(role='user',content=json.dumps(payload,ensure_ascii=False,separators=(',',':')))],
             **AGENT2.parameters())
+        if self.role.output_mode==HOSTED_JSON_SCHEMA:
+            # Part of the request -> in request.json, the capacity count and the dir identity digests.
+            request['response_format']=dict(type='json_schema',json_schema=dict(name='agent2_'+stage,schema=wire_schema(stage,payload,schema)))
+        return request
 
     def capacity(self,request):
         count=self.counter(json.dumps(request,ensure_ascii=False,separators=(',',':'))) if self.counter is not None else None
@@ -126,7 +172,7 @@ class NimAgent2Adapter:
                     output_basis='Illustrative JSON with per-item coverage; excludes reasoning, not an upper bound' if example is not None else None,
                     input_estimate=count,output_reserve=reserve,project_working_bound=self.bound,
                     counter_basis=self.counter_basis,chat_framing='unknown',hosted_capacity_verified=False,
-                    included='Full serialized request, messages, instructions/schema text plus output reserve; not measured usage')
+                    included='Full serialized request (messages, instructions/schema text, response_format when hosted) plus output reserve; not measured usage')
 
     def fits(self,stage,payload,schema):
         return self.capacity(self.request(stage,payload,schema))['status']=='estimated_within_project_bound'
@@ -146,8 +192,10 @@ class NimAgent2Adapter:
         if isinstance(getattr(client,'max_retries',None),int) and client.max_retries!=0:
             client=client.with_options(max_retries=0)
         save(directory/'client_invocation.json',dict(client_requests=1,sdk_retries=0))
-        result=nim.stream_nim_completion(client,'agent2',request['messages'])  # ordinary_json: no response_format.
-        save(directory/'raw_result.json',result)
+        sent=(request.get('response_format') or {}).get('json_schema') or {}
+        result=nim.stream_nim_completion(client,'agent2',request['messages'],sent.get('schema'),
+            output_mode=self.role.output_mode,**({'schema_name':sent['name']} if sent else {}))
+        save(directory/'raw_result.json',result)  # Carries the sent response_format, as on the organizer path.
         if result['status']!='response_received' or result.get('finish_reason')!='stop':
             raise Agent2ModelError(result)
         parsed=schema.model_validate(parse_json_object(result['response_text']))
@@ -155,7 +203,7 @@ class NimAgent2Adapter:
         return parsed
 
     def with_structured_output(self,schema):
-        """Compatibility for the earlier injected-model interface, not NIM response_format."""
+        """Compatibility for the earlier injected-model interface; hosted mode sends the plain schema (no batch IDs)."""
         parent=self
         class Structured:
             def invoke(self,messages):

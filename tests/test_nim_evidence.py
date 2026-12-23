@@ -72,7 +72,7 @@ def test_stream_retains_reported_usage_without_requesting_new_parameters(placeme
     assert result["model_role"] == PLANNER.record()
 
 
-@pytest.mark.parametrize("role,schema", [("planner", {"type": "object"}), ("organizer", None), ("agent2", {"type": "object"})])
+@pytest.mark.parametrize("role,schema", [("planner", {"type": "object"}), ("organizer", None), ("agent2", None)])
 def test_role_and_response_schema_must_agree_before_any_request(role, schema):
     client = Mock()
     with pytest.raises(ValueError, match=role):

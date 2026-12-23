@@ -48,10 +48,11 @@ ROLES = {r.name: r for r in (
              'extra_body': {'chat_template_kwargs': {'enable_thinking': False}}},
             HOSTED_JSON_SCHEMA, 2),
     # Agent 2 extraction and synthesis: one model for both stages, strict local JSON parsing, no repair.
+    # Output mode = default only: NimAgent2Adapter(output_mode=ORDINARY_JSON) keeps the message-only ablation runnable.
     NimRole('agent2', 'nvidia/nemotron-3-ultra-550b-a55b',
             {'temperature': 1, 'top_p': 0.95, 'max_tokens': 16384,
              'extra_body': {'chat_template_kwargs': {'enable_thinking': True}}, 'stream': True},
-            ORDINARY_JSON, 1),
+            HOSTED_JSON_SCHEMA, 1),
     # Retained initial source-support checker (evidence_semantic_checker); no production caller.
     NimRole('semantic_checker', 'nvidia/nemotron-3-ultra-550b-a55b',
             {'temperature': 1, 'top_p': 0.95, 'max_tokens': 16384,

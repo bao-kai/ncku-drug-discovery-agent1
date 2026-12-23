@@ -6,9 +6,10 @@ from datetime import datetime, timezone
 from time import monotonic, sleep
 from typing import Any
 from copy import deepcopy
+from dataclasses import replace
 from run_records import error_record, HEADERS
 from source_http import service_retry_delay
-from model_roles import HOSTED_JSON_SCHEMA, role as nim_role
+from model_roles import HOSTED_JSON_SCHEMA, ORDINARY_JSON, role as nim_role
 
 
 def _completion_attempt(client, result, request_kwargs):
@@ -60,9 +61,18 @@ def _completion_attempt(client, result, request_kwargs):
     return result
 
 
-def stream_nim_completion(client: Any, role: str, messages: list[dict[str, str]], response_schema: dict | None = None) -> dict[str, Any]:
-    """One logical streamed completion for a named `model_roles` role; the role alone sets model, parameters and retries."""
+def stream_nim_completion(client: Any, role: str, messages: list[dict[str, str]], response_schema: dict | None = None, *,
+                          output_mode: str | None = None, schema_name: str = 'organizer_selection') -> dict[str, Any]:
+    """One logical streamed completion for a named `model_roles` role; the role alone sets model, parameters and retries.
+
+    output_mode: run's choice replacing the role default (recorded in model_role); None -> role default.
+    schema_name: response_format json_schema name; default = organizer's wire name (its request bytes unchanged).
+    """
     spec = nim_role(role)
+    if output_mode is not None:
+        if output_mode not in (ORDINARY_JSON, HOSTED_JSON_SCHEMA):
+            raise ValueError(f'Unknown output mode {output_mode!r}')
+        spec = replace(spec, output_mode=output_mode)
     if (spec.output_mode == HOSTED_JSON_SCHEMA) != (response_schema is not None):
         raise ValueError(f'Role {spec.name} ({spec.output_mode}) and response_schema disagree')
     parameters = spec.parameters()
@@ -72,7 +82,7 @@ def stream_nim_completion(client: Any, role: str, messages: list[dict[str, str]]
         from organizer_wire import prepare_selection_request
         request_messages, wire_schema = prepare_selection_request(messages, response_schema)
     format_args = {} if response_schema is None else {'response_format': {
-        'type': 'json_schema', 'json_schema': {'name': 'organizer_selection', 'schema': deepcopy(wire_schema if wire_schema is not None else response_schema)}}}
+        'type': 'json_schema', 'json_schema': {'name': schema_name, 'schema': deepcopy(wire_schema if wire_schema is not None else response_schema)}}}
     result: dict[str, Any] = {
         "model": spec.model, "base_url": spec.base_url,
         "generation_parameters": deepcopy(parameters),

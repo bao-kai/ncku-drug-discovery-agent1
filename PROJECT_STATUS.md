@@ -47,6 +47,13 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-24 Agent 2 hosted structured output (batch-keyed wire schema)
+
+- Failure: live Q6 extraction in `ordinary_json` dropped one `}` -> JSONDecodeError, run halted. Manually run probe (same request, hosted `response_format` with the plain `Extraction` schema, thinking on): schema-valid JSON in 594 s, but `validate_extraction` failed because finding `quotes` used invented keys instead of batch unit IDs.
+- `NimAgent2Adapter(output_mode=...)`: default `HOSTED_JSON_SCHEMA` (`agent2` role default), `ORDINARY_JSON` kept runnable for the ablation. Hosted requests carry `response_format` `json_schema` `agent2_<stage>` = `agent2_nim.wire_schema`: unit-keyed `accounts` / `irrelevant` / `unprocessed` / `quotes` and node-keyed `not_used` / `evidence_requests` references list exactly the batch IDs with `additionalProperties: false`, and `link_id` is an enum of the batch's `citation_links`. No `propertyNames` / `not`. Local validation unchanged and still runs.
+- `stream_nim_completion` gains `output_mode` (per-call override, recorded in `model_role`) and `schema_name`; organizer requests byte-identical. The schema is part of `request.json`, the capacity count and the dir identity; `raw_result.json` records the sent `response_format`. The contract's `protocol` and `model_role.output_mode` differ by mode -> hosted and ordinary runs never share a dir. Ordinary request and contract bytes equal the previous ones, so earlier ordinary dirs resume only with `output_mode=ORDINARY_JSON`.
+- Evidence: offline tests in `tests/test_agent2_complete_evidence.py` check four things: the wire schema excludes a foreign key; a hosted request sends and records `response_format`; ordinary mode sends none and matches frozen pre-change sha256s; mode is part of dir identity. No live call. Open: a live hosted run on Q6 (needs maintainer authorization). Docs: [Agent 2](docs/AGENT2_COMPLETE_EVIDENCE.md), [model configuration](docs/MODEL_CONFIGURATION.md).
+
 ## 2026-12-24 Agent 1 stage 3 selection provenance and research comparisons
 
 - Numeric target filters distinguish strict and inclusive lower bounds. Existing scores, weights, ranking rules and defaults are unchanged.

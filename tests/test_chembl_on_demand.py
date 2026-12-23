@@ -66,6 +66,8 @@ def test_empty_is_distinct_from_past_end():
 @pytest.mark.parametrize('raw', [
     None, {'activities': []}, {'page_meta': {'total_count': 0, 'offset': 0, 'limit': 20}},
     page('activities', [], 'many'),
+    page('activities', [], 2),                                      # empty before the end
+    page('activities', [activity(1)], 1, next_url='another-page'),  # continuation past the total
     page('activities', [activity(1)], 1, offset=20),                 # offset not the requested one
     page('activities', [activity(n) for n in range(21)], 21),        # more rows than the page bound
     page('activities', [activity(1), activity(2)], 1),               # more rows than total

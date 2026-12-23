@@ -89,6 +89,8 @@ def read_page(kind: str, request_args: dict, raw) -> dict:
     params = request_args['params']
     if offset != params['offset'] or len(rows) > min(limit, PAGE_LIMIT) or (rows and offset + len(rows) > total):
         raise ValueError(f'ChEMBL {kind} page_meta contradicts request or records')
+    if (not rows and offset < total) or (meta.get('next') and offset + len(rows) >= total):
+        raise ValueError(f'ChEMBL {kind} page contradicts total_count')
     wanted = {k[:-4]: set(v.split(',')) for k, v in params.items() if k.endswith('__in')}
     for row in rows:
         if not isinstance(row, dict) or row.get(spec['identity']) in (None, ''):

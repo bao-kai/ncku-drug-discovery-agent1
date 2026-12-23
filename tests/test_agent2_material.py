@@ -359,6 +359,18 @@ def test_manifest_partial_run_is_not_analysis_ready(tmp_path):
     assert reader.select()['material_status']['scope_state']=='material_unavailable'
 
 
+@pytest.mark.parametrize('layout',['1.1','legacy'])
+def test_a_linked_null_preparation_is_refused_not_partial(tmp_path,layout):
+    # Only a missing link is a partial; a linked file holding JSON null must not read as "no preparation".
+    if layout=='1.1':
+        summary=manifest_run(execution(),tmp_path);prep=tmp_path/'organization.1.preparation.json'
+    else:
+        summary=persist_material_run(execution(),tmp_path);prep=tmp_path/'organization.preparation.json'
+    prep.write_text('null',encoding='utf8')
+    with pytest.raises(ValueError,match='must be a JSON object'):
+        Agent2MaterialReader(summary)
+
+
 def test_manifest_preparation_is_checked_against_its_execution(tmp_path):
     summary=manifest_run(execution(),tmp_path)
     prep=tmp_path/'organization.1.preparation.json'

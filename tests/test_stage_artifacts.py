@@ -685,9 +685,60 @@ def test_organization_1_1_has_bare_links_and_no_delivery_copy():
     for change in (dict(prepared_input_file='/abs/organization.1.preparation.json'),
                    dict(followup=dict(execution_file='sub/organization.1.followup.execution.json')),
                    dict(supplements=[dict(prepared_input_file='..')]), dict(source_execution_file=None),
-                   dict(material_delivery={}), dict(initial_groups=[])):
-        with pytest.raises(ValueError):
+                   dict(material_delivery={}), dict(initial_groups=[]), dict(resumed_from=''),
+                   dict(followup=dict(failed_supplements={})), dict(followup=dict(failed_supplements=[1])),
+                   dict(followup=dict(failed_supplements=None))):
+        with pytest.raises(ValueError):  # a model validation error, never a TypeError from inside the validator
             OrganizationReport.model_validate(dict(document, **change))
+    resumed = OrganizationReport.model_validate(dict(document, resumed_from='organization.1.json', followup=dict(
+        failed_supplements=[dict(prepared_input_file='organization.2.supplement.1.preparation.json')])))
+    assert resumed.resumed_from == 'organization.1.json'
+
+
+def _divergent_run(directory, e, *, organization_question=None):
+    """1.1 run whose three candidate pairs differ: files.execution = base, organization.prepared_input_file =
+    attempt-1 preparation, material = the follow-up pair. Only `material` is Agent 2's pair."""
+    run = RunDirectory.create(directory)
+    start = dict(schema_version='1.1', run_id=e['run_id'], question=e['manifest']['original_question'],
+                 status='running', elapsed_seconds=0.0, stages={}, files={}, material=None, working={})
+    run.commit(start)
+    prepared = bridge.prepare_execution(e)
+    run.seal('execution.json', json.dumps(e))
+    run.seal('organization.1.preparation.json', prepared.model_dump_json())
+    run.seal('organization.1.followup.execution.json', json.dumps(e))
+    run.seal('organization.1.followup.preparation.json', prepared.model_dump_json())
+    organization = organization_document(e, prepared)  # prepared_input_file: organization.1.preparation.json
+    if organization_question is not None:
+        organization['research_question'] = organization_question
+    run.seal('organization.1.json', json.dumps(organization))
+    run.commit(dict(start, status='incomplete',
+                    files=dict(execution='execution.json', organization='organization.1.json'),
+                    material=dict(execution='organization.1.followup.execution.json',
+                                  preparation='organization.1.followup.preparation.json')))
+    return directory / 'summary.json'
+
+
+def test_manifest_pair_is_material_never_files_or_organization_links(tmp_path):
+    e = base_execution()
+    summary = _divergent_run(tmp_path, e)
+    run = load_linked_run(summary)
+    assert (Path(run.execution_path).name, Path(run.preparation_path).name) == (
+        'organization.1.followup.execution.json', 'organization.1.followup.preparation.json')
+    assert run.organization.prepared_input_file == 'organization.1.preparation.json'  # provenance, not followed
+    reader = Agent2MaterialReader(summary)
+    assert (Path(reader.delivery['execution_file']).name, Path(reader.delivery['preparation_file']).name) == (
+        'organization.1.followup.execution.json', 'organization.1.followup.preparation.json')
+    # A broken file outside the pair is never read: base execution and attempt-1 preparation are not the pair.
+    for name in ('execution.json', 'organization.1.preparation.json'):
+        (tmp_path / name).write_text('null', encoding='utf-8')
+    assert Path(load_linked_run(summary).execution_path).name == 'organization.1.followup.execution.json'
+    Agent2MaterialReader(summary)
+
+
+def test_manifest_run_refuses_a_foreign_organization_question(tmp_path):
+    e = base_execution()
+    with pytest.raises(ValueError, match='organization question differs'):
+        load_linked_run(_divergent_run(tmp_path, e, organization_question='A different question'))
 
 
 def test_a_malformed_manifest_is_refused_not_read_as_legacy(tmp_path):

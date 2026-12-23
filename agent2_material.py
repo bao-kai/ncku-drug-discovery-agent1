@@ -68,8 +68,8 @@ class Agent2MaterialReader:
         self.group_scopes = {}
         self.plan_material_status = []
         prepared_path = run.preparation_path
-        if run.preparation is None:
-            return  # A source-only partial retains its entry and is not analysis-ready.
+        if prepared_path is None:
+            return  # Only a missing link is a source-only partial: it retains its entry and is not analysis-ready.
         if not self.execution:
             raise ValueError('Native preparation requires its saved source execution')
         saved = run.preparation  # load_linked_run's one read of the cited copy; checked below against the recompute

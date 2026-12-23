@@ -25,6 +25,7 @@ from run_records import same_json, save, write_text
 
 Number = Union[int, float]  # strict union keeps the saved type; strict `float` would turn 2 into 2.0
 UNVERSIONED = '0'  # label of a document written before its artifact carried schema_version
+MANIFEST = 'summary.json'  # run entry file: the legacy summary or the layout 1.1 RunManifest
 
 
 class ArtifactVersionError(ValueError):
@@ -350,10 +351,13 @@ class OrganizationReport(_Artifact):
     @model_validator(mode='after')
     def _bare_links(self):
         followup = self.followup or {}
-        packets = (self.supplements or []) + (followup.get('failed_supplements') or [])
+        failed = followup.get('failed_supplements', [])  # free-form follow-up record: its packet list checked here
+        if not isinstance(failed, list) or not all(isinstance(p, dict) for p in failed):
+            raise ValueError(f'{self.KIND}: followup.failed_supplements must be a list of objects')
         nested = [followup[k] for k in ('execution_file', 'prepared_input_file') if k in followup]
-        nested += [p['prepared_input_file'] for p in packets if isinstance(p, dict) and 'prepared_input_file' in p]
-        top = [self.prepared_input_file, self.source_execution_file] + ([self.resumed_from] if self.resumed_from else [])
+        nested += [p['prepared_input_file'] for p in (self.supplements or []) + failed if 'prepared_input_file' in p]
+        top = [self.prepared_input_file, self.source_execution_file] + (
+            [] if self.resumed_from is None else [self.resumed_from])  # present = a link; '' is no bare name
         _require_bare(top + nested, self.KIND)
         return self
 
@@ -543,13 +547,23 @@ class RunManifest(_Artifact):
         material = self.material.model_dump(exclude_none=True).values() if self.material else ()
         return set(self.files.model_dump(exclude_none=True).values()) | set(material)
 
+    def working_names(self) -> set[str]:
+        return set(self.working.model_dump(exclude_none=True).values())
+
     @model_validator(mode='after')
     def _names(self):
-        working = set(self.working.model_dump(exclude_none=True).values())
-        _require_bare(self.effective_names() | working, self.KIND)
-        if working & self.effective_names():
-            raise ValueError(f'{self.KIND}: working files {sorted(working & self.effective_names())} are also named '
-                             'as effective (sealed) files')
+        """Names are compared casefolded: on a case-insensitive file system (Windows, macOS default) two spellings
+        are one file -> a working spelling of a sealed file would let ckpt overwrite it."""
+        working, effective = self.working_names(), self.effective_names()
+        _require_bare(effective | working, self.KIND)
+        fold = lambda names: {n.casefold() for n in names}
+        if MANIFEST.casefold() in fold(effective | working):
+            raise ValueError(f'{self.KIND}: a link may not name the manifest {MANIFEST} itself')
+        if fold(working) & fold(effective):
+            raise ValueError(f'{self.KIND}: working files {sorted(working)} are also named as effective (sealed) files '
+                             f'{sorted(effective)} (names compared case-insensitively)')
+        if len(fold(effective | working)) != len(effective | working):
+            raise ValueError(f'{self.KIND}: one file is linked in two spellings: {sorted(effective | working)}')
         return self
 
 
@@ -630,7 +644,7 @@ class LinkedRun:
     execution_path: str | None  # 1.1: material.execution; legacy: material_delivery.execution_file, else the summary's delivery.execution_file
     execution: dict  # validated document of execution_path; {} when it is not saved
     preparation_path: str | None
-    preparation: dict | None  # raw JSON of preparation_path; None when not saved
+    preparation: dict | None  # raw JSON object of preparation_path; None exactly when preparation_path is None
 
 
 def _bound(copy, run_id, question, label):
@@ -646,6 +660,17 @@ def _bound(copy, run_id, question, label):
 
 def _saved(path):
     return os.path.abspath(path) if path and Path(path).is_file() else None
+
+
+def _linked_preparation(path):
+    """Raw JSON of a linked preparation. Only a missing link means a source-only partial: a linked file holding
+    anything but an object (JSON null included) is refused, never read as "no preparation"."""
+    if path is None:
+        return None
+    raw = json.loads(Path(path).read_text(encoding='utf-8'))
+    if not isinstance(raw, dict):
+        raise ValueError(f'{path}: linked preparation must be a JSON object, got {type(raw).__name__}')
+    return raw
 
 
 def _check_execution_binding(summary, execution, run_question):
@@ -700,7 +725,7 @@ def _load_manifest_run(path, raw) -> LinkedRun:
     execution = _load(ExecutionReport, execution_path).document() if execution_path else {}
     if execution:
         _check_execution_binding(manifest, execution, run_question)
-    preparation = json.loads(Path(preparation_path).read_text(encoding='utf-8')) if preparation_path else None
+    preparation = _linked_preparation(preparation_path)
     return LinkedRun(summary_path=path, summary=manifest, organization_path=organization_path,
                      organization=organization, material_delivery={}, execution_path=execution_path,
                      execution=execution, preparation_path=preparation_path, preparation=preparation)
@@ -743,7 +768,7 @@ def _load_legacy_run(path) -> LinkedRun:
         raise ValueError('Linked run organization question differs from the run question')
     preparation_path = _saved(at_material(material_delivery.get('preparation_file'))
                               or (at_organization(organization.prepared_input_file) if organization else None))
-    preparation = json.loads(Path(preparation_path).read_text(encoding='utf-8')) if preparation_path else None
+    preparation = _linked_preparation(preparation_path)
     return LinkedRun(summary_path=path, summary=summary, organization_path=organization_path,
                      organization=organization, material_delivery=material_delivery,
                      execution_path=execution_path, execution=execution, preparation_path=preparation_path,

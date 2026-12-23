@@ -442,3 +442,54 @@ def test_layout_1_1_resume_refuses_an_unfinished_first_pass(monkeypatch, tmp_pat
     assert run.manifest.working.organization == 'organization.1.json'
     with pytest.raises(ValueError, match='first pass incomplete'):
         bridge.resume_organization(run, object())
+
+
+def test_layout_1_1_resume_restarts_from_the_first_pass_status(monkeypatch, tmp_path):
+    """Stop at the final commit of an attempt whose PMID lookup errored (follow-up lowered it to incomplete): the
+    resumed attempt starts from the first-pass status, so a successful retry ends as a fresh run does."""
+    from run_layout import RunDirectory
+    from test_execution_organization import layout_run
+    failed = lambda **kw: {'source_url': 'https://example.org/456', 'status': 'error', 'raw_record': None,
+                           'error': 'lookup failed'}
+    _followup_mocks(monkeypatch, failed)
+    probe = layout_run(trial_execution(), tmp_path / 'probe')
+    names = _stop_at(monkeypatch)
+    assert bridge.organize_execution(probe, object())['status'] == 'incomplete'
+    final_commit = len(names) - names[::-1].index('summary.json')
+    run = layout_run(trial_execution(), tmp_path / 'run')
+    _stop_at(monkeypatch, final_commit)  # before its replace
+    with pytest.raises(HardStop):
+        bridge.organize_execution(run, object())
+    run = RunDirectory.open(run.directory)
+    assert run.manifest.working.organization == 'organization.1.json'
+    _stop_at(monkeypatch)
+    _followup_mocks(monkeypatch)
+    report = bridge.resume_organization(run, object())
+    assert report['followup']['requests'][0]['status'] == 'success' and report['supplements']
+    assert report['status'] == run.manifest.status == 'references_validated'
+
+
+def test_layout_1_1_resume_refuses_a_checkpoint_linking_another_preparation(monkeypatch, tmp_path):
+    """The working checkpoint's preparation link must be its own first-pass preparation of the base execution: a link
+    to attempt 1's follow-up preparation is refused before any commit, so a caught error cannot commit it as material
+    and the committed pair Agent 2 reads stays."""
+    from run_layout import RunDirectory
+    from test_execution_organization import layout_run
+    _followup_mocks(monkeypatch)
+    run = layout_run(trial_execution(), tmp_path / 'run')
+    bridge.organize_execution(run, object())
+    def failing(*args, **kwargs):
+        raise RuntimeError('follow-up execution failed')
+    monkeypatch.setattr(bridge, 'execute_followups', failing)
+    with pytest.raises(RuntimeError):
+        bridge.organize_execution(run, object())
+    attempt = run.directory / 'organization.2.json'
+    document = json.loads(attempt.read_text(encoding='utf-8'))
+    document['prepared_input_file'] = 'organization.1.followup.preparation.json'
+    attempt.write_text(json.dumps(document), encoding='utf-8')
+    committed = (run.directory / 'summary.json').read_bytes()
+    with pytest.raises(ValueError, match='not the base-execution pair'):
+        bridge.resume_organization(RunDirectory.open(run.directory), object())
+    assert (run.directory / 'summary.json').read_bytes() == committed
+    assert not any(p.name.startswith('organization.3') for p in run.directory.iterdir())
+    assert _records(run) == 1

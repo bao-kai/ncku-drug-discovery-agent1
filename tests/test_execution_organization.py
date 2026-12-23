@@ -255,3 +255,10 @@ def test_layout_1_1_refuses_legacy_arguments_and_foreign_base_execution(tmp_path
     (foreign.directory / 'execution.json').write_text(json.dumps(e), encoding='utf-8')
     with pytest.raises(ValueError, match='different run'):
         bridge.organize_execution(foreign, object())
+
+
+def test_legacy_keyword_call_still_organizes(monkeypatch, tmp_path):
+    """Callers outside the repo may name the first parameter: organize_execution(execution=...)."""
+    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', fake_stream)
+    report = bridge.organize_execution(execution=execution(), client=object(), output_path=tmp_path / 'organized.json')
+    assert report['status'] == 'references_validated'

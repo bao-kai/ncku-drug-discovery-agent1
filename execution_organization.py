@@ -4,6 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 from collections import defaultdict
 from datetime import datetime
+import json
 from pathlib import Path
 from time import perf_counter
 from uuid import NAMESPACE_URL, uuid5
@@ -502,12 +503,17 @@ def _organize(execution, client, store, followup):
         verification = verify_evidence_result(preparation, result)
         report['groups'].append({'group_id': group.group_id, 'result': result, 'verification': verification})
         store.save(report)
-    all_valid = all(g['result']['status'] == 'references_validated' and g['verification']['status'] != 'failed'
-                    for g in report['groups'])
-    report['status'] = ('no_material' if not report['groups'] else
-                        'references_validated' if all_valid and execution['status'] == 'completed' else 'incomplete')
+    report['status'] = _first_pass_status(execution, report['groups'])
     store.save(report)  # Persist the first accepted/failed pass before any supplemental work.
     return _complete(execution, followup(report), store)
+
+
+def _first_pass_status(execution, groups):
+    """Report status after the organizer pass, before the follow-up (which only lowers it or lifts no_material)."""
+    all_valid = all(g['result']['status'] == 'references_validated' and g['verification']['status'] != 'failed'
+                    for g in groups)
+    return ('no_material' if not groups else
+            'references_validated' if all_valid and execution['status'] == 'completed' else 'incomplete')
 
 
 def _complete(execution, report, store):
@@ -517,22 +523,23 @@ def _complete(execution, report, store):
     return report
 
 
-def organize_execution(source, client, output_path=None, *, execution_path=None):
+def organize_execution(execution, client, output_path=None, *, execution_path=None):
     """Prepare, organize all material groups once each, verify and save progress.
 
     organize_execution(run, client): layout 1.1 run (run_layout.RunDirectory) -> new attempt on the manifest's base
     execution. organize_execution(execution, client, output_path, execution_path=...): legacy files beside output_path
-    (bare-file commands, Q2 b)."""
-    if isinstance(source, RunDirectory):
+    (bare-file commands, Q2 b). First parameter keeps its legacy name `execution` -> keyword callers still work."""
+    if isinstance(execution, RunDirectory):
         if output_path is not None or execution_path is not None:
             raise TypeError('A layout 1.1 run names its own files: organize_execution(run, client)')
-        execution, name = _base_execution(source)
-        store = _RunAttempt(source, name)
+        run = execution
+        execution, name = _base_execution(run)
+        store = _RunAttempt(run, name)
         return store.run_attempt(lambda: _organize(
             execution, client, store, lambda report: _finish_followup(execution, report, client, store)))
     if output_path is None:
         raise TypeError('organize_execution(execution, client, output_path): output path required')
-    execution, output_path = source, Path(output_path)
+    output_path = Path(output_path)
     output_files = {output_path.resolve()} | {output_path.with_suffix(s).resolve() for s in
                     ('.preparation.json', '.followup.execution.json', '.followup.preparation.json')}
     if execution_path and Path(execution_path).resolve() in output_files:
@@ -571,12 +578,32 @@ def resume_organization(run, client):
         raise ValueError(f'{working}: first pass incomplete, nothing to resume; re-organize with '
                          'organize_execution(run, client)')
     execution, name = _base_execution(run)
-    store = _RunAttempt(run, name)
     report = {k: v for k, v in previous.document().items() if k not in _FOLLOWUP_KEYS}
+    _check_resumed_pair(run, working, report, execution, name)  # before anything of it can become material
+    report['status'] = _first_pass_status(execution, report['groups'])  # p's copy may hold its follow-up status
     report['resumed_from'] = working
+    store = _RunAttempt(run, name)
     store.pending = (name, report['prepared_input_file'], None)
     store.save(report)  # org.r + attempt start commit (working.organization = org.r)
     return store.run_attempt(lambda: _complete(execution, _finish_followup(execution, report, client, store), store))
+
+
+def _check_resumed_pair(run, working, report, execution, name):
+    """The working attempt's base pair = (base execution, p's own first-pass preparation), the preparation byte-equal to
+    its recompute bar generated_at. The checkpoint is a working file (ckpt) -> its links are unchecked until here; a
+    wrong link committed as material by a caught error would replace the committed pair Agent 2 reads."""
+    validate_organization_run(execution, report)
+    prepared = report.get('prepared_input_file')
+    expected = working.removesuffix('.json') + '.preparation.json'
+    saved = None
+    if (report.get('source_execution_file'), prepared) == (name, expected) and sealed_run_file(run.path(prepared)):
+        saved = json.loads(run.path(prepared).read_text(encoding='utf-8'))
+        saved.pop('generated_at', None)
+    fresh = json.loads(prepare_execution(execution).model_dump_json())
+    fresh.pop('generated_at', None)
+    if saved is None or not same_json(saved, fresh):
+        raise ValueError(f'{working}: its preparation link is not the base-execution pair it was organized from; '
+                         're-organize with organize_execution(run, client)')
 
 
 def finish_followup(execution, report, client, output_path):

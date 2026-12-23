@@ -9,6 +9,7 @@ from agent2_material import Agent2MaterialReader
 from evidence_models import resolve_json_pointer
 from execution_organization import prepare_execution, verify_execution_preparation
 from filter_assessment import selection_audits
+from test_agent2_complete_evidence import NIM, runner
 from test_agent2_material import _edit, _prep_path, persist_material_run
 from test_selection_audit import native_run
 
@@ -94,6 +95,16 @@ def test_saved_run_reads_back_scoped_rows_with_resolvable_pointers(audited_run):
     assert rank['row_count'] == 4 and [row['position'] for row in rank['rows']] == [2]  # full-order position kept
     whole = audit_results(Agent2MaterialReader(audited_run).select())
     assert {len(r['result']['rows']) for r in whole} == {4}
+
+
+def test_scoped_card_cites_full_order_index(audited_run, tmp_path):
+    workflow = runner(NIM())
+    workflow.run_saved(audited_run, tmp_path / 'cards-run', target_id='A')
+    card, = [c for c in workflow.cards.values() if c['anchors'].get('method') == 'rank_order_audit_v1']
+    entry, = card['native_entries']
+    assert entry['pointer'].endswith('/rows/1')
+    execution = json.loads(Path(card['reference']['execution_file']).read_text(encoding='utf8'))
+    assert resolve_json_pointer(execution, entry['pointer']) == entry['value']
 
 
 def test_forged_saved_ledger_is_rejected_by_the_reader(audited_run):

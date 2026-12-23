@@ -250,6 +250,13 @@ def test_material_naming_both_targets_is_never_attributed():
     assert report['status'] == 'comparable'
 
 
+def test_shared_study_matches_even_when_only_one_source_supplies_doi():
+    run = symmetric()
+    run.add('c2', 'b2', {'pmid': '1', 'doi': '10.1/X'}, 'original_research', ['mutation'])
+    assert run.compare()['studies_attributed_to_several_targets'] == [
+        dict(study_key='doi:10.1/x|pmid:1', target_refs=['t1', 't2'])]
+
+
 def test_native_target_scope_binds_only_its_own_target_and_shared_study_is_listed():
     run = symmetric()
     run.add('c2', 'b2', {'pmid': '1'}, 'original_research', ['mutation'])

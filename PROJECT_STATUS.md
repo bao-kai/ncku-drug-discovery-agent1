@@ -47,6 +47,13 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-24 Agent 1 stage 3 selection provenance and research comparisons
+
+- Numeric target filters distinguish strict and inclusive lower bounds. Existing scores, weights, ranking rules and defaults are unchanged.
+- The selection audit records predicate outcomes, missing values, tie decisions and source locations. The preparation ledger checks saved results against a recomputation and reads cited values from raw responses. Agent 2 receives scoped rows with their original execution pointers. Older executions without an audit retain their previous delivery shape.
+- An explicit `compare_evidence_types` step requests an Organizer comparison of first-pass upstream studies. See `target_comparisons` in the organization report for per-target denominators, evidence types, shared publication IDs and comparability limits. Follow-up material is reported separately. Classification remains model interpretation in Agent 1.
+- Offline tests use mocked calls. The changed Planner prompt still needs an authorized live check. See [Plan execution](docs/PLAN_TOOL_EXECUTION.md), [organization](docs/EXECUTION_ORGANIZATION.md) and [Agent 2](docs/AGENT2_COMPLETE_EVIDENCE.md).
+
 ## 2026-12-23 Agent 2 extraction absence notes
 
 - Failure: the authorized live Agent 2 run on saved Q6 (3014 records) halted at extraction call 1, `findings.1.quotes` too_short: the model reported what the batch lacks for the question as quote-less findings, the contract had no other place for it. Per-unit `accounts` does not fit (unit -> read status; an absence belongs to no unit).

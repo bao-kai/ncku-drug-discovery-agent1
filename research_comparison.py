@@ -272,16 +272,20 @@ def compare_targets(execution: dict, preparation: EvidencePreparation | dict, or
             axes[axis] = dict(status='consistent' if empty else 'not_established', per_target=per,
                               reason=None if empty else f'{axis} present: counts cover retrieved, classified material only')
     blocking = [a for a in AXES if axes[a]['status'] != 'consistent']
-    common = defaultdict(list)
-    for target in targets:
-        for study in target['original_studies']:
-            common[study['study_key']].append(target['target_ref'])
+    common = []
+    publications = [dict(target_ref=t['target_ref'], ids={(c['kind'], c['value']) for c in s['citation_ids']})
+                    for t in targets for s in t['original_studies']]
+    for members in _citation_clusters(publications):
+        refs = list(dict.fromkeys(m['target_ref'] for m in members))
+        ids = set().union(*(m['ids'] for m in members))
+        if len(refs) > 1 and not _conflicting_ids(ids):
+            common.append(dict(study_key='|'.join(f'{k}:{v}' for k, v in sorted(ids)), target_refs=refs))
     return dict(
         comparison_contract=CONTRACT, source_run_id=run_id, target_refs=list(target_refs),
         status='comparable' if not blocking else 'not_comparable',
         not_comparable_axes=[dict(axis=a, status=axes[a]['status'], reason=axes[a]['reason']) for a in blocking],
         axes=axes, targets=targets, shared_records_not_attributed=shared,
-        studies_attributed_to_several_targets=[dict(study_key=k, target_refs=v) for k, v in common.items() if len(v) > 1],
+        studies_attributed_to_several_targets=common,
         counting_rules=dict(
             unit='distinct study: verified original_research label + stable citation ID; merged across sources by any shared pmid/pmcid/doi',
             excluded_from_denominator=['review', 'trial_registration', 'database_record', 'undetermined',
@@ -345,7 +349,7 @@ def plan_comparisons(execution: dict, preparation: EvidencePreparation, organiza
     return output
 
 
-def _merge(studies: list[dict]) -> list[dict]:
+def _citation_clusters(studies: list[dict]):
     """Union records sharing any citation ID; one study keeps every source record."""
     parent = list(range(len(studies)))
 
@@ -365,11 +369,19 @@ def _merge(studies: list[dict]) -> list[dict]:
     clusters = defaultdict(list)
     for i in range(len(studies)):
         clusters[find(i)].append(studies[i])
+    return clusters.values()
+
+
+def _conflicting_ids(ids):
+    return any(len({v for k, v in ids if k == kind}) > 1 for kind in ('pmid', 'pmcid', 'doi'))
+
+
+def _merge(studies: list[dict]) -> list[dict]:
     output = []
-    for members in clusters.values():
+    for members in _citation_clusters(studies):
         ids = set().union(*(m['ids'] for m in members))
         labels = {m['entry']['study_type']['label'] for m in members} - {'undetermined'}
-        conflict = len({v for k, v in ids if k == 'pmid'}) > 1 or len({v for k, v in ids if k == 'doi'}) > 1
+        conflict = _conflicting_ids(ids)
         study_type = ('conflicting_study_type' if conflict or len(labels) > 1 else
                       next(iter(labels)) if labels else 'undetermined')
         types = sorted({label['evidence_type'] for m in members for label in m['entry']['evidence_types']['labels']})

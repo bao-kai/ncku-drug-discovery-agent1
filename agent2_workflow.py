@@ -356,7 +356,8 @@ class Agent2EvidenceWorkflow:
             anchors={k:deepcopy(v) for k,v in result.items() if k not in ('rows',)} if 'rows' in result else dict(scope=item['scope'])
             values=result['rows'] if 'rows' in result else [dict(field=k,value=v) for k,v in result.items()]
             self.cards[rid]=dict(record_id=rid,kind='saved_python_derivation',source='python',anchors=anchors,
-                native_entries=[dict(pointer=ref['pointer']+'/rows/'+str(j) if 'rows' in result else ref['pointer']+'/'+str(v['field']),
+                native_entries=[dict(pointer=(ref['row_pointers'][j] if 'row_pointers' in ref else
+                                              ref['pointer']+'/rows/'+str(j) if 'rows' in result else ref['pointer']+'/'+str(v['field'])),
                                      value=deepcopy(v),native_row='rows' in result and isinstance(v,dict),meaning='Saved original Python value and scope; not recomputed') for j,v in enumerate(values)],
                 reference=deepcopy(ref),findings=[],text_status='not_required')
             self.cards[rid]['facts']=fact_index(self.cards[rid]['native_entries'])

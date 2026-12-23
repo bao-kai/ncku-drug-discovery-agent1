@@ -5,6 +5,7 @@ from pathlib import Path
 
 from evidence_models import EvidencePreparation
 from evidence_selection import group_selection_scope
+from execution_coverage import collection_contract_recorded
 from execution_organization import material_delivery_metadata, prepare_execution
 from run_records import same_json
 from stage_artifacts import RunManifest, load_linked_run
@@ -76,7 +77,19 @@ class Agent2MaterialReader:
         EvidencePreparation.model_validate(saved)  # Shape only; values are compared raw below.
         # Recomputed, not read: same function the Organizer writes with. A saved-copy edit cannot reach Agent 2.
         self.preparation = prepare_execution(self.execution)
-        _verify_saved_copy(saved, self.preparation)
+        try:
+            _verify_saved_copy(saved, self.preparation)
+        except ValueError as strict:
+            # Execution written before the Plan collection contract: its copy may be the then-writer's output. One exact
+            # legacy recompute, verified and served as is; any other difference keeps the current error.
+            if collection_contract_recorded(self.execution):
+                raise
+            try:
+                legacy = prepare_execution(self.execution, pre_contract=True)
+                _verify_saved_copy(saved, legacy)
+            except ValueError:
+                raise strict from None
+            self.preparation = legacy
         self.question = self.preparation.research_question
         expected = basic_record_inventory(self.preparation)
         if saved_index is not None and not same_json(saved_index, expected):

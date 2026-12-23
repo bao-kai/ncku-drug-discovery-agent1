@@ -5,7 +5,8 @@ from evidence_selection import group_selection_scope
 from target_evidence_inventory import target_inventory,filter_inventory
 
 
-def assessed_filters(execution):
+def assessed_filters(execution, pre_contract=False):
+    """pre_contract: legacy recompute of a pre-contract execution -> no input_population key when the step recorded none."""
     specs={s['step_id']:s for s in execution['manifest'].get('plan_steps',[])}
     steps={s['step_id']:s for s in execution['steps']};result=[]
     def ancestors(sid):
@@ -41,6 +42,7 @@ def assessed_filters(execution):
                     excluded_count=len(rows)-qualified-unknown,result_ref=f'/steps/{execution["steps"].index(step)}/result',
                     qualified_targets=deepcopy(reproduced['targets']),unknown_targets=deepcopy(reproduced['unknown_targets']),
                     input_keys=deepcopy(reproduced['selection_input_keys']),input_population=deepcopy(population),reproduced_from_sources=True)
+                if pre_contract and 'input_population' not in step['result']:del assessment['input_population']
             except (ValueError,KeyError,TypeError) as exc:assessment['evaluation_error']=str(exc)
         result.append(assessment)
     return result

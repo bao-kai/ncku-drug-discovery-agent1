@@ -1,0 +1,561 @@
+{
+ "research_question": "target",
+ "model_input_contract": "references_v1",
+ "schema_version": "0.1",
+ "stage": "ready_for_model",
+ "model_invoked": false,
+ "generated_at": "2026-12-23T10:29:02.031787Z",
+ "source_run_id": "pre-contract-q6",
+ "query_context": {
+  "manifest": {
+   "schema_version": "2.0",
+   "manifest_id": "35ce1022-beee-4e92-acb0-11c36765027b",
+   "original_question": "target",
+   "research_objective": "規劃辨識並排序胰臟癌相關治療標的。",
+   "entities": [
+    {
+     "entity_ref": "x",
+     "entity_type": "target",
+     "mention": "target",
+     "search_candidates": [],
+     "entity_id": "T",
+     "canonical_name": null,
+     "resolution_status": "unresolved"
+    }
+   ],
+   "plan_steps": [
+    {
+     "step_id": "resolve",
+     "operation": "resolve_target",
+     "operation_status": "approved",
+     "proposed_operation_name": null,
+     "proposal_reason": null,
+     "description": "resolve_target",
+     "depends_on": [],
+     "entity_refs": [
+      "x"
+     ],
+     "sources": [
+      "open_targets"
+     ],
+     "outputs": [
+      "resolve_output"
+     ],
+     "filters": {},
+     "ranking": null,
+     "aggregation": null,
+     "safeguards": []
+    },
+    {
+     "step_id": "expr",
+     "operation": "retrieve_normal_tissue_expression",
+     "operation_status": "approved",
+     "proposed_operation_name": null,
+     "proposal_reason": null,
+     "description": "retrieve_normal_tissue_expression",
+     "depends_on": [
+      "resolve"
+     ],
+     "entity_refs": [
+      "x"
+     ],
+     "sources": [
+      "open_targets"
+     ],
+     "outputs": [
+      "expr_output"
+     ],
+     "filters": {},
+     "ranking": null,
+     "aggregation": null,
+     "safeguards": []
+    }
+   ],
+   "evidence_requirements": [
+    "疾病與標的關聯證據及來源"
+   ],
+   "completion_criteria": [
+    "每個步驟均定義輸出"
+   ],
+   "global_safeguards": [
+    "provenance_pagination_truncation",
+    "missing_not_negative",
+    "association_does_not_imply_efficacy",
+    "tractability_not_efficacy"
+   ],
+   "characteristics": {
+    "primary": "single_hop",
+    "secondary": []
+   },
+   "created_before_retrieval": true,
+   "generated_at": "2026-12-23T10:29:01.983672Z"
+  },
+  "execution_status": "completed",
+  "followup_candidates": [],
+  "execution_calls": [
+   {
+    "call_id": "resolve:call_1",
+    "step_id": "resolve",
+    "source": "open_targets",
+    "tool": "graphql",
+    "arguments": {
+     "query": "\nquery TargetIdentity($ensemblId: String!) {\n  target(ensemblId: $ensemblId) { id approvedSymbol approvedName }\n}\n",
+     "variables": {
+      "ensemblId": "T"
+     }
+    },
+    "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+    "status": "success"
+   },
+   {
+    "call_id": "expr:call_2",
+    "step_id": "expr",
+    "source": "open_targets",
+    "tool": "graphql",
+    "arguments": {
+     "query": "\nquery TargetBaselineExpression($ensemblId:String!, $rowOffset:Int!, $pageSize:Int!) {\n  target(ensemblId:$ensemblId) { id approvedSymbol\n    baselineExpression(page:{index:$rowOffset,size:$pageSize}) { count rows {\n      targetId targetFromSourceId datatypeId datasourceId unit\n      min q1 median q3 max qualityControls specificity_score distribution_score\n      tissueBiosampleFromSource celltypeBiosampleFromSource\n      tissueBiosample { biosampleId biosampleName }\n      tissueBiosampleParent { biosampleId biosampleName }\n      celltypeBiosample { biosampleId biosampleName }\n      celltypeBiosampleParent { biosampleId biosampleName }\n    } }\n  }\n}\n",
+     "variables": {
+      "ensemblId": "T",
+      "rowOffset": 0,
+      "pageSize": 500
+     }
+    },
+    "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+    "status": "success"
+   },
+   {
+    "call_id": "expr:call_3",
+    "step_id": "expr",
+    "source": "open_targets",
+    "tool": "graphql",
+    "arguments": {
+     "query": "\nquery TargetBaselineExpression($ensemblId:String!, $rowOffset:Int!, $pageSize:Int!) {\n  target(ensemblId:$ensemblId) { id approvedSymbol\n    baselineExpression(page:{index:$rowOffset,size:$pageSize}) { count rows {\n      targetId targetFromSourceId datatypeId datasourceId unit\n      min q1 median q3 max qualityControls specificity_score distribution_score\n      tissueBiosampleFromSource celltypeBiosampleFromSource\n      tissueBiosample { biosampleId biosampleName }\n      tissueBiosampleParent { biosampleId biosampleName }\n      celltypeBiosample { biosampleId biosampleName }\n      celltypeBiosampleParent { biosampleId biosampleName }\n    } }\n  }\n}\n",
+     "variables": {
+      "ensemblId": "T",
+      "rowOffset": 2,
+      "pageSize": 500
+     }
+    },
+    "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+    "status": "success"
+   }
+  ],
+  "execution_steps": [
+   {
+    "step_id": "resolve",
+    "status": "success"
+   },
+   {
+    "step_id": "expr",
+    "status": "success"
+   }
+  ],
+  "retrieval_subject_scopes": [],
+  "executed_filters": [],
+  "native_target_scopes": {
+   "15d13828-bbfe-509e-b516-93d4b08b2288": "T",
+   "fefa28df-8129-52e7-b3da-a37b37f3a011": "T",
+   "a24c1383-e186-55d8-9d59-45c52a9197ff": "T"
+  },
+  "uniprot_targets": [
+   {
+    "entity_ref": "x",
+    "mention": "target",
+    "source_ref": "uniprot:1",
+    "source_status": "error",
+    "binding": {
+     "original_mention": "target",
+     "status": "unresolved",
+     "parent_gene": null,
+     "parent_gene_id": null,
+     "scope": "unconfirmed_no_parent_substitution",
+     "source_matches": [],
+     "limitation": "Parent-gene observations are background, never isoform-specific evidence. Missing isoform lists mean not obtained, not nonexistent."
+    },
+    "entries": [],
+    "source_url": null,
+    "retrieved_at": null,
+    "isoform_list_state": "not_obtained"
+   }
+  ],
+  "assessed_filters": [],
+  "baseline_expression_collections": [
+   {
+    "target_id": "T",
+    "total_count": 3,
+    "returned_count": 3,
+    "source_refs": [
+     "expr:call_2",
+     "expr:call_3"
+    ],
+    "complete_native_collection": true
+   }
+  ],
+  "relative_expression_rankings": [],
+  "execution_coverage": [
+   {
+    "coverage_id": "b9d6de07-1ebc-5fcb-b335-6f078c8ff22a",
+    "subject_ref": "target:T",
+    "source": "open_targets",
+    "material_kind": "normal_tissue_expression",
+    "state": "partial",
+    "call_id": "expr:call_2",
+    "json_pointer": "/target/baselineExpression",
+    "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+    "snapshot_ids": [
+     "15d13828-bbfe-509e-b516-93d4b08b2288",
+     "fefa28df-8129-52e7-b3da-a37b37f3a011"
+    ],
+    "group_ids": [
+     "4de4fb27-78a9-55ba-8d75-eac48be14f90"
+    ],
+    "returned_count": 2,
+    "total_count": 3,
+    "record_pointers": [
+     "/target/baselineExpression/rows/0",
+     "/target/baselineExpression/rows/1"
+    ],
+    "scope": "Native returned collection only; field completeness and scientific sufficiency are unverified.",
+    "field_options": [
+     {
+      "field_id": "4bff9931-6433-5445-b719-36f6a8a5ec9c",
+      "json_pointer": "/datasourceId",
+      "contract": "native_record_inventory_for_this_material"
+     },
+     {
+      "field_id": "506bd947-b90c-507b-8fbc-e3987354e7ec",
+      "json_pointer": "/datatypeId",
+      "contract": "native_record_inventory_for_this_material"
+     },
+     {
+      "field_id": "8def57cd-8513-5b0c-be67-9fa64f669d7d",
+      "json_pointer": "/median",
+      "contract": "native_record_inventory_for_this_material"
+     },
+     {
+      "field_id": "a4e20533-616b-56d7-89cf-ef48fa11729a",
+      "json_pointer": "/targetId",
+      "contract": "native_record_inventory_for_this_material"
+     },
+     {
+      "field_id": "b52b787b-ea95-526a-b959-f5635b93492f",
+      "json_pointer": "/tissueBiosampleFromSource",
+      "contract": "native_record_inventory_for_this_material"
+     },
+     {
+      "field_id": "6506e684-28e5-59de-9310-500d9d904c2a",
+      "json_pointer": "/tissueBiosampleId",
+      "contract": "native_record_inventory_for_this_material"
+     },
+     {
+      "field_id": "ca59dc2c-b8e6-568f-8ac9-6c8b805a5a79",
+      "json_pointer": "/unit",
+      "contract": "native_record_inventory_for_this_material"
+     }
+    ]
+   },
+   {
+    "coverage_id": "75d7bad9-e5a6-5a3f-ac48-305ef8b296be",
+    "subject_ref": "target:T",
+    "source": "open_targets",
+    "material_kind": "normal_tissue_expression",
+    "state": "partial",
+    "call_id": "expr:call_3",
+    "json_pointer": "/target/baselineExpression",
+    "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+    "snapshot_ids": [
+     "a24c1383-e186-55d8-9d59-45c52a9197ff"
+    ],
+    "group_ids": [
+     "4de4fb27-78a9-55ba-8d75-eac48be14f90"
+    ],
+    "returned_count": 1,
+    "total_count": 3,
+    "record_pointers": [
+     "/target/baselineExpression/rows/0"
+    ],
+    "scope": "Native returned collection only; field completeness and scientific sufficiency are unverified.",
+    "field_options": [
+     {
+      "field_id": "20c38aa6-2650-5af9-8ac8-c233d49a9167",
+      "json_pointer": "/datasourceId",
+      "contract": "native_record_inventory_for_this_material"
+     },
+     {
+      "field_id": "e97ded56-5d96-5cba-932a-4a84482510b4",
+      "json_pointer": "/datatypeId",
+      "contract": "native_record_inventory_for_this_material"
+     },
+     {
+      "field_id": "fa1bbc8a-cfe3-5abc-b882-e83ebc020be4",
+      "json_pointer": "/median",
+      "contract": "native_record_inventory_for_this_material"
+     },
+     {
+      "field_id": "5a3b2bda-296d-5c42-afbe-665f681b5aed",
+      "json_pointer": "/targetId",
+      "contract": "native_record_inventory_for_this_material"
+     },
+     {
+      "field_id": "9a1101ad-1150-5fb8-bff7-70bf8a0503c0",
+      "json_pointer": "/tissueBiosampleFromSource",
+      "contract": "native_record_inventory_for_this_material"
+     },
+     {
+      "field_id": "3df08d27-f743-57b7-bcb8-91816b76d198",
+      "json_pointer": "/tissueBiosampleId",
+      "contract": "native_record_inventory_for_this_material"
+     },
+     {
+      "field_id": "6e259891-95f3-5409-bdfa-7a5edfe0e979",
+      "json_pointer": "/unit",
+      "contract": "native_record_inventory_for_this_material"
+     }
+    ]
+   }
+  ],
+  "local_material_contract": "plan_scoped_v1"
+ },
+ "source_collections": [
+  {
+   "datasource_id": "expr:call_2",
+   "source": "open_targets",
+   "total_evidence_count": 3,
+   "fetched_evidence_count": 2,
+   "truncated": true,
+   "collection_warnings": [
+    "Collection is truncated; unreturned records remain unknown."
+   ]
+  },
+  {
+   "datasource_id": "expr:call_3",
+   "source": "open_targets",
+   "total_evidence_count": 3,
+   "fetched_evidence_count": 1,
+   "truncated": true,
+   "collection_warnings": [
+    "Collection is truncated; unreturned records remain unknown."
+   ]
+  }
+ ],
+ "source_records": [
+  {
+   "snapshot_id": "15d13828-bbfe-509e-b516-93d4b08b2288",
+   "source": "open_targets",
+   "record_id": null,
+   "source_run_id": "pre-contract-q6",
+   "datasource_id": "expr:call_2",
+   "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+   "retrieved_at": "2026-12-23T10:29:02.030788Z",
+   "raw_record": {
+    "targetId": "T",
+    "tissueBiosampleId": "UBERON_0",
+    "tissueBiosampleFromSource": "A",
+    "median": 5,
+    "unit": "TPM",
+    "datasourceId": "gtex",
+    "datatypeId": "rna_expression"
+   },
+   "execution_origin": {
+    "run_id": "pre-contract-q6",
+    "call_id": "expr:call_2",
+    "json_pointer": "/target/baselineExpression/rows/0"
+   }
+  },
+  {
+   "snapshot_id": "fefa28df-8129-52e7-b3da-a37b37f3a011",
+   "source": "open_targets",
+   "record_id": null,
+   "source_run_id": "pre-contract-q6",
+   "datasource_id": "expr:call_2",
+   "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+   "retrieved_at": "2026-12-23T10:29:02.030788Z",
+   "raw_record": {
+    "targetId": "T",
+    "tissueBiosampleId": "UBERON_1",
+    "tissueBiosampleFromSource": "B",
+    "median": 2,
+    "unit": "TPM",
+    "datasourceId": "gtex",
+    "datatypeId": "rna_expression"
+   },
+   "execution_origin": {
+    "run_id": "pre-contract-q6",
+    "call_id": "expr:call_2",
+    "json_pointer": "/target/baselineExpression/rows/1"
+   }
+  },
+  {
+   "snapshot_id": "a24c1383-e186-55d8-9d59-45c52a9197ff",
+   "source": "open_targets",
+   "record_id": null,
+   "source_run_id": "pre-contract-q6",
+   "datasource_id": "expr:call_3",
+   "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+   "retrieved_at": "2026-12-23T10:29:02.030788Z",
+   "raw_record": {
+    "targetId": "T",
+    "tissueBiosampleId": "UBERON_2",
+    "tissueBiosampleFromSource": "C",
+    "median": 0,
+    "unit": "TPM",
+    "datasourceId": "gtex",
+    "datatypeId": "rna_expression"
+   },
+   "execution_origin": {
+    "run_id": "pre-contract-q6",
+    "call_id": "expr:call_3",
+    "json_pointer": "/target/baselineExpression/rows/0"
+   }
+  }
+ ],
+ "source_field_claims": [],
+ "collection_review_flags": [
+  {
+   "snapshot_id": "15d13828-bbfe-509e-b516-93d4b08b2288",
+   "description": "Collection is truncated; unreturned records remain unknown."
+  },
+  {
+   "snapshot_id": "a24c1383-e186-55d8-9d59-45c52a9197ff",
+   "description": "Collection is truncated; unreturned records remain unknown."
+  }
+ ],
+ "supplemental_requests": [],
+ "groups": [
+  {
+   "group_id": "4de4fb27-78a9-55ba-8d75-eac48be14f90",
+   "source": "open_targets",
+   "datasource_id": null,
+   "disease_id": "",
+   "target_id": "T",
+   "drug_name_key": null,
+   "drug_name_variants": [],
+   "snapshot_ids": [
+    "15d13828-bbfe-509e-b516-93d4b08b2288",
+    "fefa28df-8129-52e7-b3da-a37b37f3a011",
+    "a24c1383-e186-55d8-9d59-45c52a9197ff"
+   ],
+   "context_snapshot_ids": [],
+   "record_count": 3,
+   "field_inventory": {
+    "datasourceId": {
+     "populated": 3,
+     "null": 0,
+     "empty": 0,
+     "absent": 0
+    },
+    "datatypeId": {
+     "populated": 3,
+     "null": 0,
+     "empty": 0,
+     "absent": 0
+    },
+    "median": {
+     "populated": 3,
+     "null": 0,
+     "empty": 0,
+     "absent": 0
+    },
+    "targetId": {
+     "populated": 3,
+     "null": 0,
+     "empty": 0,
+     "absent": 0
+    },
+    "tissueBiosampleFromSource": {
+     "populated": 3,
+     "null": 0,
+     "empty": 0,
+     "absent": 0
+    },
+    "tissueBiosampleId": {
+     "populated": 3,
+     "null": 0,
+     "empty": 0,
+     "absent": 0
+    },
+    "unit": {
+     "populated": 3,
+     "null": 0,
+     "empty": 0,
+     "absent": 0
+    }
+   },
+   "scalar_value_counts": {
+    "datasourceId": [
+     {
+      "value": "gtex",
+      "count": 3
+     }
+    ],
+    "datatypeId": [
+     {
+      "value": "rna_expression",
+      "count": 3
+     }
+    ],
+    "median": [
+     {
+      "value": 5,
+      "count": 1
+     },
+     {
+      "value": 2,
+      "count": 1
+     },
+     {
+      "value": 0,
+      "count": 1
+     }
+    ],
+    "targetId": [
+     {
+      "value": "T",
+      "count": 3
+     }
+    ],
+    "tissueBiosampleFromSource": [
+     {
+      "value": "A",
+      "count": 1
+     },
+     {
+      "value": "B",
+      "count": 1
+     },
+     {
+      "value": "C",
+      "count": 1
+     }
+    ],
+    "tissueBiosampleId": [
+     {
+      "value": "UBERON_0",
+      "count": 1
+     },
+     {
+      "value": "UBERON_1",
+      "count": 1
+     },
+     {
+      "value": "UBERON_2",
+      "count": 1
+     }
+    ],
+    "unit": [
+     {
+      "value": "TPM",
+      "count": 3
+     }
+    ]
+   }
+  }
+ ],
+ "model_inputs": [],
+ "limitations": [
+  "Open Targets records sharing a native target ID are grouped together; other sources retain their call scope. Gaps remain group-local candidates, not global retrieval instructions.",
+  "The original execution retains identity/mapping calls and every raw response. Native records here retain call ID and JSON Pointer.",
+  "Source material and collection status do not establish scientific sufficiency, safety, efficacy or negative findings.",
+  "No evidence pruning. Only source-grounded selected requests can run in one supplemental round; other gaps remain unresolved."
+ ]
+}

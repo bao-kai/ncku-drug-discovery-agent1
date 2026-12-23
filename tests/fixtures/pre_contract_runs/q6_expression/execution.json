@@ -1,0 +1,342 @@
+{
+ "calls": [
+  {
+   "arguments": {
+    "query": "\nquery TargetIdentity($ensemblId: String!) {\n  target(ensemblId: $ensemblId) { id approvedSymbol approvedName }\n}\n",
+    "variables": {
+     "ensemblId": "T"
+    }
+   },
+   "call_id": "resolve:call_1",
+   "finished_at": "2026-12-23T10:29:02.029789+00:00",
+   "raw_response": {
+    "target": {
+     "approvedSymbol": "TGT",
+     "id": "T"
+    }
+   },
+   "source": "open_targets",
+   "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+   "started_at": "2026-12-23T10:29:02.029789+00:00",
+   "status": "success",
+   "step_id": "resolve",
+   "tool": "graphql"
+  },
+  {
+   "arguments": {
+    "query": "\nquery TargetBaselineExpression($ensemblId:String!, $rowOffset:Int!, $pageSize:Int!) {\n  target(ensemblId:$ensemblId) { id approvedSymbol\n    baselineExpression(page:{index:$rowOffset,size:$pageSize}) { count rows {\n      targetId targetFromSourceId datatypeId datasourceId unit\n      min q1 median q3 max qualityControls specificity_score distribution_score\n      tissueBiosampleFromSource celltypeBiosampleFromSource\n      tissueBiosample { biosampleId biosampleName }\n      tissueBiosampleParent { biosampleId biosampleName }\n      celltypeBiosample { biosampleId biosampleName }\n      celltypeBiosampleParent { biosampleId biosampleName }\n    } }\n  }\n}\n",
+    "variables": {
+     "ensemblId": "T",
+     "pageSize": 500,
+     "rowOffset": 0
+    }
+   },
+   "call_id": "expr:call_2",
+   "finished_at": "2026-12-23T10:29:02.030788+00:00",
+   "raw_response": {
+    "target": {
+     "baselineExpression": {
+      "count": 3,
+      "rows": [
+       {
+        "datasourceId": "gtex",
+        "datatypeId": "rna_expression",
+        "median": 5,
+        "targetId": "T",
+        "tissueBiosampleFromSource": "A",
+        "tissueBiosampleId": "UBERON_0",
+        "unit": "TPM"
+       },
+       {
+        "datasourceId": "gtex",
+        "datatypeId": "rna_expression",
+        "median": 2,
+        "targetId": "T",
+        "tissueBiosampleFromSource": "B",
+        "tissueBiosampleId": "UBERON_1",
+        "unit": "TPM"
+       }
+      ]
+     },
+     "id": "T"
+    }
+   },
+   "source": "open_targets",
+   "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+   "started_at": "2026-12-23T10:29:02.030788+00:00",
+   "status": "success",
+   "step_id": "expr",
+   "tool": "graphql"
+  },
+  {
+   "arguments": {
+    "query": "\nquery TargetBaselineExpression($ensemblId:String!, $rowOffset:Int!, $pageSize:Int!) {\n  target(ensemblId:$ensemblId) { id approvedSymbol\n    baselineExpression(page:{index:$rowOffset,size:$pageSize}) { count rows {\n      targetId targetFromSourceId datatypeId datasourceId unit\n      min q1 median q3 max qualityControls specificity_score distribution_score\n      tissueBiosampleFromSource celltypeBiosampleFromSource\n      tissueBiosample { biosampleId biosampleName }\n      tissueBiosampleParent { biosampleId biosampleName }\n      celltypeBiosample { biosampleId biosampleName }\n      celltypeBiosampleParent { biosampleId biosampleName }\n    } }\n  }\n}\n",
+    "variables": {
+     "ensemblId": "T",
+     "pageSize": 500,
+     "rowOffset": 2
+    }
+   },
+   "call_id": "expr:call_3",
+   "finished_at": "2026-12-23T10:29:02.030788+00:00",
+   "raw_response": {
+    "target": {
+     "baselineExpression": {
+      "count": 3,
+      "rows": [
+       {
+        "datasourceId": "gtex",
+        "datatypeId": "rna_expression",
+        "median": 0,
+        "targetId": "T",
+        "tissueBiosampleFromSource": "C",
+        "tissueBiosampleId": "UBERON_2",
+        "unit": "TPM"
+       }
+      ]
+     },
+     "id": "T"
+    }
+   },
+   "source": "open_targets",
+   "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+   "started_at": "2026-12-23T10:29:02.030788+00:00",
+   "status": "success",
+   "step_id": "expr",
+   "tool": "graphql"
+  }
+ ],
+ "finished_at": "2026-12-23T10:29:02.030788+00:00",
+ "manifest": {
+  "characteristics": {
+   "primary": "single_hop",
+   "secondary": []
+  },
+  "completion_criteria": [
+   "\u6bcf\u500b\u6b65\u9a5f\u5747\u5b9a\u7fa9\u8f38\u51fa"
+  ],
+  "created_before_retrieval": true,
+  "entities": [
+   {
+    "canonical_name": null,
+    "entity_id": "T",
+    "entity_ref": "x",
+    "entity_type": "target",
+    "mention": "target",
+    "resolution_status": "unresolved",
+    "search_candidates": []
+   }
+  ],
+  "evidence_requirements": [
+   "\u75be\u75c5\u8207\u6a19\u7684\u95dc\u806f\u8b49\u64da\u53ca\u4f86\u6e90"
+  ],
+  "generated_at": "2026-12-23T10:29:01.983672Z",
+  "global_safeguards": [
+   "provenance_pagination_truncation",
+   "missing_not_negative",
+   "association_does_not_imply_efficacy",
+   "tractability_not_efficacy"
+  ],
+  "manifest_id": "35ce1022-beee-4e92-acb0-11c36765027b",
+  "original_question": "target",
+  "plan_steps": [
+   {
+    "aggregation": null,
+    "depends_on": [],
+    "description": "resolve_target",
+    "entity_refs": [
+     "x"
+    ],
+    "filters": {},
+    "operation": "resolve_target",
+    "operation_status": "approved",
+    "outputs": [
+     "resolve_output"
+    ],
+    "proposal_reason": null,
+    "proposed_operation_name": null,
+    "ranking": null,
+    "safeguards": [],
+    "sources": [
+     "open_targets"
+    ],
+    "step_id": "resolve"
+   },
+   {
+    "aggregation": null,
+    "depends_on": [
+     "resolve"
+    ],
+    "description": "retrieve_normal_tissue_expression",
+    "entity_refs": [
+     "x"
+    ],
+    "filters": {},
+    "operation": "retrieve_normal_tissue_expression",
+    "operation_status": "approved",
+    "outputs": [
+     "expr_output"
+    ],
+    "proposal_reason": null,
+    "proposed_operation_name": null,
+    "ranking": null,
+    "safeguards": [],
+    "sources": [
+     "open_targets"
+    ],
+    "step_id": "expr"
+   }
+  ],
+  "research_objective": "\u898f\u5283\u8fa8\u8b58\u4e26\u6392\u5e8f\u80f0\u81df\u764c\u76f8\u95dc\u6cbb\u7642\u6a19\u7684\u3002",
+  "schema_version": "2.0"
+ },
+ "preflight_issues": [],
+ "requirement_findings": [
+  {
+   "input_entity_refs": [],
+   "missing": [],
+   "operation": null,
+   "problem": "'target': Only the listed explicit clauses were checked; other intent and biomedical sufficiency require review.",
+   "required_correction": "",
+   "requirement_excerpt": "target",
+   "requirement_origin": "original_question",
+   "requirement_status": "uncertain",
+   "rule_id": "question_requirement_coverage",
+   "severity": "warning",
+   "step_id": null
+  }
+ ],
+ "run_id": "pre-contract-q6",
+ "schema_version": "1.0",
+ "scope": "Tool execution only; research completion and evidence interpretation not evaluated.",
+ "started_at": "2026-12-23T10:29:01.984672+00:00",
+ "status": "completed",
+ "steps": [
+  {
+   "depends_on": [],
+   "finished_at": "2026-12-23T10:29:02.029789+00:00",
+   "operation": "resolve_target",
+   "output_names": [
+    "resolve_output"
+   ],
+   "result": {
+    "entities": [
+     {
+      "entity_ref": "x",
+      "entity_type": "target",
+      "evidence_scope": "unconfirmed_no_parent_substitution",
+      "id": "T",
+      "name": "TGT",
+      "source_ref": "resolve:call_1",
+      "uniprot_identity": {
+       "binding": {
+        "limitation": "Parent-gene observations are background, never isoform-specific evidence. Missing isoform lists mean not obtained, not nonexistent.",
+        "original_mention": "target",
+        "parent_gene": null,
+        "parent_gene_id": null,
+        "scope": "unconfirmed_no_parent_substitution",
+        "source_matches": [],
+        "status": "unresolved"
+       },
+       "entity_ref": "x",
+       "entries": [],
+       "isoform_list_state": "not_obtained",
+       "mention": "target",
+       "retrieved_at": null,
+       "source_ref": "uniprot:1",
+       "source_status": "error",
+       "source_url": null
+      }
+     }
+    ]
+   },
+   "started_at": "2026-12-23T10:29:02.029789+00:00",
+   "status": "success",
+   "step_id": "resolve"
+  },
+  {
+   "depends_on": [
+    "resolve"
+   ],
+   "finished_at": "2026-12-23T10:29:02.030788+00:00",
+   "operation": "retrieve_normal_tissue_expression",
+   "output_names": [
+    "expr_output"
+   ],
+   "result": {
+    "expression_collections": [
+     {
+      "complete_native_collection": true,
+      "returned_count": 3,
+      "source_refs": [
+       "expr:call_2",
+       "expr:call_3"
+      ],
+      "target_id": "T",
+      "total_count": 3
+     }
+    ],
+    "expression_ranking": null,
+    "interpretation_status": "native_baseline_expression_only",
+    "limitations": [
+     "RNA/protein and different datasource/datatype/unit are separate; no cross-assay ranking.",
+     "No high-abundance threshold or safety inference. Specificity is not abundance."
+    ]
+   },
+   "started_at": "2026-12-23T10:29:02.029789+00:00",
+   "status": "success",
+   "step_id": "expr"
+  }
+ ],
+ "uniprot_calls": [
+  {
+   "arguments": {
+    "mention": "target"
+   },
+   "call_id": "uniprot:1",
+   "finished_at": "2026-12-23T10:29:02.029789+00:00",
+   "raw_response": {
+    "entries": [],
+    "error": {
+     "causes": [
+      {
+       "message": "network blocked",
+       "type": "RuntimeError"
+      }
+     ],
+     "http_status": null,
+     "request_id": null,
+     "safe_body": null,
+     "safe_headers": {},
+     "type": "RuntimeError"
+    },
+    "status": "error"
+   },
+   "source": "uniprot",
+   "started_at": "2026-12-23T10:29:01.985178+00:00",
+   "status": "error",
+   "tool": "lookup_target"
+  }
+ ],
+ "uniprot_targets": [
+  {
+   "binding": {
+    "limitation": "Parent-gene observations are background, never isoform-specific evidence. Missing isoform lists mean not obtained, not nonexistent.",
+    "original_mention": "target",
+    "parent_gene": null,
+    "parent_gene_id": null,
+    "scope": "unconfirmed_no_parent_substitution",
+    "source_matches": [],
+    "status": "unresolved"
+   },
+   "entity_ref": "x",
+   "entries": [],
+   "isoform_list_state": "not_obtained",
+   "mention": "target",
+   "retrieved_at": null,
+   "source_ref": "uniprot:1",
+   "source_status": "error",
+   "source_url": null
+  }
+ ]
+}

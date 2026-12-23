@@ -17,12 +17,25 @@ def _field_options(coverage_id, rows, run_id):
                  json_pointer=p, contract='native_record_inventory_for_this_material') for p in paths]
 
 
-def paged_collections(execution):
+def collection_contract_recorded(execution):
+    """False = written before the Plan collection contract: no manifest.plan_steps entry has the `collection` key.
+
+    PlanExecutor saves manifest = plan.model_dump(), so every current step carries `collection` (null = registered
+    default); execution 1.0 / preparation 0.1 versions do not separate the two writers. Empty plan -> True (nothing legacy).
+    """
+    steps = (execution.get('manifest') or {}).get('plan_steps') or []
+    return not steps or any('collection' in s for s in steps)
+
+
+def paged_collections(execution, pre_contract=False):
     """call_id -> (collection, rows_used) for calls that are pages of one multi-call native collection.
 
     Truncation of a page call is the collection's, never page count vs page rows: a complete collection fetched in
     N pages has `count > len(rows)` on every page. rows_used None = every row of the page belongs to the collection.
+    pre_contract -> {}: the pre-contract writer took truncation and coverage per call (legacy recompute only).
     """
+    if pre_contract:
+        return {}
     pages = {}
     for step in execution['steps']:
         for result in (step.get('result'), step.get('partial_result')):
@@ -36,7 +49,7 @@ def paged_collections(execution):
     return pages
 
 
-def coverage_index(execution, records, groups):
+def coverage_index(execution, records, groups, pre_contract=False):
     by_call = defaultdict(list)
     owners = defaultdict(list)
     for record in records:
@@ -61,7 +74,7 @@ def coverage_index(execution, records, groups):
         index[-1]['field_options'] = _field_options(index[-1]['coverage_id'], rows, execution['run_id'])
 
     steps = {s['step_id']: s for s in execution['manifest'].get('plan_steps', [])}
-    paged = paged_collections(execution)
+    paged = paged_collections(execution, pre_contract)
     for call in execution['calls']:
         raw = call.get('raw_response') or {}
         rows = by_call[call['call_id']]

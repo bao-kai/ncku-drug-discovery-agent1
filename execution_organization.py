@@ -18,7 +18,7 @@ from evidence_verification import verify_evidence_result
 from automatic_followup import (
     followup_catalog, execute_followups, matching_records, planned_candidates, validate_organization_run,
 )
-from execution_coverage import coverage_index, paged_collections, reconcile_gap
+from execution_coverage import coverage_index, collection_contract_recorded, paged_collections, reconcile_gap
 from filter_assessment import already_assessed_filter_input, assessed_filters, group_assessed_result
 from human_entity_context import HumanConfirmedEntityContext, HumanResearchClarification
 from local_material import (
@@ -58,8 +58,13 @@ def _native_rows(call):
     return None  # ChEMBL target mapping is an identity aid, not another drug fact.
 
 
-def prepare_execution(execution: dict) -> EvidencePreparation:
+def prepare_execution(execution: dict, *, pre_contract: bool = False) -> EvidencePreparation:
+    """pre_contract: exact recompute of the writer before the Plan collection contract (per-call truncation and
+    coverage, no unrecorded filter population); only for executions without it, so readers can verify old saved copies.
+    """
     check_execution(execution)  # version gate + shape (ArtifactVersionError / ValueError)
+    if pre_contract and collection_contract_recorded(execution):
+        raise ValueError('Legacy pre-contract recompute requested for an execution with the Plan collection contract')
     run_id = execution['run_id']
     clarification=execution.get('research_clarification')
     if clarification is not None:
@@ -75,7 +80,7 @@ def prepare_execution(execution: dict) -> EvidencePreparation:
     target_scopes = {}
     expression_scopes = {}
     steps = {s['step_id']: s for s in execution['steps']}
-    paged = paged_collections(execution)
+    paged = paged_collections(execution, pre_contract)
     for call in calls:
         if call['status'] != 'success' or 'raw_response' not in call:
             continue
@@ -194,23 +199,23 @@ def prepare_execution(execution: dict) -> EvidencePreparation:
         for s in execution['steps'] if s['status']=='success' and s.get('operation')=='filter_targets']
     preparation.query_context['native_target_scopes']=deepcopy(target_scopes)
     preparation.query_context['uniprot_targets']=deepcopy(execution.get('uniprot_targets',[]))
-    preparation.query_context['assessed_filters']=assessed_filters(execution)
+    preparation.query_context['assessed_filters']=assessed_filters(execution, pre_contract)
     preparation.query_context['baseline_expression_collections']=[c for s in execution['steps']
         if s['status']=='success' for c in s.get('result',{}).get('expression_collections',[])]
     preparation.query_context['relative_expression_rankings']=[dict(step_id=s['step_id'],result=s['result']['expression_ranking'])
         for s in execution['steps'] if s['status']=='success' and s.get('result',{}).get('expression_ranking') is not None]
     if clarification is not None:
         preparation.query_context['research_clarification']=deepcopy(clarification)
-    preparation.query_context['execution_coverage'] = coverage_index(execution, records, groups)
+    preparation.query_context['execution_coverage'] = coverage_index(execution, records, groups, pre_contract)
     preparation.query_context['local_material_contract']='plan_scoped_v1'
     preparation.query_context['followup_candidates']=planned_candidates(execution)
     preparation.model_inputs = [selection_input(preparation, g, preparation.research_question)[0] for g in groups
                                 if not python_expression_group(preparation,g)]
-    verify_execution_preparation(preparation, execution)
+    verify_execution_preparation(preparation, execution, pre_contract)
     return preparation
 
 
-def verify_execution_preparation(preparation, execution):
+def verify_execution_preparation(preparation, execution, pre_contract=False):
     """Verify copied values and provenance against the saved execution, not the LLM.
 
     Missing identity/version = mismatch. Execution-derived context copies (target map, executed/assessed filters,
@@ -240,10 +245,10 @@ def verify_execution_preparation(preparation, execution):
     expected=[dict(step_id=s['step_id'],result=s['result']) for s in execution['steps']
               if s['status']=='success' and s.get('operation')=='filter_targets']
     if not same_json(preparation.query_context.get('executed_filters',[]),expected):raise ValueError('Selection ledger differs from execution')
-    if not same_json(preparation.query_context.get('assessed_filters',[]),assessed_filters(execution)):
+    if not same_json(preparation.query_context.get('assessed_filters',[]),assessed_filters(execution, pre_contract)):
         raise ValueError('Filter assessment differs from source evaluation')
     if not same_json(preparation.query_context.get('execution_coverage',[]), coverage_index(
-            execution, preparation.source_records, preparation.groups)):
+            execution, preparation.source_records, preparation.groups, pre_contract)):
         raise ValueError('Coverage index differs from original native execution scope')
     calls = {c['call_id']: c for c in execution['calls']}
     for record in preparation.source_records:

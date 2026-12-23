@@ -3,6 +3,7 @@ from datetime import datetime
 from pathlib import Path
 import pytest
 from agent2_material import _DELIVERY_METADATA, Agent2MaterialReader
+from evidence_models import EvidencePreparation
 from execution_organization import material_delivery_metadata, prepare_execution, native_material_delivery
 from stage_artifacts import save_organization, save_summary
 from test_execution_organization import execution
@@ -17,10 +18,12 @@ def material_run(tmp_path):
     return persist_material_run(e,tmp_path)
 
 
-def persist_material_run(e,tmp_path):
-    p=prepare_execution(e)
+def persist_material_run(e,tmp_path,saved=None):
+    """saved: a frozen preparation (raw JSON) written as is; None -> the current writer's prepare_execution(e)."""
+    p=prepare_execution(e) if saved is None else EvidencePreparation.model_validate(saved)
     raw=tmp_path/'execution.json';prep=tmp_path/'organization.preparation.json'
-    raw.write_text(json.dumps(e),encoding='utf8');prep.write_text(p.model_dump_json(),encoding='utf8')
+    raw.write_text(json.dumps(e),encoding='utf8')
+    prep.write_text(p.model_dump_json() if saved is None else json.dumps(saved),encoding='utf8')
     delivery=native_material_delivery(p,prep,raw);pj=json.loads(p.model_dump_json())
     organization=dict(schema_version='1.0',source_run_id=e['run_id'],status='incomplete',
                       research_question=p.research_question,prepared_input_file=str(prep),source_execution_file=str(raw),
@@ -378,3 +381,78 @@ def test_manifest_preparation_is_checked_against_its_execution(tmp_path):
     prep.write_text(json.dumps(saved),encoding='utf8')
     with pytest.raises(ValueError,match='source_records differs'):
         Agent2MaterialReader(summary)
+
+
+# Frozen pre-contract pairs: executor + prepare_execution of commit 98d0dc0 (parent of the Plan collection contract,
+# a31bbc3), mocked sources. q4_filter = filter_targets run (no input_population); q6_expression = one complete
+# baselineExpression collection (count 3) fetched in two pages of 2 + 1 rows.
+PRE_CONTRACT=Path(__file__).parent/'fixtures/pre_contract_runs'
+
+
+def pre_contract_pair(name):
+    return tuple(json.loads((PRE_CONTRACT/name/f).read_text(encoding='utf8'))
+                 for f in ('execution.json','organization.preparation.json'))
+
+
+def test_pre_contract_filter_copy_loads_without_unrecorded_population(tmp_path):
+    e,saved=pre_contract_pair('q4_filter')
+    assert not any('collection' in s for s in e['manifest']['plan_steps'])
+    # Current writer adds input_population {"state": "not_recorded"} -> strict verification alone rejected this copy.
+    assert prepare_execution(e).query_context['assessed_filters'][0]['input_population']=={'state':'not_recorded'}
+    reader=Agent2MaterialReader(persist_material_run(e,tmp_path,saved))
+    (served,)=reader.preparation.query_context['assessed_filters']
+    assert served==saved['query_context']['assessed_filters'][0]
+    assert 'input_population' not in served and (served['state'],served['evaluated_count'])==('evaluated_empty',1)
+
+
+def test_pre_contract_expression_pages_keep_per_call_truncation_and_coverage(tmp_path):
+    e,saved=pre_contract_pair('q6_expression')
+    reader=Agent2MaterialReader(persist_material_run(e,tmp_path,saved))
+    warning=['Collection is truncated; unreturned records remain unknown.']
+    assert [(c['truncated'],c['collection_warnings']) for c in reader.preparation.source_collections]==[(True,warning)]*2
+    coverage=reader.preparation.query_context['execution_coverage']
+    assert [(c['material_kind'],c['state'],c['returned_count'],c['total_count']) for c in coverage]==[
+        ('normal_tissue_expression','partial',2,3),('normal_tissue_expression','partial',1,3)]
+    assert len(reader.index)==3 and [r['step_id'] for r in reader.plan_material_status]==['resolve','expr']
+
+
+@pytest.mark.parametrize('name,damage,error',[
+    ('q4_filter',lambda d:d['query_context']['assessed_filters'][0].update(state='evaluated_matches'),'assessed_filters'),
+    ('q4_filter',lambda d:d['query_context']['assessed_filters'][0].update(input_population={'state':'not_recorded'},
+        scope='forged'),'assessed_filters'),
+    ('q6_expression',lambda d:d['source_collections'][0].update(truncated=False,collection_warnings=[]),'source_collections'),
+    ('q6_expression',lambda d:d['query_context']['execution_coverage'][1].update(state='collected'),'source_collections'),
+])
+def test_pre_contract_copy_is_still_verified_exactly(tmp_path,name,damage,error):
+    # Legacy recompute rejects it too -> the strict (current) error is raised.
+    e,saved=pre_contract_pair(name);damage(saved)
+    with pytest.raises(ValueError,match=error):
+        Agent2MaterialReader(persist_material_run(e,tmp_path,saved))
+
+
+def test_mixed_current_and_legacy_copy_is_rejected(tmp_path):
+    # Current source_collections + legacy coverage: neither writer produced it; the legacy recompute is all or nothing.
+    e,saved=pre_contract_pair('q6_expression')
+    saved['source_collections']=json.loads(prepare_execution(e).model_dump_json())['source_collections']
+    with pytest.raises(ValueError,match='execution_coverage'):
+        Agent2MaterialReader(persist_material_run(e,tmp_path,saved))
+
+
+def test_legacy_recompute_is_refused_for_executions_with_the_collection_contract(tmp_path):
+    e,saved=pre_contract_pair('q4_filter')
+    for copy in (e['manifest'],saved['query_context']['manifest']):
+        for s in copy['plan_steps']:s['collection']=None  # current writers save every step's collection, null included
+    with pytest.raises(ValueError,match='Legacy pre-contract recompute'):
+        prepare_execution(e,pre_contract=True)
+    with pytest.raises(ValueError,match='assessed_filters'):
+        Agent2MaterialReader(persist_material_run(e,tmp_path,saved))
+
+
+def test_current_re_preparation_of_a_pre_contract_execution_is_served_unchanged(tmp_path):
+    e,_=pre_contract_pair('q4_filter')
+    reader=Agent2MaterialReader(persist_material_run(e,tmp_path))
+    assert reader.preparation.query_context['assessed_filters'][0]['input_population']=={'state':'not_recorded'}
+    e,_=pre_contract_pair('q6_expression')
+    reader=Agent2MaterialReader(persist_material_run(e,tmp_path))
+    assert not any(c['truncated'] for c in reader.preparation.source_collections)
+    assert {c['state'] for c in reader.preparation.query_context['execution_coverage']}=={'collected'}

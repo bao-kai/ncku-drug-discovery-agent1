@@ -1,0 +1,408 @@
+{
+ "calls": [
+  {
+   "arguments": {
+    "query": "\nquery DiseaseIdentity($efoId: String!) {\n  disease(efoId: $efoId) { id name }\n}\n",
+    "variables": {
+     "efoId": "D"
+    }
+   },
+   "call_id": "resolve:call_1",
+   "finished_at": "2026-12-23T10:29:01.972141+00:00",
+   "raw_response": {
+    "disease": {
+     "id": "D",
+     "name": "condition"
+    }
+   },
+   "source": "open_targets",
+   "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+   "started_at": "2026-12-23T10:29:01.972141+00:00",
+   "status": "success",
+   "step_id": "resolve",
+   "tool": "graphql"
+  },
+  {
+   "arguments": {
+    "query": "\nquery DiseaseAssociatedTargets($efoId: String!, $pageSize: Int!) {\n  disease(efoId: $efoId) {\n    id\n    name\n    associatedTargets(page: {index: 0, size: $pageSize}) {\n      count\n      rows {\n        target { id approvedSymbol approvedName }\n        score\n        datasourceScores { id score }\n      }\n    }\n  }\n}\n",
+    "variables": {
+     "efoId": "D",
+     "pageSize": 10
+    }
+   },
+   "call_id": "discover:call_2",
+   "finished_at": "2026-12-23T10:29:01.972141+00:00",
+   "raw_response": {
+    "disease": {
+     "associatedTargets": {
+      "count": 100,
+      "rows": [
+       {
+        "datasourceScores": [],
+        "score": 0.6,
+        "target": {
+         "approvedSymbol": "TARGET",
+         "id": "T"
+        }
+       }
+      ]
+     },
+     "id": "D"
+    }
+   },
+   "source": "open_targets",
+   "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+   "started_at": "2026-12-23T10:29:01.972141+00:00",
+   "status": "success",
+   "step_id": "discover",
+   "tool": "graphql"
+  },
+  {
+   "arguments": {
+    "query": "query($ensemblId:String!){target(ensemblId:$ensemblId){id tractability{label modality value}}}",
+    "variables": {
+     "ensemblId": "T"
+    }
+   },
+   "call_id": "tract:call_3",
+   "finished_at": "2026-12-23T10:29:01.972141+00:00",
+   "raw_response": {
+    "target": {
+     "id": "T",
+     "tractability": [
+      {
+       "label": "High-Quality Pocket",
+       "modality": "SM",
+       "value": false
+      },
+      {
+       "label": "Med-Quality Pocket",
+       "modality": "SM",
+       "value": false
+      },
+      {
+       "label": "Structure with Ligand",
+       "modality": "SM",
+       "value": false
+      }
+     ]
+    }
+   },
+   "source": "open_targets",
+   "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+   "started_at": "2026-12-23T10:29:01.972141+00:00",
+   "status": "success",
+   "step_id": "tract",
+   "tool": "graphql"
+  }
+ ],
+ "finished_at": "2026-12-23T10:29:01.972141+00:00",
+ "manifest": {
+  "characteristics": {
+   "primary": "single_hop",
+   "secondary": []
+  },
+  "completion_criteria": [
+   "\u6bcf\u500b\u6b65\u9a5f\u5747\u5b9a\u7fa9\u8f38\u51fa"
+  ],
+  "created_before_retrieval": true,
+  "entities": [
+   {
+    "canonical_name": null,
+    "entity_id": "D",
+    "entity_ref": "d",
+    "entity_type": "disease",
+    "mention": "condition",
+    "resolution_status": "unresolved",
+    "search_candidates": []
+   }
+  ],
+  "evidence_requirements": [
+   "\u75be\u75c5\u8207\u6a19\u7684\u95dc\u806f\u8b49\u64da\u53ca\u4f86\u6e90"
+  ],
+  "generated_at": "2026-12-23T10:29:01.940302Z",
+  "global_safeguards": [
+   "provenance_pagination_truncation",
+   "missing_not_negative",
+   "association_does_not_imply_efficacy",
+   "tractability_not_efficacy",
+   "association_score_not_probability",
+   "association_does_not_imply_efficacy"
+  ],
+  "manifest_id": "4df99a36-604b-4877-bcb9-1ec73edae35d",
+  "original_question": "condition targets association > 0.7 with small molecule pocket evidence",
+  "plan_steps": [
+   {
+    "aggregation": null,
+    "depends_on": [],
+    "description": "resolve_disease",
+    "entity_refs": [
+     "d"
+    ],
+    "filters": {},
+    "operation": "resolve_disease",
+    "operation_status": "approved",
+    "outputs": [
+     "resolve_output"
+    ],
+    "proposal_reason": null,
+    "proposed_operation_name": null,
+    "ranking": null,
+    "safeguards": [],
+    "sources": [
+     "open_targets"
+    ],
+    "step_id": "resolve"
+   },
+   {
+    "aggregation": null,
+    "depends_on": [
+     "resolve"
+    ],
+    "description": "discover_targets",
+    "entity_refs": [
+     "d"
+    ],
+    "filters": {},
+    "operation": "discover_targets",
+    "operation_status": "approved",
+    "outputs": [
+     "discover_output"
+    ],
+    "proposal_reason": null,
+    "proposed_operation_name": null,
+    "ranking": null,
+    "safeguards": [],
+    "sources": [
+     "open_targets"
+    ],
+    "step_id": "discover"
+   },
+   {
+    "aggregation": null,
+    "depends_on": [
+     "discover"
+    ],
+    "description": "retrieve_tractability",
+    "entity_refs": [],
+    "filters": {},
+    "operation": "retrieve_tractability",
+    "operation_status": "approved",
+    "outputs": [
+     "tract_output"
+    ],
+    "proposal_reason": null,
+    "proposed_operation_name": null,
+    "ranking": null,
+    "safeguards": [],
+    "sources": [
+     "open_targets"
+    ],
+    "step_id": "tract"
+   },
+   {
+    "aggregation": null,
+    "depends_on": [
+     "discover",
+     "tract"
+    ],
+    "description": "filter_targets",
+    "entity_refs": [
+     "d"
+    ],
+    "filters": {
+     "all": [
+      {
+       "field": "overall_association_score",
+       "operator": "gt",
+       "value": 0.7
+      },
+      {
+       "field": "small_molecule_pocket_evidence",
+       "operator": "is_true",
+       "value": true
+      }
+     ]
+    },
+    "operation": "filter_targets",
+    "operation_status": "approved",
+    "outputs": [
+     "filter_output"
+    ],
+    "proposal_reason": null,
+    "proposed_operation_name": null,
+    "ranking": null,
+    "safeguards": [],
+    "sources": [],
+    "step_id": "filter"
+   }
+  ],
+  "research_objective": "\u898f\u5283\u8fa8\u8b58\u4e26\u6392\u5e8f\u80f0\u81df\u764c\u76f8\u95dc\u6cbb\u7642\u6a19\u7684\u3002",
+  "schema_version": "2.0"
+ },
+ "preflight_issues": [],
+ "requirement_findings": [
+  {
+   "input_entity_refs": [],
+   "missing": [],
+   "operation": null,
+   "problem": "'condition targets association > 0.7 with small molecule pocket evidence': Only the listed explicit clauses were checked; other intent and biomedical sufficiency require review.",
+   "required_correction": "",
+   "requirement_excerpt": "condition targets association > 0.7 with small molecule pocket evidence",
+   "requirement_origin": "original_question",
+   "requirement_status": "uncertain",
+   "rule_id": "question_requirement_coverage",
+   "severity": "warning",
+   "step_id": null
+  }
+ ],
+ "run_id": "d0686bdd-26c8-4859-b828-3f03a9a85256",
+ "schema_version": "1.0",
+ "scope": "Tool execution only; research completion and evidence interpretation not evaluated.",
+ "started_at": "2026-12-23T10:29:01.971139+00:00",
+ "status": "completed",
+ "steps": [
+  {
+   "depends_on": [],
+   "finished_at": "2026-12-23T10:29:01.972141+00:00",
+   "operation": "resolve_disease",
+   "output_names": [
+    "resolve_output"
+   ],
+   "result": {
+    "entities": [
+     {
+      "entity_ref": "d",
+      "entity_type": "disease",
+      "id": "D",
+      "name": "condition",
+      "source_ref": "resolve:call_1"
+     }
+    ]
+   },
+   "started_at": "2026-12-23T10:29:01.972141+00:00",
+   "status": "success",
+   "step_id": "resolve"
+  },
+  {
+   "depends_on": [
+    "resolve"
+   ],
+   "finished_at": "2026-12-23T10:29:01.972141+00:00",
+   "operation": "discover_targets",
+   "output_names": [
+    "discover_output"
+   ],
+   "result": {
+    "collections": [
+     {
+      "disease_id": "D",
+      "returned_count": 1,
+      "source_ref": "discover:call_2",
+      "total_count": 100,
+      "truncated": true
+     }
+    ],
+    "targets": [
+     {
+      "datasource_scores": [],
+      "disease_id": "D",
+      "overall_association_score": 0.6,
+      "pointer": "/disease/associatedTargets/rows/0",
+      "source_ref": "discover:call_2",
+      "target_id": "T",
+      "target_symbol": "TARGET"
+     }
+    ]
+   },
+   "started_at": "2026-12-23T10:29:01.972141+00:00",
+   "status": "success",
+   "step_id": "discover"
+  },
+  {
+   "depends_on": [
+    "discover"
+   ],
+   "finished_at": "2026-12-23T10:29:01.972141+00:00",
+   "operation": "retrieve_tractability",
+   "output_names": [
+    "tract_output"
+   ],
+   "result": {
+    "chembl_material": null,
+    "limitations": [
+     "Source attributes are not disease efficacy or approval.",
+     "Open Targets drugAndClinicalCandidates has no pagination argument; native response retained."
+    ],
+    "target_material": [
+     {
+      "pointer": "/target/tractability",
+      "records": [
+       {
+        "label": "High-Quality Pocket",
+        "modality": "SM",
+        "value": false
+       },
+       {
+        "label": "Med-Quality Pocket",
+        "modality": "SM",
+        "value": false
+       },
+       {
+        "label": "Structure with Ligand",
+        "modality": "SM",
+        "value": false
+       }
+      ],
+      "source_ref": "tract:call_3",
+      "target_id": "T"
+     }
+    ]
+   },
+   "started_at": "2026-12-23T10:29:01.972141+00:00",
+   "status": "success",
+   "step_id": "tract"
+  },
+  {
+   "depends_on": [
+    "discover",
+    "tract"
+   ],
+   "finished_at": "2026-12-23T10:29:01.972141+00:00",
+   "operation": "filter_targets",
+   "output_names": [
+    "filter_output"
+   ],
+   "result": {
+    "method": "source_numeric_filter_v1",
+    "predicates": {
+     "all": [
+      {
+       "field": "overall_association_score",
+       "operator": "gt",
+       "value": 0.7
+      },
+      {
+       "field": "small_molecule_pocket_evidence",
+       "operator": "is_true",
+       "value": true
+      }
+     ]
+    },
+    "scope": "Retrieved candidate collection only; excluded/unknown rows remain in native source audit.",
+    "selection_input_keys": [
+     [
+      "D",
+      "T"
+     ]
+    ],
+    "targets": [],
+    "unknown_targets": []
+   },
+   "started_at": "2026-12-23T10:29:01.972141+00:00",
+   "status": "success",
+   "step_id": "filter"
+  }
+ ],
+ "uniprot_targets": []
+}

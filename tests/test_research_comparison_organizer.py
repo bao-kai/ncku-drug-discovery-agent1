@@ -155,7 +155,7 @@ def test_layout_resume_recomputes_comparison_instead_of_copying_the_interrupted_
     execution = with_compare_step(base_execution(monkeypatch))
     real, attempt = research_comparison.compare_targets, {'n': 1}
     monkeypatch.setattr(research_comparison, 'compare_targets',
-                        lambda *a: dict(real(*a), probe_attempt=attempt['n']))
+                        lambda *a, **kw: dict(real(*a, **kw), probe_attempt=attempt['n']))
     probe = layout_run(execution, tmp_path / 'probe')
     names = _stop_at(monkeypatch)
     bridge.organize_execution(probe, object())
@@ -169,7 +169,7 @@ def test_layout_resume_recomputes_comparison_instead_of_copying_the_interrupted_
     assert RunDirectory.open(run.directory).manifest.working.organization == 'organization.1.json'
     monkeypatch.undo()
     monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', organizer)
-    monkeypatch.setattr(research_comparison, 'compare_targets', lambda *a: dict(real(*a), probe_attempt=2))
+    monkeypatch.setattr(research_comparison, 'compare_targets', lambda *a, **kw: dict(real(*a, **kw), probe_attempt=2))
     report = bridge.resume_organization(RunDirectory.open(run.directory), object())
     assert report['resumed_from'] == 'organization.1.json'
     [entry] = report['target_comparisons']

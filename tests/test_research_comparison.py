@@ -138,6 +138,29 @@ def test_unknown_search_period_and_embedded_names_are_not_equal_by_default():
     assert run.compare()['axes']['query']['status'] == 'different'
 
 
+def test_plan_comparison_excludes_unrelated_search_for_same_target():
+    from research_comparison import plan_comparisons
+    run = symmetric()
+    run.steps.append(dict(run.steps[0], step_id='other'))
+    run.calls.append(search_call('c3', 'other', 'other query'))
+    run.scopes.append(dict(run.scopes[0], step_id='other', source_ref='c3'))
+    run.add('c3', 'extra', {'pmid': '900'}, 'original_research', ['rna'])
+    execution, prep, org = run.build()
+    steps = prep['query_context']['manifest']['plan_steps']
+    for step in steps:
+        step['depends_on'] = ['s0']
+    steps.extend([dict(step_id='s0', entity_refs=['d1','t1','t2'], operation='resolve_disease_targets'),
+                  dict(step_id='cmp', entity_refs=['t1','t2'], operation='compare_evidence_types',
+                       depends_on=['s1','s2'])])
+    execution['manifest'] = prep['query_context']['manifest']
+    execution['steps'].append(dict(step_id='cmp', status='success'))
+    entry, = plan_comparisons(execution, prep, org)
+    assert set(entry['input_step_ids']) == {'s0', 's1', 's2'}
+    result = target(entry['comparison'], 't1')
+    assert result['attributed_calls'] == ['c1']
+    assert result['original_research_studies'] == 2
+
+
 def test_same_definition_targets_are_comparable_with_numerator_denominator():
     report = symmetric().compare()
     assert report['status'] == 'comparable' and report['not_comparable_axes'] == []

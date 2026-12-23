@@ -83,7 +83,7 @@ def _axis(per_target: dict[str, Any], *, known: bool, reason: str | None = None)
 
 
 def compare_targets(execution: dict, preparation: EvidencePreparation | dict, organization: dict,
-                    target_refs: list[str]) -> dict:
+                    target_refs: list[str], *, input_steps: set[str] | None = None) -> dict:
     """Same-definition inventory per target + per-axis comparability; raises ValueError on mismatched inputs."""
     if not isinstance(preparation, EvidencePreparation):
         preparation = EvidencePreparation.model_validate(preparation)
@@ -94,11 +94,13 @@ def compare_targets(execution: dict, preparation: EvidencePreparation | dict, or
         raise ValueError('Compare at least two distinct target refs')
     context = preparation.query_context
     manifest = context['manifest']
+    steps_in_scope = [s for s in manifest['plan_steps'] if input_steps is None or s['step_id'] in input_steps]
     entities = {e['entity_ref']: e for e in manifest['entities']}
     for ref in target_refs:
         if entities.get(ref, {}).get('entity_type') != 'target':
             raise ValueError(f'Not a Plan target entity: {ref}')
     resolved = {e['entity_ref']: e for s in execution['steps'] if s.get('status') == 'success'
+                and (input_steps is None or s['step_id'] in input_steps)
                 for e in (s.get('result') or {}).get('entities', [])}
     native = {ref: resolved[ref]['id'] for ref in target_refs if ref in resolved}
     if len(set(native.values())) != len(native):
@@ -117,6 +119,8 @@ def compare_targets(execution: dict, preparation: EvidencePreparation | dict, or
     attributed, shared = defaultdict(list), []
     for record in preparation.source_records:
         call_id = (record.execution_origin or {}).get('call_id')
+        if input_steps is not None and calls.get(call_id, {}).get('step_id') not in input_steps:
+            continue
         if record.snapshot_id in native_scope:
             refs = [by_native[native_scope[record.snapshot_id]]] if native_scope[record.snapshot_id] in by_native else []
         else:
@@ -161,7 +165,7 @@ def compare_targets(execution: dict, preparation: EvidencePreparation | dict, or
                          for scope in scopes.get(c, []) for s in scope['subject_scope'] if s.get('entity_ref') == ref]
                         if t}, key=len, reverse=True)
         call_ids = sorted({r.execution_origin['call_id'] for r in records if r.execution_origin})
-        steps = [s for s in manifest['plan_steps'] if ref in s.get('entity_refs', [])]
+        steps = [s for s in steps_in_scope if ref in s.get('entity_refs', [])]
         mixed_steps = [s['step_id'] for s in steps if len(set(s['entity_refs']) & all_targets) > 1]
         own_steps = [s for s in steps if s['step_id'] not in mixed_steps]
 
@@ -304,7 +308,8 @@ def plan_comparisons(execution: dict, preparation: EvidencePreparation, organiza
     if not steps:
         return []
     entities = {e['entity_ref']: e for e in execution['manifest']['entities']}
-    status ={s['step_id']: s.get('status') for s in execution['steps']}
+    dependencies = {s['step_id']: s.get('depends_on', []) for s in execution['manifest']['plan_steps']}
+    status = {s['step_id']: s.get('status') for s in execution['steps']}
     followup = organization.get('followup') or {}
     excluded = dict(followup_status=followup.get('status'), accepted_supplements=len(organization.get('supplements') or []),
                     failed_supplements=len(followup.get('failed_supplements') or []),
@@ -320,7 +325,20 @@ def plan_comparisons(execution: dict, preparation: EvidencePreparation, organiza
             entry.update(status='not_run', reason='Plan step was not recorded as successful by the executor')
         else:
             try:
-                entry.update(status='compared', comparison=compare_targets(execution, preparation, organization, refs))
+                pending = list(dependencies[step['step_id']])
+                inputs = set()
+                while pending:
+                    parent = pending.pop()
+                    if parent not in dependencies or parent == step['step_id']:
+                        raise ValueError('Invalid comparison dependency')
+                    if parent not in inputs:
+                        inputs.add(parent)
+                        pending.extend(dependencies[parent])
+                if not inputs:
+                    raise ValueError('No comparison inputs')
+                entry['input_step_ids'] = [sid for sid in dependencies if sid in inputs]
+                entry.update(status='compared', comparison=compare_targets(
+                    execution, preparation, organization, refs, input_steps=inputs))
             except ValueError as exc:  # input mismatch or unusable target refs: stated, never a partial count
                 entry.update(status='not_run', reason=str(exc))
         output.append(entry)

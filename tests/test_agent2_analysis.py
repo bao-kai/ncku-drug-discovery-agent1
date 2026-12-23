@@ -88,3 +88,16 @@ def test_legitimate_multi_target_material_can_be_analyzed_without_guessing_ident
     card=TargetDrugEvidenceAnalysisAgent(model).run_saved(summary,source='open_targets')
     assert card.status=='analyzed'
     assert {r['native_target_id'] for r in card.references.values()}=={'T','F'}
+
+
+def test_configured_legacy_analysis_keeps_ordinary_json(material_run,monkeypatch):
+    """The legacy interpreter's own adapter never inherits the staged Agent 2 hosted default."""
+    import agent2_nim
+    from model_roles import ORDINARY_JSON
+    seen={}
+    class Adapter:
+        def __init__(self,*args,**kwargs):seen.update(kwargs)
+        def with_structured_output(self,schema):raise RuntimeError('stop after construction')
+    monkeypatch.setattr(agent2_nim,'NimAgent2Adapter',Adapter)
+    TargetDrugEvidenceAnalysisAgent().run_saved(material_run,source='open_targets')
+    assert seen.get('output_mode')==ORDINARY_JSON

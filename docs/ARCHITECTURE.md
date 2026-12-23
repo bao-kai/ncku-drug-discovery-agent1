@@ -125,6 +125,7 @@ full request estimates must shrink, or synthesis remains incomplete. This is one
 Agent2, not a multi-agent system. Only new analysis entries default to NIM550B;
 the legacy interpreter/CLI is unchanged. Ordinary-message JSON, strict parsing
 and socket-blocked mocks do not establish hosted capacity or biomedical quality.
+Superseded 2026-12-24: the staged Agent 2 now sends hosted `response_format` json_schema by default (per-batch id-restricted wire schema); ordinary-message JSON remains a per-run option, and the legacy interpreter keeps it.
 See [complete-evidence interface](AGENT2_COMPLETE_EVIDENCE.md). Earlier prototype
 and historical Agent1 delivery notes below describe their respective versions.
 

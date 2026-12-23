@@ -112,7 +112,8 @@ class TargetDrugEvidenceAnalysisAgent:
         try:
             if self._model is None:
                 from agent2_nim import NimAgent2Adapter
-                model=NimAgent2Adapter()
+                from model_roles import ORDINARY_JSON
+                model=NimAgent2Adapter(output_mode=ORDINARY_JSON)  # legacy interpreter: unprobed hosted schema stays off -> same requests as before
             else:model=self._model
             structured_model = model.with_structured_output(Agent2AnalysisDraft)
             raw = structured_model.invoke([

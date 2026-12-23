@@ -445,6 +445,8 @@ RESOLVE_OPERATIONS = operations_with_handler("resolve")
 EXACT_PAIR_OPERATIONS = operations_with_handler("exact_pair")
 PAIR_EVIDENCE_OPERATIONS = operations_with_handler("pair_evidence")
 SEARCH_OPERATIONS = operations_with_handler("text_search")
+# Operations whose ChEMBL binding accepts chembl_query (extra on-demand record kinds, plan_execution._chembl_on_demand).
+CHEMBL_QUERY_OPERATIONS = {"retrieve_target_drugs"} & operations_with_source("chembl")
 
 # Planner catalog views.
 OPERATION_GROUPS: dict[str, list[str]] = {
@@ -523,11 +525,15 @@ _EXPRESSION_FIELDS = ("/median", "/datasourceId", "/datatypeId", "/unit", "/tiss
 _TRIAL_FIELDS = ("/protocolSection/identificationModule", "/protocolSection/statusModule",
                  "/protocolSection/conditionsModule", "/protocolSection/armsInterventionsModule",
                  "/protocolSection/descriptionModule", "/protocolSection/designModule",
-                 "/protocolSection/eligibilityModule", "/resultsSection/adverseEventsModule", "/hasResults")
+                 "/protocolSection/eligibilityModule", "/resultsSection/adverseEventsModule", "/hasResults",
+                 "/protocolSection/statusModule/whyStopped", "/protocolSection/outcomesModule",
+                 "/resultsSection/outcomeMeasuresModule", "/resultsSection/participantFlowModule",
+                 "/resultsSection/baselineCharacteristicsModule", "/resultsSection/moreInfoModule")
 _EVIDENCE_FIELDS = ("/id", "/score", "/datasourceId", "/datatypeId", "/disease/id", "/target/id", "/resourceScore",
                     "/literature", "/pubMedCentralIds", "/urls", "/studyId", "/diseaseFromSource",
                     "/diseaseFromSourceId", "/targetFromSourceId", "/confidence", "/releaseVersion")
-_PUBLICATION_FIELDS = ("/abstractText", "/title", "/pubYear", "/authorString", "/journalTitle", "/pmid", "/doi")
+_PUBLICATION_FIELDS = ("/abstractText", "/title", "/pubYear", "/authorString", "/journalTitle", "/pmid", "/doi",
+                       "/pubTypeList", "/fullTextUrlList", "/isOpenAccess", "/pmcid", "/inEPMC", "/hasPDF")
 
 
 class CollectionCapability(BaseModel):

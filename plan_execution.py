@@ -601,9 +601,87 @@ class PlanExecutor:
                 results.append({'target_id': target, 'source_ref': ref,
                                 'pointer': '/target/tractability', 'records': record['tractability']})
         chembl_material = self._chembl_drugs(s, targets) if 'chembl' in s.sources else None
-        return {'target_material': results, 'chembl_material': chembl_material,
-                'limitations': ['Source attributes are not disease efficacy or approval.',
-                                'Open Targets drugAndClinicalCandidates has no pagination argument; native response retained.']}
+        result = {'target_material': results, 'chembl_material': chembl_material,
+                  'limitations': ['Source attributes are not disease efficacy or approval.',
+                                  'Open Targets drugAndClinicalCandidates has no pagination argument; native response retained.']}
+        if chembl_material is not None and getattr(s, 'chembl_query', None):
+            try:
+                self._chembl_on_demand(s, chembl_material)
+            except Exception as exc:
+                # Raised only after mechanisms were fetched: fetched material and per-kind states stay with the step.
+                raise PartialStepError(exc, result) from exc
+        return result
+
+    def _chembl_on_demand(self, s, material):
+        """First native page of each Plan-requested ChEMBL kind (chembl_query.records), IDs only from returned records.
+
+        activities: mechanism molecule + parent molecule IDs AND mechanism target IDs; assays: assay IDs of returned
+        activities; drug_indications: mechanism parent molecule IDs only (the resource aggregates on the parent) --
+        a mechanism without a parent ID is listed in `parent_gaps`, never queried with a child ID, never read as
+        no indication. No ID -> `no_source_ids` / `parent_unconfirmed` (not queried, not empty). First failure stops:
+        that kind `failed`, later kinds `not_queried`.
+        """
+        mechanisms = material.get('records') or []
+        kinds = [k for k in chembl.ON_DEMAND if k in s.chembl_query.records]
+        entries = material['on_demand'] = {k: {
+            'kind': k, 'tool': chembl.ON_DEMAND[k]['tool'], 'status': 'not_queried', 'request_ids': None,
+            'id_basis': None, 'source_ref': None, 'pointer': '/' + chembl.ON_DEMAND[k]['key'], 'records': [],
+            'total_count': None, 'returned_count': 0, 'truncated': None, 'next_offset': None,
+            'failed_call_id': None, 'error': None} for k in kinds}
+        material['limitations'] = material.get('limitations', []) + [
+            'On-demand ChEMBL records: first page of up to 20 per kind, ordered by the native identity field (not a '
+            'ranking); truncation and next_offset kept, no further page requested.',
+            'Activity, assay and indication fields are native values: no score, threshold, unit conversion, efficacy '
+            'reading or verdict. confidence_score and max_phase_for_ind are source fields.',
+            'An indication query uses parent molecule IDs only; parent_gaps lists mechanisms whose parent is unconfirmed '
+            '(their indications are not queried, not absent).']
+        mech_basis = ('first mechanism page' + (' (truncated: IDs of unreturned mechanisms are not queried)'
+                                               if material.get('truncated') else ''))
+        if 'drug_indications' in entries:
+            entries['drug_indications']['parent_gaps'] = [
+                {'molecule_chembl_id': r.get('molecule_chembl_id'), 'source_ref': material.get('source_ref'),
+                 'pointer': f'/mechanisms/{i}', 'reason': 'parent_molecule_chembl_id absent or not a ChEMBL ID'}
+                for i, r in enumerate(mechanisms) if not chembl.native_ids([r], 'parent_molecule_chembl_id')]
+        for kind in kinds:
+            entry = entries[kind]
+            if kind == 'activities':
+                molecules = sorted(set(chembl.native_ids(mechanisms, 'molecule_chembl_id'))
+                                   | set(chembl.native_ids(mechanisms, 'parent_molecule_chembl_id')))
+                targets = chembl.native_ids(mechanisms, 'target_chembl_id')
+                ids = {'molecule_chembl_id': molecules, 'target_chembl_id': targets} if molecules and targets else None
+                entry['id_basis'] = 'molecule_chembl_id + parent_molecule_chembl_id AND target_chembl_id of the ' + mech_basis
+            elif kind == 'assays':
+                activities = entries['activities']
+                assays = chembl.native_ids(activities['records'], 'assay_chembl_id')
+                ids = {'assay_chembl_id': assays} if assays else None
+                entry['id_basis'] = ('assay_chembl_id of the returned activity page' +
+                                     (' (activities truncated: assays of unreturned activities are not queried)'
+                                      if activities['truncated'] else ''))
+            else:
+                parents = chembl.native_ids(mechanisms, 'parent_molecule_chembl_id')
+                ids = {'molecule_chembl_id': parents} if parents else None
+                entry['id_basis'] = 'parent_molecule_chembl_id of the ' + mech_basis
+            if ids is None:
+                entry['status'] = ('parent_unconfirmed' if kind == 'drug_indications' and mechanisms
+                                   else 'no_source_ids')
+                continue
+            args = chembl.page_request(kind, ids)
+            entry['request_ids'] = ids
+            entry['status'] = 'running'
+            try:
+                raw, ref = self._call(s, 'chembl', entry['tool'], args, chembl._get)
+            except Exception as exc:
+                entry.update(status='failed', failed_call_id=self.report['calls'][-1]['call_id'],
+                             error=f'{type(exc).__name__}: {exc}')
+                raise
+            entry['source_ref'] = ref
+            try:
+                page = chembl.read_page(kind, args, raw)
+            except ValueError as exc:
+                entry.update(status='failed', error=f'{type(exc).__name__}: {exc}')
+                raise
+            entry.update(status=page['status'], records=page['records'], total_count=page['total_count'],
+                         returned_count=page['returned'], truncated=page['truncated'], next_offset=page['next_offset'])
 
     def _target_inventory(self, s, entities, upstream):
         _, diseases, _ = self._bound_inputs(s, entities, upstream)

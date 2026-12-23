@@ -53,6 +53,18 @@ def _evidence_calls(execution):
     return calls
 
 
+def _chembl_on_demand_calls(execution):
+    """call_id -> on-demand entry (plan_execution._chembl_on_demand) for every activity/assay/indication call."""
+    calls = {}
+    for step in execution['steps']:
+        for result in (step.get('result'), step.get('partial_result')):
+            for entry in (((result or {}).get('chembl_material') or {}).get('on_demand') or {}).values():
+                for ref in (entry.get('source_ref'), entry.get('failed_call_id')):
+                    if ref:
+                        calls[ref] = entry
+    return calls
+
+
 def coverage_index(execution, records, groups):
     by_call = defaultdict(list)
     owners = defaultdict(list)
@@ -80,6 +92,7 @@ def coverage_index(execution, records, groups):
     steps = {s['step_id']: s for s in execution['manifest'].get('plan_steps', [])}
     paged = paged_collections(execution)
     evidence = _evidence_calls(execution)
+    on_demand = _chembl_on_demand_calls(execution)
     for call in execution['calls']:
         raw = call.get('raw_response') or {}
         rows = by_call[call['call_id']]
@@ -96,6 +109,17 @@ def coverage_index(execution, records, groups):
             used = paged[call['call_id']][1] if call['call_id'] in paged else None
             add(call, subject, 'pair_evidence', '/disease/evidences', rows, collection['total_count'],
                 not collection['complete_native_collection'], returned=used if not rows else None)
+        elif call['call_id'] in on_demand:
+            # Found by its step entry, never by response shape. Validation failure after a successful HTTP call
+            # (malformed page, record outside the requested IDs) is a source error, not an empty result.
+            entry = on_demand[call['call_id']]
+            material = 'chembl_' + entry['kind']
+            if call['status'] != 'success' or entry['status'] == 'failed':
+                add(call, 'call:' + call['call_id'], material, '', [], status='source_error')
+                continue
+            add(call, 'call:' + call['call_id'], material, entry['pointer'], rows, entry['total_count'],
+                bool(entry['truncated']), status='empty_result' if entry['status'] == 'empty' else None,
+                returned=entry['returned_count'] if not rows else None)
         elif call['status'] != 'success':
             subject = ('target:' + variables['ensemblId'] if variables.get('ensemblId') else
                        'disease:' + variables['efoId'] if variables.get('efoId') else 'call:' + call['call_id'])

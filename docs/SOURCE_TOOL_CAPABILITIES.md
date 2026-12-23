@@ -83,7 +83,7 @@ from an empty search. Full-text errors retain their HTTP failure.
 
 ## ChEMBL on-demand native records
 
-Added 2026-12-23, not yet wired into `PlanExecutor` (that wiring is a separate task). `query_chembl.py` offers one-page request builders and validators for three resources, each fetched only for ChEMBL IDs already resolved from source records, never unconditionally:
+Added 2026-12-23; wired into `PlanExecutor` only through an explicit Plan `chembl_query` (`PLAN_TOOL_EXECUTION.md`, ChEMBL on-demand records). `query_chembl.py` offers one-page request builders and validators for three resources, each fetched only for ChEMBL IDs already resolved from source records, never unconditionally:
 
 | kind (`ON_DEMAND`) | `_call` tool | Resource, list key | Filters (`__in`) | Identity |
 | --- | --- | --- | --- | --- |
@@ -102,6 +102,14 @@ Call contract for the executor:
 Native fields kept as returned (ChEMBL 37 schema): activities keep published `type/relation/value/units/text_value`, standardized `standard_*`, `pchembl_value`, `data_validity_comment`, `potential_duplicate`, `activity_comment`, `document_chembl_id`, `assay_chembl_id`; assays keep `assay_type`, `assay_test_type`, `assay_category`, `confidence_score`, `relationship_type`, organism/tissue/cell/variant fields, `document_chembl_id`; indications keep `max_phase_for_ind`, `mesh_id/mesh_heading`, `efo_id/efo_term`, `indication_refs` (`ref_type`, `ref_id`, `ref_url`). No score, threshold, unit conversion, efficacy reading, ranking or verdict is derived; `confidence_score` and `max_phase_for_ind` stay source fields. `max_phase_for_ind` is the development phase ChEMBL records for that indication, not trial outcome or approval in a given region.
 
 Field references (fetched 2026-12-23): https://ftp.ebi.ac.uk/pub/databases/chembl/ChEMBLdb/latest/schema_documentation.txt (chembl_37: ACTIVITIES, ASSAYS, DRUG_INDICATION); https://chembl.gitbook.io/chembl-interface-documentation/web-services/chembl-data-web-services (resources, `__in`, `order_by`, `page_meta`, parent aggregation); web-service field names (`drugind_id`, `indication_refs`, `confidence_description`, `data_validity_description`) from https://github.com/chembl/chembl_webresource_client `tests.py` (last commit 2026-03-24; those assertions are commented out there). Not checked against a live response: no source API call was authorized.
+
+## Optional native required_fields of the search records
+
+Added 2026-12-23 to `operation_registry._TRIAL_FIELDS` / `_PUBLICATION_FIELDS`: pointers a Plan may name in `collection.required_fields`; defaults unchanged, no extra request (the search pages already return whole records: ClinicalTrials.gov without a `fields` parameter, Europe PMC `resultType=core`).
+
+- ClinicalTrials.gov: `/protocolSection/statusModule/whyStopped` (native stop reason text; absent for studies that did not stop), `/protocolSection/outcomesModule`, `/resultsSection/outcomeMeasuresModule`, `/resultsSection/participantFlowModule`, `/resultsSection/baselineCharacteristicsModule`, `/resultsSection/moreInfoModule`. A results module exists only when `hasResults` is true: absence is not a negative result.
+- Europe PMC: `/pubTypeList`, `/fullTextUrlList`, `/isOpenAccess`, `/pmcid` (present only for PMC-held records), `/inEPMC`, `/hasPDF`; `/abstractText` was already registered. A full-text link is a native link, not fetched full text.
+- Basis: keys observed in the saved live responses `outputs/source_tools_20261108/trial_search.json` (20 studies, 3 with results; all six modules seen) and `paper_search.json` (core record keys). The public field-reference pages could not be read on 2026-12-23 (ClinicalTrials.gov structure page renders client-side; europepmc.org docs returned HTTP 403). Pre-existing `/journalTitle` is not a key of those core records (`journalInfo` is): unverified, left unchanged.
 
 ## Validation
 

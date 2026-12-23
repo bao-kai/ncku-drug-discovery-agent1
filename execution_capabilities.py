@@ -2,6 +2,7 @@
 import json
 from target_evidence_inventory import validate_numeric_filters
 from operation_registry import (
+    CHEMBL_QUERY_OPERATIONS,
     EXACT_PAIR_OPERATIONS,
     EXECUTABLE_SOURCES,
     METRIC_ALIASES,
@@ -88,6 +89,9 @@ def runtime_findings(plan, human_confirmed_context=None):
         if s.evidence_query is not None and s.operation not in PAIR_EVIDENCE_OPERATIONS:
             issue('evidence_query has no executable binding for this operation; only '
                   f'{sorted(PAIR_EVIDENCE_OPERATIONS)} accept it')
+        if s.chembl_query is not None and (s.operation not in CHEMBL_QUERY_OPERATIONS or 'chembl' not in s.sources):
+            issue('chembl_query has no executable binding here; only '
+                  f'{sorted(CHEMBL_QUERY_OPERATIONS)} with source chembl accept it')
         if s.operation in EXACT_PAIR_OPERATIONS | PAIR_EVIDENCE_OPERATIONS:
             disease_refs = [ref for ref in s.entity_refs if entity_types[ref] == 'disease']
             target_refs = [ref for ref in s.entity_refs if entity_types[ref] == 'target']
@@ -235,6 +239,10 @@ def runtime_contract_prompt():
         'ClinicalTrials.gov safety retrieval searches the entity constraints without a safety-specific topic filter. '
         'All hits are candidates for review. '
         'ChEMBL target-drug retrieval first uses Open Targets for native protein accessions, then retrieves bounded ChEMBL mapping and mechanism pages. '
+        'Only when the question explicitly needs them, that step (source chembl) may set '
+        'chembl_query={"records":["activities","assays","drug_indications"]} (any non-empty subset; assays requires activities): '
+        'first native page of up to 20 per kind, queried only with ChEMBL IDs from the returned mechanism (or activity) records; '
+        'indications use parent molecule IDs only. Omit chembl_query otherwise; other steps must omit it. '
         'retrieve_publications searches the referenced literal topics and confirmed disease scope without requiring canonical target IDs, '
         'up to 20 relevance-ranked records per query and no implicit date cutoff. Do not require a parent-gene ID just to search an isoform topic. '
         'Search hits do not resolve isoform identity; any gene association is gene-level background only. '

@@ -380,6 +380,18 @@ def _entity_scopes(execution,spec,source):
     return result
 
 
+def _chembl_query_reasons(spec,step):
+    """Plan-requested ChEMBL kinds not collected (not queried, no source IDs, failed) or indications with unconfirmed parents."""
+    wanted=(spec.get('chembl_query') or {}).get('records') or []
+    material=next((r['chembl_material'] for r in (step.get('result'),step.get('partial_result')) if r and r.get('chembl_material')),{})
+    entries=material.get('on_demand') or {}
+    reasons=[f"chembl_query:{k}:{(entries.get(k) or {}).get('status','not_queried')}" for k in wanted
+             if (entries.get(k) or {}).get('status') not in {'success','empty'}]
+    gaps=(entries.get('drug_indications') or {}).get('parent_gaps') or []
+    if gaps:reasons.append(f'chembl_query:drug_indications:parent_unconfirmed:{len(gaps)}')
+    return reasons
+
+
 def _plan_completion(execution,preparation,spec,source,state,calls,coverage):
     """Plan collection contract vs what this (step, source) executed; met only when every check holds."""
     step,contract=_contract(execution,spec,source)
@@ -399,6 +411,7 @@ def _plan_completion(execution,preparation,spec,source,state,calls,coverage):
     reasons += [f"field:{f['pointer']}:{f['state']}" for f in fields
                 if f['state']=='not_observed_in_every_record' or (f['state']=='no_records' and state!='empty_result')]
     reasons += [f"entity_level:{e['entity_ref']}:{e['requested_level']}>{e['record_level']}" for e in scopes if e['level_state']=='not_met']
+    if source=='chembl':reasons += _chembl_query_reasons(spec,step)
     return dict(collection_contract={k:contract[k] for k in ('required','requested_scope','requested_limit','applied_scope',
                                      'applied_limit','requirement_state','required_fields','declared_in_plan')},
         collection_state=collection_state,field_states=fields,entity_scopes=scopes,

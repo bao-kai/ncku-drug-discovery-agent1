@@ -1,37 +1,61 @@
 """Reproduce executed filters and expose bounded outcomes, including zero matches."""
 from copy import deepcopy
 import json
+from types import SimpleNamespace
 from evidence_selection import group_selection_scope
-from target_evidence_inventory import target_inventory,filter_inventory
+from selection_audit import filter_audit, ranking_audit, verify_audit, verify_value_sources
+from target_evidence_inventory import target_inventory,filter_inventory,rank_inventory
+
+# Step-result keys that are not filter_inventory output: excluded from the reproduction compare, checked on their own.
+_RESULT_ANNEXES=('input_population','selection_audit')
+
+
+def _ancestors(specs,sid):
+    found=set();todo=list(specs[sid].get('depends_on',[]))
+    while todo:
+        dep=todo.pop()
+        if dep not in found:
+            found.add(dep);todo.extend(specs.get(dep,{}).get('depends_on',[]))
+    return found
+
+
+def _reproducible(execution,steps,step,parents,calls):
+    return (execution['status']=='completed' and step.get('status')=='success' and calls and all(c['status']=='success' for c in calls)
+            and all(steps.get(d,{}).get('status')=='success' for d in parents))
+
+
+def _reproduced_rows(execution,spec,parents):
+    """Upstream inventory rows of one analysis step, rebuilt from saved upstream results, scoped to its resolved diseases."""
+    upstream=[s['result'] for s in execution['steps'] if s['step_id'] in parents]
+    rows=target_inventory(upstream)
+    resolved=[e for d in upstream for e in d.get('entities',[]) if e['entity_ref'] in spec.get('entity_refs',[]) and e['entity_type']=='disease']
+    if resolved:rows=[r for r in rows if r['disease_id'] in {e['id'] for e in resolved}]
+    return rows
+
+
+def _filter_audit_for(execution,spec,step,rows):
+    return filter_audit(rows,spec['filters'],step_id=spec['step_id'],requirement_findings=execution.get('requirement_findings',[]),
+                        input_population=step['result'].get('input_population'))
 
 
 def assessed_filters(execution, pre_contract=False):
     """pre_contract: legacy recompute of a pre-contract execution -> no input_population key when the step recorded none."""
     specs={s['step_id']:s for s in execution['manifest'].get('plan_steps',[])}
     steps={s['step_id']:s for s in execution['steps']};result=[]
-    def ancestors(sid):
-        found=set();todo=list(specs[sid].get('depends_on',[]))
-        while todo:
-            dep=todo.pop()
-            if dep not in found:
-                found.add(dep);todo.extend(specs.get(dep,{}).get('depends_on',[]))
-        return found
     for sid,spec in specs.items():
         if spec.get('operation')!='filter_targets':continue
-        step=steps.get(sid,{});parents=ancestors(sid)
+        step=steps.get(sid,{});parents=_ancestors(specs,sid)
         calls=[c for c in execution['calls'] if c['step_id'] in parents]
         assessment=dict(filter_step_id=sid,source_run_id=execution['run_id'],state='not_evaluated',
             predicate=deepcopy(spec.get('filters',{})),scope='Retrieved candidate collection only; no whole-database absence claim.',
             source_calls=[{k:c[k] for k in ['call_id','source','source_url','status'] if k in c} for c in calls])
-        if execution['status']=='completed' and step.get('status')=='success' and calls and all(c['status']=='success' for c in calls) and all(steps.get(d,{}).get('status')=='success' for d in parents):
-            upstream=[s['result'] for s in execution['steps'] if s['step_id'] in parents]
-            rows=target_inventory(upstream)
-            resolved=[e for d in upstream for e in d.get('entities',[]) if e['entity_ref'] in spec.get('entity_refs',[]) and e['entity_type']=='disease']
-            if resolved:rows=[r for r in rows if r['disease_id'] in {e['id'] for e in resolved}]
+        if _reproducible(execution,steps,step,parents,calls):
+            rows=_reproduced_rows(execution,spec,parents)
             try:
                 reproduced=filter_inventory(rows,spec['filters'])
-                saved={k:v for k,v in step['result'].items() if k!='input_population'}
+                saved={k:v for k,v in step['result'].items() if k not in _RESULT_ANNEXES}
                 if json.dumps(reproduced,sort_keys=True)!=json.dumps(saved,sort_keys=True):raise ValueError('Saved filter differs from upstream source evaluation')
+                if 'selection_audit' in step['result']:verify_audit(step['result']['selection_audit'],_filter_audit_for(execution,spec,step,rows))
                 population=step['result'].get('input_population') or {'state':'not_recorded'}
                 if population['state']=='complete_native_collection':
                     # Every native disease-associated target was evaluated: an empty result covers the whole collection.
@@ -45,6 +69,43 @@ def assessed_filters(execution, pre_contract=False):
                 if pre_contract and 'input_population' not in step['result']:del assessment['input_population']
             except (ValueError,KeyError,TypeError) as exc:assessment['evaluation_error']=str(exc)
         result.append(assessment)
+    return result
+
+
+def selection_audits(execution):
+    """Filter and rank audits of every filter_targets / rank_targets step, recomputed from saved upstream results.
+
+    Works on runs that never stored an audit (pre-audit and pre-contract runs alike). A stored selection_audit must
+    equal its recomputation; every cited value is re-read from the call raw_response. Failure -> evaluation_error,
+    never a partial audit. Steps that cannot be reproduced (failed step/call/dependency) -> state not_evaluated.
+    """
+    specs={s['step_id']:s for s in execution['manifest'].get('plan_steps',[])}
+    steps={s['step_id']:s for s in execution['steps']};result=[]
+    for sid,spec in specs.items():
+        if spec.get('operation') not in ('filter_targets','rank_targets'):continue
+        step=steps.get(sid,{});parents=_ancestors(specs,sid)
+        calls=[c for c in execution['calls'] if c['step_id'] in parents]
+        entry=dict(step_id=sid,operation=spec['operation'],source_run_id=execution['run_id'],state='not_evaluated')
+        if _reproducible(execution,steps,step,parents,calls):
+            try:
+                rows=_reproduced_rows(execution,spec,parents)
+                if spec['operation']=='filter_targets':
+                    reproduced=filter_inventory(rows,spec['filters'])
+                    if json.dumps(reproduced,sort_keys=True)!=json.dumps({k:v for k,v in step['result'].items() if k not in _RESULT_ANNEXES},sort_keys=True):
+                        raise ValueError('Saved filter differs from upstream source evaluation')
+                    audit=_filter_audit_for(execution,spec,step,rows)
+                else:
+                    if not spec.get('ranking'):raise ValueError('rank_targets step has no ranking spec')
+                    saved=[(r['disease_id'],r['target_id']) for r in step['result']['targets']]
+                    ranked=rank_inventory(rows,SimpleNamespace(**{**spec['ranking'],'secondary_metrics':spec['ranking'].get('secondary_metrics') or []}))
+                    if saved!=[(r['disease_id'],r['target_id']) for r in ranked]:raise ValueError('Saved ranking differs from upstream source evaluation')
+                    audit=ranking_audit(ranked,spec['ranking'],step_id=sid,input_population=step['result'].get('input_population'))
+                if 'selection_audit' in step['result']:verify_audit(step['result']['selection_audit'],audit)
+                entry.update(state='audited',value_checks=verify_value_sources(audit,execution['calls']),
+                             stored_audit='verified' if 'selection_audit' in step['result'] else 'absent_recomputed',
+                             result_ref=f'/steps/{execution["steps"].index(step)}/result',audit=audit)
+            except (ValueError,KeyError,TypeError) as exc:entry.update(state='evaluation_error',evaluation_error=str(exc))
+        result.append(entry)
     return result
 
 

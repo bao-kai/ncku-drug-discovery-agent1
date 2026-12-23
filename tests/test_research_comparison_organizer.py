@@ -1,7 +1,6 @@
 """Plan `compare_evidence_types` -> Organizer post-processing: real PlanExecutor + prepare/organize_execution, mock model.
 
-Execution built offline by the real executor (mocked Open Targets identity + Europe PMC search); the comparison step is
-appended to the saved Plan + step ledger as the executor binding (another batch) records it.
+Run the actual comparison step except for malformed-ledger tests.
 """
 from copy import deepcopy
 import json
@@ -43,7 +42,7 @@ def _search(**kwargs):
                 truncated=False)
 
 
-def base_execution(monkeypatch):
+def base_execution(monkeypatch, *, compare=False, uneven=False):
     monkeypatch.setattr(plan_execution.ot, '_graphql', _graphql)
     monkeypatch.setattr(plan_execution, 'search_publications', _search)
     monkeypatch.setattr(plan_execution.query_uniprot, 'lookup_target', lambda **kw: {'status': 'not_found', 'entries': []})
@@ -55,6 +54,13 @@ def base_execution(monkeypatch):
         step('rb', 'resolve_target', ['b'], ['open_targets']),
         step('pa', 'retrieve_publications', ['d', 'a'], ['europe_pmc'], ['rd', 'ra']),
         step('pb', 'retrieve_publications', ['d', 'b'], ['europe_pmc'], ['rd', 'rb'])])
+    if compare:
+        raw = plan.model_dump()
+        raw['original_question'] = 'Compare research evidence for KRAS and TP53 in PDAC'
+        if uneven:
+            raw['plan_steps'][-1]['collection'] = {'scope': 'bounded', 'limit': 5}
+        raw['plan_steps'].append(step('cmp', 'compare_evidence_types', ['d','a','b'], [], ['pa','pb']))
+        plan = type(plan).model_validate(raw)
     report = plan_execution.PlanExecutor().run(plan, run_id='cmp-run')
     assert report['status'] == 'completed', report
     return report
@@ -95,7 +101,7 @@ def target(entry, ref):
 
 
 def test_plan_step_compares_verified_labels_and_saved_report_reads_back(monkeypatch, tmp_path, model):
-    execution = with_compare_step(base_execution(monkeypatch))
+    execution = base_execution(monkeypatch, compare=True)
     path = tmp_path / 'organization.json'
     report = bridge.organize_execution(execution, object(), path)
     [entry] = report['target_comparisons']
@@ -110,6 +116,15 @@ def test_plan_step_compares_verified_labels_and_saved_report_reads_back(monkeypa
     assert tp53['evidence_types']['functional']['numerator'] == 1 and tp53['records_without_usable_classification'] == {}
     assert comparison['axes']['query']['per_target']['a'] == comparison['axes']['query']['per_target']['b']
     assert load_organization(path).document()['target_comparisons'] == report['target_comparisons']
+
+
+def test_different_limits_keep_counts_but_are_not_comparable(monkeypatch, tmp_path, model):
+    execution = base_execution(monkeypatch, compare=True, uneven=True)
+    report = bridge.organize_execution(execution, object(), tmp_path / 'organization.json')
+    comparison = report['target_comparisons'][0]['comparison']
+    assert comparison['status'] == 'not_comparable'
+    assert comparison['axes']['inclusion']['status'] == 'different'
+    assert [t['original_research_studies'] for t in comparison['targets']] == [1, 1]
 
 
 def test_no_compare_step_leaves_the_report_without_comparison(monkeypatch, tmp_path, model):
@@ -131,7 +146,7 @@ def test_unrun_comparison_states_why_and_holds_no_counts(monkeypatch, tmp_path, 
 
 
 def test_unverified_group_and_followup_material_are_reported_not_counted(monkeypatch, tmp_path, model):
-    execution = with_compare_step(base_execution(monkeypatch))
+    execution = base_execution(monkeypatch, compare=True)
     report = bridge.organize_execution(execution, object(), tmp_path / 'organization.json')
     preparation = bridge.prepare_execution(execution)
     tp53_group = next(g.group_id for g in preparation.groups if g.datasource_id == 'pb:call_5')
@@ -152,7 +167,7 @@ def test_unverified_group_and_followup_material_are_reported_not_counted(monkeyp
 def test_layout_resume_recomputes_comparison_instead_of_copying_the_interrupted_one(monkeypatch, tmp_path, model):
     """Hard stop right after the attempt checkpoint holding its comparison: resume drops it and computes a new one."""
     from run_layout import RunDirectory
-    execution = with_compare_step(base_execution(monkeypatch))
+    execution = base_execution(monkeypatch, compare=True)
     real, attempt = research_comparison.compare_targets, {'n': 1}
     monkeypatch.setattr(research_comparison, 'compare_targets',
                         lambda *a, **kw: dict(real(*a, **kw), probe_attempt=attempt['n']))

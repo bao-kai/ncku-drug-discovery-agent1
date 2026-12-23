@@ -114,13 +114,6 @@ def test_ablation_without_the_step_runs_the_same_calls(sources):
     # Only one target named.
     ([_search('lit_1', ['disease_1', 'target_1']), _compare(['lit_1'], refs=['disease_1', 'target_1'])],
      'at least two distinct target'),
-    # Different disease scope between the two targets.
-    ([_search('lit_1', ['disease_1', 'target_1']), _search('lit_2', ['target_2']), _compare(['lit_1', 'lit_2'])],
-     'differ in upstream retrieval conditions'),
-    # Different collection limit.
-    ([_search('lit_1', ['disease_1', 'target_1']),
-      _search('lit_2', ['disease_1', 'target_2'], collection={'scope': 'bounded', 'limit': 5}),
-      _compare(['lit_1', 'lit_2'])], 'differ in upstream retrieval conditions'),
     # Own retrieval exists but is not an ancestor of the comparison.
     ([_search('lit_1', ['disease_1', 'target_1']), _search('lit_2', ['disease_1', 'target_2']), _compare(['lit_1'])],
      'have no upstream'),
@@ -130,6 +123,18 @@ def test_invalid_plans_are_rejected_before_any_call(sources, steps, message):
     assert any(message in problem for problem in problems(p)), problems(p)
     report = execution.PlanExecutor().run(p)
     assert report['status'] == 'not_executable' and report['calls'] == [] and sources == []
+
+
+@pytest.mark.parametrize('refs, options', [
+    (['target_2'], {}),
+    (['disease_1', 'target_2'], {'collection': {'scope': 'bounded', 'limit': 5}}),
+])
+def test_uneven_conditions_preserve_material_for_comparison(sources, refs, options):
+    p = plan(steps=[_search('lit_1', ['disease_1', 'target_1']), _search('lit_2', refs, **options),
+                    _compare(['lit_1', 'lit_2'])])
+    report = execution.PlanExecutor().run(p)
+    assert report['status'] == 'completed' and len(sources) == 2
+    assert comparison_scope(p, p.plan_steps[-1])['shared_conditions'] == []
 
 
 def test_comparison_step_takes_no_sources_or_controls():

@@ -218,7 +218,7 @@ def compare_targets(execution: dict, preparation: EvidencePreparation | dict, or
                           max(r.retrieved_at for r in records).isoformat()] if records else None)
         profiles['inclusion'][ref] = sorted({_key(_mask(dict(
             operation=s['operation'], sources=s.get('sources'), filters=s.get('filters'), collection=s.get('collection'),
-            ranking=s.get('ranking'), aggregation=s.get('aggregation'),
+            ranking=s.get('ranking'), aggregation=s.get('aggregation'), evidence_query=s.get('evidence_query'),
             entity_refs=sorted(MASK if e == ref else e for e in s['entity_refs'])), terms)) for s in own_steps})
         profiles['molecular_level'][ref] = dict(
             requested_level=entity.get('requested_level'),

@@ -29,8 +29,8 @@ def comparison_scope(plan, step):
 
     Own step of target T = approved research-material ancestor whose only target ref is T; a step naming several
     targets is joint material, never attributed to either. Condition = everything but the target ref (operation,
-    sources, other refs = disease scope, collection, evidence_query, filters): every compared target must carry the
-    same set of conditions, else the counts would not describe the same search. -> dict with `problems` (empty = valid).
+    sources, other refs = disease scope, collection, evidence_query, filters): different conditions are retained for
+    the comparison report to distinguish. -> dict with `problems` (empty = valid).
     """
     by_id = {s.step_id: s for s in plan.plan_steps}
     entities = {e.entity_ref: e for e in plan.entities}
@@ -68,11 +68,9 @@ def comparison_scope(plan, step):
                         f'(an ancestor in {sorted(RESEARCH_MATERIAL_OPERATIONS)} naming only that target); '
                         f'joint steps {joint} name several targets and count for none')
     distinct = {frozenset(c) for t, c in conditions.items() if own[t]}
-    if len(distinct) > 1:
-        problems.append('compared targets differ in upstream retrieval conditions (operation, sources, disease scope, '
-                        'collection, evidence_query): ' + json.dumps({t: own[t] for t in targets}))
+    # Retain uneven inputs for the Organizer to report, without claiming shared coverage.
     shared = sorted(next(iter(distinct))) if len(distinct) == 1 else []
-    scoped_diseases = {r for c in shared for r in json.loads(c)['other_entity_refs']}
+    scoped_diseases = {r for group in distinct for c in group for r in json.loads(c)['other_entity_refs']}
     unscoped = [r for r in diseases if r not in scoped_diseases]
     if unscoped and not missing:
         problems.append(f'disease refs {unscoped} of the comparison are not in the compared targets\' upstream retrieval scope')

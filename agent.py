@@ -527,7 +527,7 @@ def main() -> None:
         plan = QueryManifestV2.model_validate_json(Path(args.plan).read_text(encoding="utf-8"))
         if args.run is not None:
             from agent1_workflow import execute_plan_run, organize_run
-            run, started, report = execute_plan_run(plan, args.run)
+            run, started, report = execute_plan_run(plan, args.run, organize=args.organize)
             output = run.directory / 'summary.json'
         else:
             from plan_execution import PlanExecutor

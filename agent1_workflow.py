@@ -67,10 +67,13 @@ def begin_run(run, question, run_id, started, *, working, files=None,
     run.commit(document)
 
 
-def execute_run(run, plan, started, *, human_confirmed_context: HumanConfirmedEntityContext | None = None,
+def execute_run(run, plan, started, *, organize=True,
+                human_confirmed_context: HumanConfirmedEntityContext | None = None,
                 research_clarification: HumanResearchClarification | None = None):
     """PlanExecutor checkpoints execution.json (working since the previous commit); its end commits it as the base
-    execution and the source-only pair (execution, no preparation), also when the execution did not complete."""
+    execution and the source-only pair (execution, no preparation), also when the execution did not complete. Status:
+    not completed -> blocked_at_execution; completed and organize=False -> terminal 'completed' (the execution report's
+    own status, all bare execute-plan records); else running until the organizer attempt commits."""
     before = perf_counter()
     execution = PlanExecutor().run(plan, run.path(EXECUTION), run_id=run.manifest.run_id,
                                    human_confirmed_context=human_confirmed_context,
@@ -88,26 +91,28 @@ def execute_run(run, plan, started, *, human_confirmed_context: HumanConfirmedEn
         document['working'] = {}
         if execution['status'] != 'completed':
             document['status'] = 'blocked_at_execution'
+        elif not organize:
+            document['status'] = 'completed'
     _commit(run, started, executed)
     return execution
 
 
 def organize_run(run, client, started):
-    """One organizer attempt on the run's base execution (it commits its own pair, files and status); then
-    elapsed_seconds = whole run."""
-    report = organize_execution(run, client)
-    _commit(run, started, lambda document: None)
-    return report
+    """One organizer attempt on the run's base execution; its commits carry the run's pair, files, status and
+    elapsed_seconds, so nothing is committed after its final (success) commit (R2 §3.1 step 5)."""
+    return organize_execution(run, client, run_started=started)
 
 
-def execute_plan_run(plan, output_dir):
+def execute_plan_run(plan, output_dir, *, organize):
     """`execute-plan --run DIR`: a saved Plan executed as a new layout 1.1 run (plan sealed into the run). Returns
-    (run, start, execution); organize_run(run, client, start) organizes it."""
+    (run, start, execution); organize=True -> organize_run(run, client, start) organizes it next. The question is
+    trimmed at this entry, as the planner trims its own: run question, plan and execution then agree for every reader."""
+    plan = plan.model_copy(update={'original_question': plan.original_question.strip()})
     run, started = RunDirectory.create(output_dir), perf_counter()
     run.seal(PLAN, plan.model_dump_json(indent=2))
     begin_run(run, plan.original_question, str(uuid4()), started, files={'plan': PLAN},
               working={'execution': EXECUTION})
-    return run, started, execute_run(run, plan, started)
+    return run, started, execute_run(run, plan, started, organize=organize)
 
 
 def _run_query(run, question, client, started, *, acceptance_case=None,

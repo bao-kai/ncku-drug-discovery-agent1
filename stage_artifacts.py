@@ -452,6 +452,8 @@ def _prior_summary(raw, source):
 
 RunStatus = Literal['running', 'blocked_at_planner', 'blocked_at_execution', 'references_validated', 'incomplete',
                     'no_material', 'workflow_error']
+# 1.1 adds 'completed': execute-plan --run without --organize, execution completed (its report's status), not organized.
+ManifestStatus = RunStatus | Literal['completed']
 
 
 class LegacyRunSummary(_Artifact):
@@ -561,7 +563,7 @@ class RunManifest(_Artifact):
     schema_version: Literal['1.1']
     run_id: str
     question: str
-    status: RunStatus
+    status: ManifestStatus
     elapsed_seconds: Number
     stages: ManifestStages
     files: ManifestFiles

@@ -7,8 +7,9 @@ after write k of the flow's legacy writer, files written by HEAD's writer and as
 EXPECTED = 6206aad's Agent2MaterialReader on each state, run in a 6206aad checkout on states its own writer produced
 and on HEAD-written states (identical outcomes): B = base pair, 1 record (ids digest 939d0bc7); F = follow-up pair,
 2 records (5b7d6ed5); P = no preparation (source-only partial); E = rejected. Character k of a row = stop after write
-k. Rows whose setup has no S0 fixture (initial run_query, b, c-ticking, d-ticking, d-ticking-not_found) were dropped
-with the legacy run_query writer.
+k. A ticking row reuses its fixed-clock seed: the clock acts only on the legacy writer's follow-up. Rows whose setup has
+no S0 fixture were dropped with the legacy run_query writer: initial-* (that writer), b-* (no seed with a completed
+first pass and no follow-up execution), d-ticking-not_found (no not_found seed).
 """
 import pytest
 
@@ -19,7 +20,9 @@ EXPECTED = {
     'a-fixed': 'BBBBBBBBBBBB',
     'a-ticking': 'BBBBBBBBBBBB',
     'c-fixed': 'FFFFFFFFFFFF',
+    'c-ticking': 'FFFFFEEFFFFF',
     'd-fixed': 'FFFFFFF',
+    'd-ticking': 'FEEFFFF',
     # Same PMID failure on both attempts: the retry rewrites the follow-up execution with new timestamps only.
     'd-ticking-timeout': 'BBBBB',
 }

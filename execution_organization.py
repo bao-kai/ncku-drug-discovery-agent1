@@ -398,9 +398,10 @@ class _RunAttempt:
     pair switches at the attempt's end -- final commit, or a caught error -> a hard stop leaves the previous pair."""
     schema_version = OrganizationReport.CURRENT
 
-    def __init__(self, run, execution):
+    def __init__(self, run, execution, run_started=None):
         manifest = run.manifest
         self.run, self.base_execution, self.attempt = run, execution, run.next_attempt()
+        self.run_started = run_started  # perf_counter at run start -> each commit sets the run's elapsed_seconds
         self.name = f'organization.{self.attempt}.json'
         self.per_phase = manifest.material is None or manifest.material.preparation is None
         self.pending = None  # (execution, preparation name, preparation or None = read from the run) of this attempt
@@ -460,6 +461,8 @@ class _RunAttempt:
         stage = dict(status=report['status'], attempt=self.attempt, groups=len(report['groups']))
         if final:
             stage['elapsed_seconds'] = round(perf_counter() - self.started, 3)
+        if self.run_started is not None:  # in this commit: a later bookkeeping commit could fail after the success
+            document['elapsed_seconds'] = round(perf_counter() - self.run_started, 3)
         if report.get('followup', {}).get('status'):
             stage['followup_status'] = report['followup']['status']
         document['stages']['organization'] = stage
@@ -541,22 +544,23 @@ def _complete(execution, report, store, first_pass):
     return report
 
 
-def organize_execution(execution, client, output_path=None, *, execution_path=None):
+def organize_execution(execution, client, output_path=None, *, execution_path=None, run_started=None):
     """Prepare, organize all material groups once each, verify and save progress.
 
-    organize_execution(run, client): layout 1.1 run (run_layout.RunDirectory) -> new attempt on the manifest's base
-    execution. organize_execution(execution, client, output_path, execution_path=...): legacy files beside output_path
-    (bare-file commands, Q2 b). First parameter keeps its legacy name `execution` -> keyword callers still work."""
+    organize_execution(run, client, run_started=t0): layout 1.1 run (run_layout.RunDirectory) -> new attempt on the
+    manifest's base execution; run_started (perf_counter at run start) -> its commits also set the run's elapsed_seconds.
+    organize_execution(execution, client, output_path, execution_path=...): legacy files beside output_path (bare-file
+    commands, Q2 b). First parameter keeps its legacy name `execution` -> keyword callers still work."""
     if isinstance(execution, RunDirectory):
         if output_path is not None or execution_path is not None:
             raise TypeError('A layout 1.1 run names its own files: organize_execution(run, client)')
         run = execution
         execution, name = _base_execution(run)
-        store = _RunAttempt(run, name)
+        store = _RunAttempt(run, name, run_started)
         return store.run_attempt(lambda: _organize(
             execution, client, store, lambda report: _finish_followup(execution, report, client, store)))
-    if output_path is None:
-        raise TypeError('organize_execution(execution, client, output_path): output path required')
+    if output_path is None or run_started is not None:
+        raise TypeError('organize_execution(execution, client, output_path): output path required, no run_started')
     output_path = Path(output_path)
     output_files = {output_path.resolve()} | {output_path.with_suffix(s).resolve() for s in
                     ('.preparation.json', '.followup.execution.json', '.followup.preparation.json')}
@@ -613,7 +617,8 @@ def _check_resumed_pair(run, working, report, execution, name):
     wrong link committed as material by a caught error would replace the committed pair Agent 2 reads."""
     validate_organization_run(execution, report)
     prepared = report.get('prepared_input_file')
-    expected = working.removesuffix('.json') + '.preparation.json'
+    origin = _first_pass_attempt(run, working)
+    expected = None if origin is None else origin.removesuffix('.json') + '.preparation.json'
     saved = None
     if (report.get('source_execution_file'), prepared) == (name, expected) and sealed_run_file(run.path(prepared)):
         saved = json.loads(run.path(prepared).read_text(encoding='utf-8'))
@@ -625,6 +630,20 @@ def _check_resumed_pair(run, working, report, execution, name):
         raise ValueError(f'{working}: its preparation link is not the base-execution pair it was organized from; '
                          're-organize with organize_execution(run, client)')
     return preparation
+
+
+def _first_pass_attempt(run, working):
+    """Attempt that ran the first pass `working` carries: a resumed attempt copies its predecessor's first pass, link
+    included, and names it in resumed_from -> follow resumed_from to the attempt without one. Cycle or missing file ->
+    None (refused)."""
+    name, seen = working, set()
+    while name not in seen and sealed_run_file(run.path(name)):
+        seen.add(name)
+        previous = load_organization_attempt(run.path(name)).resumed_from
+        if previous is None:
+            return name
+        name = previous
+    return None
 
 
 def finish_followup(execution, report, client, output_path):

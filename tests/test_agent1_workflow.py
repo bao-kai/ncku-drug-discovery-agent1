@@ -228,6 +228,52 @@ def test_execute_plan_run_organizes_a_saved_plan_as_a_layout_1_1_run(monkeypatch
     assert outcome(tmp_path/'run') == 3
 
 
+def test_execute_plan_run_trims_a_padded_plan_question_so_agent2_loads_the_run(monkeypatch, tmp_path):
+    # A saved Plan need not come from the planner (which trims): the entry trims, as the planner does.
+    payload = runtime_run(monkeypatch)
+    question = payload['original_question']
+    plan = tmp_path/'plan.json'
+    plan.write_text(json.dumps(dict(payload, original_question=question + '  ')), encoding='utf-8')
+    cli(monkeypatch, 'execute-plan', '--plan', plan, '--run', tmp_path/'run', '--organize')
+    manifest = sealed_manifest(tmp_path/'run')
+    saved = json.loads((tmp_path/'run'/'plan.json').read_text(encoding='utf-8'))
+    assert manifest.question == saved['original_question'] == question
+    assert outcome(tmp_path/'run') == 3
+
+
+def test_execute_plan_run_without_organize_ends_completed(monkeypatch, tmp_path):
+    # Bare execute-plan records the execution's own status 'completed'; no finished run reads as running.
+    payload = runtime_run(monkeypatch)
+    plan = tmp_path/'plan.json'
+    plan.write_text(json.dumps(payload), encoding='utf-8')
+    cli(monkeypatch, 'execute-plan', '--plan', plan, '--run', tmp_path/'run')
+    manifest = sealed_manifest(tmp_path/'run')
+    assert (manifest.status, manifest.stages.execution.status) == ('completed', 'completed')
+    assert manifest.working.model_dump(exclude_none=True) == {} and manifest.stages.organization is None
+    assert outcome(tmp_path/'run') == 'partial'
+    cli(monkeypatch, 'organize-evidence', '--run', tmp_path/'run')
+    assert sealed_manifest(tmp_path/'run').status == 'references_validated'
+
+
+def test_no_commit_after_the_organizer_success_can_turn_it_into_workflow_error(monkeypatch, tmp_path):
+    """R2 §3.1 step 5: the attempt's final commit carries the run's elapsed_seconds; any later commit fails here."""
+    payload = runtime_run(monkeypatch)
+    real_commit = RunDirectory.commit
+    committed = []
+    def commit(self, document):
+        if committed and committed[-1]['status'] == 'references_validated':
+            raise PermissionError(13, 'denied', 'summary.json')
+        result = real_commit(self, document)
+        committed.append(document)
+        return result
+    monkeypatch.setattr(RunDirectory, 'commit', commit)
+    result = agent1_workflow.run_query(payload['original_question'], object(), tmp_path/'run')
+    manifest = sealed_manifest(tmp_path/'run')
+    assert result['status'] == manifest.status == 'references_validated'
+    assert manifest.elapsed_seconds >= manifest.stages.organization.elapsed_seconds
+    assert outcome(tmp_path/'run') == 3
+
+
 def test_organize_evidence_run_refuses_a_legacy_run_and_names_the_in_place_form(monkeypatch, tmp_path):
     run = materialize('error-summary-base', tmp_path)
     before = {p.name: p.read_bytes() for p in run.iterdir()}

@@ -150,6 +150,13 @@ def run_file_name(name) -> bool:
     return isinstance(name, str) and _RUN_FILE.fullmatch(name) is not None and _DEVICE.match(name) is None
 
 
+def sealed_run_file(path) -> bool:
+    """Effective 1.1 file on disk: a regular file entry, never a link -> a link could let a working file (replaced by
+    ckpt) stand behind committed evidence; os.replace protects a link at the destination, not one pointing at it."""
+    path = Path(path)
+    return path.is_file() and not path.is_symlink()
+
+
 def _require_run_files(names, label):
     bad = sorted(repr(n) for n in names if not run_file_name(n))
     if bad:
@@ -716,7 +723,7 @@ def _load_manifest_run(path, raw) -> LinkedRun:
     manifest = _validate(RunManifest, raw, str(path))
     run_id, run_question = manifest.run_id, manifest.question.strip()  # planner plans question.strip()
     _bound(manifest.research_clarification, run_id, manifest.question, 'summary research clarification')
-    missing = sorted(n for n in manifest.effective_names() if not (path.parent / n).is_file())
+    missing = sorted(n for n in manifest.effective_names() if not sealed_run_file(path.parent / n))
     if missing:
         raise ValueError(f'{path}: files named by the run manifest are missing: {missing}')
     at_run = lambda name: str(path.parent / name) if name else None

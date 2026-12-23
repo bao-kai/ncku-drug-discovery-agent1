@@ -24,7 +24,8 @@ import re
 from pathlib import Path
 
 from run_records import write_text
-from stage_artifacts import MANIFEST, RunManifest, check_manifest, load_manifest, run_file_name, save_manifest
+from stage_artifacts import (MANIFEST, RunManifest, check_manifest, load_manifest, run_file_name, save_manifest,
+                             sealed_run_file)
 
 _ATTEMPT = re.compile(r'organization\.(\d+)(?:\.|$)', re.IGNORECASE)  # organization.<r>.json and its derived family
 
@@ -123,7 +124,7 @@ class RunDirectory:
         if _highest_attempt(manifest) < _highest_attempt(last):
             raise ValueError(f'A run manifest commit must keep organizer attempt {_highest_attempt(last)} recorded '
                              '(stages.organization.attempt or an organization.<r> link)')
-        missing = sorted(n for n in manifest.effective_names() if not self.path(n).is_file())
+        missing = sorted(n for n in manifest.effective_names() if not sealed_run_file(self.path(n)))
         if missing:
             raise ValueError(f'Commit names files not sealed yet: {missing}')
         taken = sorted(n for n in manifest.working_names() - self._writable() if self._taken(n))

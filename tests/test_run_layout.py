@@ -2,6 +2,7 @@
 import ctypes
 import json
 import os
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -218,6 +219,22 @@ def test_commit_keeps_its_baseline_apart_from_callers(tmp_path):
     shown.run_id = 'foreign'
     assert run.manifest.run_id == 'r' and run.manifest.research_clarification == dict(run_id='r')
     assert json.loads((tmp_path / MANIFEST).read_text(encoding='utf-8'))['run_id'] == 'r'
+
+
+def test_effective_files_are_never_links(tmp_path, monkeypatch):
+    # Native symlinks need a privilege on Windows (WinError 1314) -> the link is simulated: execution.json reads as a
+    # regular file whose entry is a link (e.g. to a working progress file ckpt may replace).
+    e = execution()
+    summary = manifest_run(e, tmp_path / 'run', preparation=False, organization=False)
+    from stage_artifacts import load_linked_run
+    load_linked_run(summary)
+    real = Path.is_symlink
+    monkeypatch.setattr(Path, 'is_symlink', lambda p: p.name == 'execution.json' or real(p))
+    with pytest.raises(ValueError, match='missing'):
+        load_linked_run(summary)
+    run = RunDirectory.open(tmp_path / 'run')
+    with pytest.raises(ValueError, match='not sealed yet'):
+        run.commit(json.loads(summary.read_text(encoding='utf-8')))
 
 
 def test_commit_needs_sealed_files_and_keeps_run_identity(tmp_path):

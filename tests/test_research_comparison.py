@@ -114,6 +114,30 @@ def symmetric():
     return run
 
 
+def test_missing_verification_and_cross_group_labels_are_not_counted():
+    execution, prep, org = symmetric().build()
+    first, second = org['groups']
+    first.pop('verification')
+    wrong = deepcopy(first['result']['structured_output']['research_classifications'][0])
+    wrong['data_source']['snapshot_id'] = 'b1'
+    first['result']['structured_output']['research_classifications'].append(wrong)
+    org['groups'].reverse()
+    report = compare_targets(execution, prep, org, ['t1', 't2'])
+    assert target(report, 't1')['original_research_studies'] == 0
+    assert target(report, 't2')['evidence_types']['clinical']['numerator'] == 0
+
+
+def test_unknown_search_period_and_embedded_names_are_not_equal_by_default():
+    run = symmetric()
+    for c in run.calls:
+        c['tool'] = 'unknown_search'
+    assert run.compare()['axes']['search_period']['status'] == 'not_established'
+    run = symmetric()
+    run.calls[0]['arguments']['query'] = 'KRAS2'
+    run.calls[1]['arguments']['query'] = 'TP532'
+    assert run.compare()['axes']['query']['status'] == 'different'
+
+
 def test_same_definition_targets_are_comparable_with_numerator_denominator():
     report = symmetric().compare()
     assert report['status'] == 'comparable' and report['not_comparable_axes'] == []

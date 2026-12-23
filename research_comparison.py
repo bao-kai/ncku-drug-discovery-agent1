@@ -15,6 +15,7 @@ gaps): `consistent` only with a recorded basis; otherwise `different` / `not_est
 from __future__ import annotations
 
 import json
+import re
 from collections import defaultdict
 from typing import Any
 
@@ -57,7 +58,7 @@ def _citation_ids(raw: dict) -> tuple[set[tuple[str, str]], str | None]:
 def _mask(value, terms: list[str]):
     if isinstance(value, str):
         for term in terms:
-            value = value.replace(term, MASK)
+            value = re.sub(r'(?<!\w)' + re.escape(term) + r'(?!\w)', MASK, value)
         return value
     if isinstance(value, dict):
         return {k: _mask(v, terms) for k, v in value.items()}
@@ -131,14 +132,17 @@ def compare_targets(execution: dict, preparation: EvidencePreparation | dict, or
     entries = {}
     for group_id, item in organized.items():
         for entry in ((item.get('result') or {}).get('structured_output') or {}).get('research_classifications', []):
-            entries[entry['data_source']['snapshot_id']] = entry
+            sid = entry['data_source']['snapshot_id']
+            if group_of.get(sid) == group_id:
+                entries[sid] = entry
 
     def group_state(sid):
         item = organized.get(group_of.get(sid))
         if item is None:
             return 'group_not_organized'
         result = item['result']
-        if result.get('status') != 'references_validated' or (item.get('verification') or {}).get('status') == 'failed':
+        if result.get('status') != 'references_validated' or (
+                item.get('verification') or {}).get('status') not in {'needs_review', 'source_reviewed_within_scope'}:
             return 'group_not_verified'
         if result.get('research_classification_contract') != rc.CONTRACT:
             return 'no_current_classification_contract'  # legacy/ablation output or Python expression group
@@ -197,8 +201,12 @@ def compare_targets(execution: dict, preparation: EvidencePreparation | dict, or
                                            if (entities.get(e) or {}).get('entity_type') == 'disease'})
         profiles['query'][ref] = sorted({_key(_mask([calls[c]['source'], calls[c]['tool'], calls[c]['arguments']], terms))
                                          for c in call_ids if c in calls})
+        # The literature adapter sends the recorded query as-is, with no implicit year filter.
+        known_period = bool(call_ids) and all(
+            calls.get(c, {}).get('tool') == 'search_publications'
+            and calls[c]['source'] == 'europe_pmc' and calls[c]['arguments'].get('query') for c in call_ids)
         profiles['search_period'][ref] = dict(
-            date_bounds='as in the call arguments (query axis)',
+            date_bounds='Europe PMC query only; no implicit date filter' if known_period else None,
             retrieved_at=[min(r.retrieved_at for r in records).isoformat(),
                           max(r.retrieved_at for r in records).isoformat()] if records else None)
         profiles['inclusion'][ref] = sorted({_key(_mask(dict(
@@ -239,9 +247,9 @@ def compare_targets(execution: dict, preparation: EvidencePreparation | dict, or
             axes[axis] = _axis(per, known=all(per.values()), reason='a target has no attributed source call')
         elif axis == 'search_period':
             # Executor records no period field: bounds = identical call arguments; retrieval times listed, may differ.
-            same = axes['query']['status'] == 'consistent'
+            same = axes['query']['status'] == 'consistent' and all(p['date_bounds'] for p in per.values())
             axes[axis] = dict(status='consistent' if same else 'not_established', per_target=per,
-                              reason=None if same else 'call arguments (any date bounds) are not the same for every target')
+                              reason=None if same else 'matching date scope cannot be established from the recorded source queries')
         elif axis == 'inclusion':
             axes[axis] = _axis(per, known=all(per.values()), reason='a target has no Plan step of its own')
         elif axis == 'molecular_level':

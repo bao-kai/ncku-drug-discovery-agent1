@@ -30,6 +30,7 @@ from execution_coverage import validate_coverage_selection
 from filter_assessment import group_assessed_result
 from local_material import expression_inventory, python_expression_group, selected_pointers, verify_expression_rows
 from organizer_wire import decode_selected_references, prepare_selection_request
+import research_classification
 
 
 class SourceSupportReview(BaseModel):
@@ -174,13 +175,20 @@ def verify_evidence_result(
         return report
     try:
         # Re-parse the actual final text; do not trust a cached success label.
+        # Classification contract comes from the saved result: absent = output made before/without it.
+        classification = model_result.get('research_classification_contract')
+        if classification not in (None, research_classification.CONTRACT):
+            raise ValueError(f'Unknown research classification contract: {classification}')
         if model_result.get("selection_wire_contract") == "selected_reference_set_v1":
-            prepared_input, _ = selection_input(preparation, group, model_result.get("research_question", preparation.research_question))
+            prepared_input, _ = selection_input(preparation, group, model_result.get("research_question", preparation.research_question),
+                                                research_classification=classification)
             _, wire_schema = prepare_selection_request(prepared_input.messages, prepared_input.response_schema)
             raw = decode_selected_references(model_result.get("response_text", ""), wire_schema)
         else:
             raw = parse_organized_group_json(model_result.get("response_text", ""))
         contract = model_result.get("output_contract")
+        if classification and contract not in {'source_material_v6','source_material_v7'}:
+            raise ValueError('Research classification requires a references_v1 organizer output')
         if contract in {'source_material_v3','source_material_v4','source_material_v5','source_material_v6','source_material_v7'}:
             check('input_contract',preparation.model_input_contract=='references_v1' and model_result.get('input_contract')=='references_v1',
                   'New source scopes must use the matching self-contained input contract; historical outputs keep their original contract.')
@@ -204,12 +212,14 @@ def verify_evidence_result(
                     raise ValueError("Missing research question for assembly")
                 schema = question_schemas[contract]
                 if contract in {'source_material_v5','source_material_v6','source_material_v7'}:
-                    payload = OrganizerSelection.model_validate(raw)
+                    payload = (research_classification.ResearchOrganizerSelection if classification
+                               else OrganizerSelection).model_validate(raw)
                     assembly_preparation=preparation
                     if contract!='source_material_v7' and preparation.query_context.get('local_material_contract'):
                         assembly_preparation=preparation.model_copy(deep=True)
                         assembly_preparation.query_context.pop('local_material_contract',None)
-                    assembled = assemble_organizer_selection(raw,assembly_preparation,group,units,research_question=question)
+                    assembled = assemble_organizer_selection(raw,assembly_preparation,group,units,research_question=question,
+                                                             research_classification=classification)
                 else:
                     payload = schema.model_validate(raw)
                 if isinstance(payload, ScopedMaterialHandoff):

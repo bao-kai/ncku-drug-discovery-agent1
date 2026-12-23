@@ -90,6 +90,10 @@ def prepare_selection_request(messages, schema):
     native_keys={'$ref':'#/$defs/NativeEvidenceId'} if 'NativeEvidenceId' in definitions else annotation['evidence_ids']['items']
     annotation['evidence_ids']=finite('NativeReferenceSet',native_keys,1)
     annotation['content_types']=finite('ContentTypeSet',annotation['content_types']['items'],1)
+    if 'QuotedSupport' in definitions:
+        # Research classification: one native key per support item (string, not a set); same domain as annotations.
+        support=definitions['QuotedSupport']['properties']['evidence_id']
+        definitions['QuotedSupport']['properties']['evidence_id']={'$ref':'#/$defs/NativeKey','description':support.get('description','')}
     # Now carried by NativeKey/GapKey; NativeEvidenceId may hold allOf+not.
     for name in ('NativeEvidenceId','GapEvidenceId'):definitions.pop(name,None)
     prefix, _ =messages[0]["content"].rsplit("\nResponse schema:\n", 1)

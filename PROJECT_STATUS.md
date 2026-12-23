@@ -47,6 +47,15 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-23 Run layout 1.1 core and manifest reader (R2 slice S1)
+
+- New `run_layout.RunDirectory` (create / open / `next_attempt` / `seal` / `ckpt` / `commit`): write-once run files + `summary.json` as the one mutable pointer (decision Q1 = M1: the summary is the manifest). `seal` refuses an existing target; `ckpt` refuses a file the committed manifest makes effective; `commit` gates the manifest, keeps run id + question, and refuses names not yet on disk; `next_attempt` counts orphan `organization.<r>*` files and manifest names, so an attempt number is never reused. All writes go through `run_records.write_text`.
+- `stage_artifacts`: `RunManifest` 1.1 (`files`, `material` pair, `working`; bare-name links, working disjoint from effective files, explicit null = no pair) and `OrganizationReport` 1.1 (no `material_delivery`, bare provenance links, `source_execution_file` required). The old models are renamed `LegacyRunSummary` / `LegacyOrganizationReport`, with unchanged rules.
+- `load_linked_run` dispatches on `schema_version`: '1.1' goes to `_load_manifest_run` (pair = `material`, every named file must exist, `working` never read, organization loaded only to check run binding); anything else goes to `_load_legacy_run` (the previous body; the execution binding check is now shared as `_check_execution_binding`).
+- Agent 2: on a 1.1 run the view's `material_delivery` is `execution_organization.material_delivery_metadata(...)` of the manifest's pair, with the same keys as a legacy view. `native_material_delivery` now builds its pointers and scope with that function and writes the same bytes as before.
+- No writer switched yet (S2a/S2b): `run_query`, `organize_execution`, `finish_followup` and the CLI still write the legacy layout, so the only writer change is the renamed model names in `agent1_workflow` / `execution_organization`. Nothing deleted.
+- Evidence: full suite offline (see commit), new `tests/test_run_layout.py`, plus 1.1 cases in `tests/test_stage_artifacts.py` / `tests/test_agent2_material.py`; `tests/test_legacy_runs.py` unchanged and passing. `outputs/` census per file identical to `main` (see commit).
+
 ## 2026-12-21 Plan collection contract and completion ledger (stage one)
 
 - Review: reject pages exceeding the native total. Zero and false satisfy field presence. Mixed complete and limit-reached collections satisfy bounded coverage. Fixed windows report the actual limit and flag unsupported requests.

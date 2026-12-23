@@ -2,10 +2,11 @@ import json
 from datetime import datetime
 from pathlib import Path
 import pytest
-from agent2_material import Agent2MaterialReader
-from execution_organization import prepare_execution, native_material_delivery
+from agent2_material import _DELIVERY_METADATA, Agent2MaterialReader
+from execution_organization import material_delivery_metadata, prepare_execution, native_material_delivery
 from stage_artifacts import save_organization, save_summary
 from test_execution_organization import execution
+from test_run_layout import manifest_run
 
 
 @pytest.fixture
@@ -334,3 +335,34 @@ def test_python_expression_comparison_is_copied_with_original_position_and_scope
 def test_source_comparison_is_type_strict(a,b,same):
     from execution_organization import same_json
     assert same_json(a,b) is same and same_json(b,a) is same
+
+
+def test_manifest_run_delivery_is_the_metadata_of_its_pair(material_run,tmp_path):
+    # Layout 1.1 saves no delivery copy: the view's delivery = material_delivery_metadata of the manifest's pair,
+    # with the same keys a legacy run's view carries.
+    e=execution()
+    summary=manifest_run(e,tmp_path/'run11')
+    reader=Agent2MaterialReader(summary)
+    legacy=Agent2MaterialReader(material_run)
+    assert list(reader.delivery)==list(legacy.delivery) and set(reader.delivery)==set(_DELIVERY_METADATA)
+    assert reader.delivery==material_delivery_metadata(e['run_id'],tmp_path/'run11'/'execution.json',
+                                                       tmp_path/'run11'/'organization.1.preparation.json',5)
+    view=reader.select(source='open_targets')
+    assert view['material_delivery']==reader.delivery and view['materials']
+    assert {Path(r['preparation_file']).name for r in view['references'].values() if 'snapshot_id' in r}=={
+        'organization.1.preparation.json'}
+
+
+def test_manifest_partial_run_is_not_analysis_ready(tmp_path):
+    reader=Agent2MaterialReader(manifest_run(execution(),tmp_path,preparation=False,organization=False))
+    assert reader.preparation is None and reader.delivery=={} and reader.execution
+    assert reader.select()['material_status']['scope_state']=='material_unavailable'
+
+
+def test_manifest_preparation_is_checked_against_its_execution(tmp_path):
+    summary=manifest_run(execution(),tmp_path)
+    prep=tmp_path/'organization.1.preparation.json'
+    saved=json.loads(prep.read_text(encoding='utf8'));saved['source_records']=saved['source_records'][1:]
+    prep.write_text(json.dumps(saved),encoding='utf8')
+    with pytest.raises(ValueError,match='source_records differs'):
+        Agent2MaterialReader(summary)

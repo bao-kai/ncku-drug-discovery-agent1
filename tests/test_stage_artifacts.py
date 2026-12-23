@@ -14,10 +14,13 @@ import plan_execution
 from agent2_material import Agent2MaterialReader
 from run_records import TEMP_PREFIX, same_json
 from stage_artifacts import (
-    ArtifactVersionError, check_execution, load_agent2_report, load_execution, load_linked_run, load_organization,
-    load_summary, save_execution, save_organization, save_summary,
+    ArtifactVersionError, OrganizationReport, RunManifest, check_execution,
+    load_agent2_report, load_execution, load_linked_run, load_organization, load_summary, save_execution,
+    save_organization, save_summary,
 )
 from test_automatic_followup import organizer, publication, trial_execution
+from run_layout import RunDirectory
+from test_run_layout import manifest_run, organization_document
 from test_executable_inventory import runtime_payload
 from test_execution_organization import execution as base_execution, fake_stream
 from test_plan_execution import fake_graphql
@@ -625,3 +628,70 @@ def test_an_atomic_write_reaches_every_path_the_plain_write_reaches(tmp_path, na
     assert longest is not None
     write_text(longest, '{"atomic": true}')
     assert json.loads(longest.read_text(encoding='utf-8')) == {'atomic': True}
+
+
+# --- Layout 1.1: load_linked_run dispatches a '1.1' summary to the manifest reader ---
+
+def test_manifest_run_reads_the_named_pair(tmp_path):
+    e = base_execution()
+    run = load_linked_run(manifest_run(e, tmp_path, working=dict(organization='organization.2.json')))
+    assert isinstance(run.summary, RunManifest) and isinstance(run.organization, OrganizationReport)
+    assert (Path(run.execution_path).name, Path(run.preparation_path).name) == (
+        'execution.json', 'organization.1.preparation.json')
+    assert run.execution['run_id'] == e['run_id'] and run.preparation['source_run_id'] == e['run_id']
+    assert run.material_delivery == {}  # 1.1 keeps no delivery copy
+    # working names a file that does not exist (attempt 2 stopped before its first write): never read
+
+
+def test_manifest_partial_and_empty_pairs(tmp_path):
+    partial = load_linked_run(manifest_run(base_execution(), tmp_path / 'p', preparation=False, organization=False))
+    assert partial.execution and partial.preparation is None and partial.preparation_path is None
+    assert partial.organization is None
+    run = tmp_path / 'e'
+    run.mkdir()
+    directory = RunDirectory.create(run)
+    directory.commit(dict(schema_version='1.1', run_id='r', question='Q', status='running', elapsed_seconds=0.0,
+                          stages={}, files={}, material=None, working={'planner_report': 'planner.report.json'}))
+    empty = load_linked_run(run / 'summary.json')
+    assert (empty.execution_path, empty.execution, empty.preparation) == (None, {}, None)
+
+
+def test_manifest_run_refuses_a_missing_named_file(tmp_path):
+    summary = manifest_run(base_execution(), tmp_path)
+    (tmp_path / 'organization.1.preparation.json').unlink()
+    with pytest.raises(ValueError, match=r"missing: \['organization.1.preparation.json'\]"):
+        load_linked_run(summary)
+
+
+def test_manifest_run_binds_execution_and_organization_to_the_run(tmp_path):
+    e = base_execution()
+    summary = manifest_run(e, tmp_path / 'foreign')
+    (tmp_path / 'foreign' / 'execution.json').write_text(json.dumps(dict(e, run_id='other')), encoding='utf-8')
+    with pytest.raises(ValueError, match='execution belongs to a different run'):
+        load_linked_run(summary)
+    with pytest.raises(ValueError, match='execution question differs'):
+        load_linked_run(manifest_run(e, tmp_path / 'question', question='Another question', organization=False))
+    summary = manifest_run(e, tmp_path / 'org')
+    organization = tmp_path / 'org' / 'organization.1.json'
+    organization.write_text(json.dumps(dict(_raw(organization), source_run_id='other')), encoding='utf-8')
+    with pytest.raises(ValueError, match='organization belongs to a different run'):
+        load_linked_run(summary)
+
+
+def test_organization_1_1_has_bare_links_and_no_delivery_copy():
+    e = base_execution()
+    document = organization_document(e, bridge.prepare_execution(e))
+    assert OrganizationReport.model_validate(document).source_execution_file == 'execution.json'
+    for change in (dict(prepared_input_file='/abs/organization.1.preparation.json'),
+                   dict(followup=dict(execution_file='sub/organization.1.followup.execution.json')),
+                   dict(supplements=[dict(prepared_input_file='..')]), dict(source_execution_file=None),
+                   dict(material_delivery={}), dict(initial_groups=[])):
+        with pytest.raises(ValueError):
+            OrganizationReport.model_validate(dict(document, **change))
+
+
+def test_a_malformed_manifest_is_refused_not_read_as_legacy(tmp_path):
+    (tmp_path / 'summary.json').write_text(json.dumps(dict(schema_version='1.1', run_id='r', status='running')),
+                                           encoding='utf-8')
+    with pytest.raises(ValueError, match='validation errors for RunManifest'):
+        load_linked_run(tmp_path / 'summary.json')

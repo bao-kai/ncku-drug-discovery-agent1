@@ -232,7 +232,10 @@ def test_invalid_stage_data_cannot_be_promoted_to_complete(material_run,tmp_path
     def invalid(data,client):
         if 'text_units' not in data:return None
         units=data['text_units'];accounts={u['unit_id']:'read' for u in units}
-        if kind=='duplicate':return '{"accounts":{},"accounts":{}}'
+        if kind=='duplicate':  # valid hosted wire except one unit key sent twice
+            first=units[0]['unit_id'];entry='{"status":"read","account":"read"}'
+            body=','.join(f'"{u["unit_id"]}":{entry}' for u in units)
+            return '{"dispositions":{'+body+f',"{first}":{entry}'+'},"findings":[]}'
         if kind=='unknown':accounts['UNKNOWN']='read'
         if kind=='empty_account':accounts[next(iter(accounts))]=' '
         return dict(accounts=accounts,findings=[dict(result='claim',quotes={units[0]['unit_id']:'not in original'})] if kind=='wrong_quote' else [])
@@ -670,3 +673,12 @@ def test_output_mode_is_part_of_output_dir_identity(material_run,tmp_path):
     assert not client.requests
     assert runner(NIM(mode=ORDINARY_JSON)).run(Agent2MaterialReader(material_run),tmp_path/'ordinary')['status']=='completed_selected_scope'
     with pytest.raises(ValueError,match='Unknown Agent2 output mode'):NimAgent2Adapter(NIM(),counter=len,output_mode='json_object')
+
+
+def test_a_padded_disposition_key_cannot_replace_a_unit_disposition():
+    """The provider broke the grammar with ' T1_0': refused, not folded into T1_0 by whitespace stripping."""
+    from pydantic import ValidationError
+    from agent2_evidence import ExtractionWire
+    with pytest.raises(ValidationError,match='exact unit ids'):
+        ExtractionWire.model_validate(dict(dispositions={'T1_0':dict(status='irrelevant',account='off topic'),
+            ' T1_0':dict(status='read',account='read')},findings=[dict(result='x',quotes={'T1_0':'x'})]))

@@ -1,7 +1,7 @@
 """Python native cards, textual positions and strict stage contracts for one Agent2."""
 from copy import deepcopy
 from typing import Annotated,ClassVar,Literal
-from pydantic import BaseModel,ConfigDict,Field,StrictInt
+from pydantic import BaseModel,ConfigDict,Field,StrictInt,field_validator
 from agent2_nim import digest
 
 
@@ -30,6 +30,14 @@ class ExtractionWire(StageModel):
     dispositions: dict[str,UnitDisposition]
     findings: list[TextFinding] = Field(default_factory=list)
     absent: list[Annotated[str,Field(min_length=1)]] = Field(default_factory=list)
+
+    @field_validator('dispositions',mode='before')
+    @classmethod
+    def _canonical_unit_keys(cls,value):
+        # str_strip_whitespace would fold ' T1_0' into 'T1_0' -> a second disposition silently replaces the first.
+        if isinstance(value,dict) and any(not isinstance(k,str) or k!=k.strip() for k in value):
+            raise ValueError('Disposition keys must be exact unit ids')
+        return value
 
     def decode(self):
         groups={status:{} for status in ('read','irrelevant','unprocessed')}

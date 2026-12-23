@@ -82,7 +82,8 @@ def filter_answer(execution,organization,execution_file):
         names={'overall_association_score':'關聯分數','association_score':'關聯分數',
             'known_drug_count':'已取回的原生藥物數','small_molecule_pocket_evidence':'來源小分子口袋證據（預測或共結晶）',
             'predicted_small_molecule_pocket':'來源預測小分子口袋'}
-        conditions=[names.get(p['field'],p['field'])+('嚴格大於 '+str(p['value']) if p['operator']=='gt' else '為 true') for p in a['predicate'].get('all',[])]
+        stated={'gt':'嚴格大於 ','gte':'大於或等於 '}
+        conditions=[names.get(p['field'],p['field'])+(stated[p['operator']]+str(p['value']) if p['operator'] in stated else '為 true') for p in a['predicate'].get('all',[])]
         lines+=['','篩選條件：'+'，且'.join(conditions)+'。']
         if not a.get('reproduced_from_sources'):
             lines.append('尚未完成可由來源重現的篩選判定；不宣稱零筆符合。');continue

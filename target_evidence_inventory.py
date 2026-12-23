@@ -2,13 +2,17 @@
 from copy import deepcopy
 import json
 import math
+import operator
 
-from operation_registry import BOOLEAN_FILTER_FIELDS, METRIC_ALIASES, NUMERIC_FILTER_FIELDS, POCKET_EVIDENCE_FIELD, PREDICTED_POCKET_FIELD
+from operation_registry import BOOLEAN_FILTER_FIELDS, METRIC_ALIASES, NUMERIC_FILTER_FIELDS, NUMERIC_FILTER_OPERATORS, POCKET_EVIDENCE_FIELD, PREDICTED_POCKET_FIELD
+
+# Registered operator name -> executed comparison; keys equal NUMERIC_FILTER_OPERATORS (tested).
+_COMPARE = {'gt': operator.gt, 'gte': operator.ge}
 
 
 def validate_numeric_filters(filters):
     if not isinstance(filters, dict) or set(filters) != {'all'} or not isinstance(filters['all'], list) or not filters['all']:
-        raise ValueError('filter_targets requires filters={"all":[{"field":...,"operator":"gt","value":number}]}')
+        raise ValueError('filter_targets requires filters={"all":[{"field":...,"operator":"gt"|"gte","value":number}]}')
     for predicate in filters['all']:
         if not isinstance(predicate, dict) or set(predicate) != {'field', 'operator', 'value'}:
             raise ValueError('Numeric filter requires exactly field/operator/value')
@@ -16,8 +20,8 @@ def validate_numeric_filters(filters):
             if predicate['operator'] != 'is_true' or predicate['value'] is not True:
                 raise ValueError('Pocket evidence filter requires operator=is_true and value=true')
             continue
-        if predicate['field'] not in NUMERIC_FILTER_FIELDS or predicate['operator'] != 'gt':
-            raise ValueError('Only registered numeric gt and pocket evidence is_true are executable; no pocket predicate for physical_pocket is registered')
+        if predicate['field'] not in NUMERIC_FILTER_FIELDS or not isinstance(predicate['operator'], str) or predicate['operator'] not in NUMERIC_FILTER_OPERATORS:
+            raise ValueError('Only registered numeric gt/gte and pocket evidence is_true are executable; no pocket predicate for physical_pocket is registered')
         value=predicate['value']
         if isinstance(value, bool) or not isinstance(value, (int,float)) or not math.isfinite(value):
             raise ValueError('Numeric filter threshold must be finite and must not be bool')
@@ -41,7 +45,7 @@ def filter_inventory(rows, filters):
             elif isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value):
                 raise ValueError(f'Invalid native numeric value for {field}')
             else:
-                states.append(value>predicate['value'])
+                states.append(_COMPARE[predicate['operator']](value,predicate['value']))
         if all(s is True for s in states): selected.append(deepcopy(row))
         elif False not in states: unknown.append(deepcopy(row))
     return dict(targets=selected,unknown_targets=unknown,

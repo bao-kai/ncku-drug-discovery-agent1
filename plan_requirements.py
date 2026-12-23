@@ -25,11 +25,17 @@ class Requirement:
 
 
 _ASSOCIATION = re.compile(
-    r'(?:關聯分數|association score)\s*(>=|<=|!=|==|>|<|=|≥|≤|≠|'
-    r'嚴格大於|大於等於|大於|小於|至少|at least|greater than|less than)\s*'
+    r'(?:關聯分數|association score)\s*(>=|<=|!=|==|>|<|=|≥|≧|≤|≠|'
+    r'嚴格大於|大於或等於|大於等於|大於|小於|至少|at least|greater than or equal(?: to)?|greater than|less than)\s*'
     r'([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)'
     r'(?![\d.eE%％])', re.I,
 )
+# Stated association operator (casefolded) -> executable filter operator; any other stays unsupported, never coerced.
+_THRESHOLD_OPERATORS = {
+    **dict.fromkeys(('>', '嚴格大於', '大於', 'greater than'), 'gt'),
+    **dict.fromkeys(('>=', '≥', '≧', '大於或等於', '大於等於', '至少', 'at least',
+                     'greater than or equal', 'greater than or equal to'), 'gte'),
+}
 _POCKET = re.compile(r'小分子結合口袋|small[- ]molecule binding pocket', re.I)
 _EXPRESSION = re.compile(
     r'在哪些正常組織.{0,8}高表現|(?:which|what) normal tissues.{0,45}(?:express|expression)|'
@@ -39,7 +45,7 @@ _BOOLEAN_UNCLEAR = re.compile(
     r'或|並非|不(?:是|含|包含|具|大於|小於|低於|高於)|未(?:具|有)|沒有|排除|除外|而非|不等於|'
     r'\b(?:or|not|without|except|exclude|unless|between|at most|and/or)\b', re.I,
 )
-_OTHER_THRESHOLD = re.compile(r'(?:>=|<=|!=|==|[><=≥≤≠])\s*[+-]?[\d.]')
+_OTHER_THRESHOLD = re.compile(r'(?:>=|<=|!=|==|[><=≥≧≤≠])\s*[+-]?[\d.]')
 _ISOFORM = re.compile(r'異構型|剪接變體|特定變異|\b(?:isoform|splice variant|specific variant)\b', re.I)
 _NAME = r'([A-Za-z][A-Za-z0-9_.\-]*)'
 _EXPLICIT_VARIANT = re.compile(
@@ -118,7 +124,9 @@ def _filter_requirements(question, clarification, steps, ancestors, diseases):
     if not _affirmative(question, trigger, _FILTER_REQUEST):
         return [Requirement('filter_logic', span, 'uncertain',
                             'A threshold or pocket mention alone does not establish an inclusion filter.')]
-    if len(thresholds) > 1 or _BOOLEAN_UNCLEAR.search(clause) or (
+    # The stated operator itself ("greater than or equal to", 大於或等於) is not a disjunction.
+    logic_clause = clause.replace(thresholds[0][1], ' ') if thresholds else clause
+    if len(thresholds) > 1 or _BOOLEAN_UNCLEAR.search(logic_clause) or (
         thresholds and len(_OTHER_THRESHOLD.findall(clause)) > 1
     ) or (pocket and _request_clause(question, pocket) != clause):
         return [Requirement('filter_logic', span, 'uncertain',
@@ -152,13 +160,13 @@ def _filter_requirements(question, clarification, steps, ancestors, diseases):
     expected = []
     if thresholds:
         threshold = thresholds[0]
-        operator = threshold[1].casefold()
-        if operator in {'>', '嚴格大於', '大於', 'greater than'}:
+        operator = _THRESHOLD_OPERATORS.get(threshold[1].casefold())
+        if operator:
             expected.append(('association_threshold', threshold.group(),
-                             ('overall_association_score', 'gt', Decimal(threshold[2])), 'original_question'))
+                             ('overall_association_score', operator, Decimal(threshold[2])), 'original_question'))
         else:
             return [Requirement('association_threshold', threshold.group(), 'unsupported',
-                                'Association filtering currently implements strict gt only.',
+                                'Association filtering implements strict gt (>) and inclusive gte (>=) only.',
                                 'Preserve the stated operator and threshold. Use the existing unsupported-operation review path.',
                                 step_id=anchor.step_id if anchor else None)]
 

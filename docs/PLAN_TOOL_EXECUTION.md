@@ -29,7 +29,7 @@ unchanged; it is not the V2 execution entry.
 | retrieve_safety_evidence | `text_search` | europe_pmc, clinicaltrials_gov | Europe PMC candidate literature with safety topic terms and/or ClinicalTrials.gov records searched by entity constraints only |
 | retrieve_negative_publications | `text_search` | europe_pmc | Europe PMC candidate literature with negative/failure topic terms; not certified negative findings |
 | retrieve_publications | `text_search` | europe_pmc | Europe PMC candidate literature, entity constraints only, no topic terms |
-| filter_targets | `target_inventory` | none | Retrieved candidate rows only: `filters={"all":[...]}` with numeric `gt` on overall_association_score/association_score/known_drug_count and `is_true` on predicted_small_molecule_pocket/small_molecule_pocket_evidence; unknown stays unknown |
+| filter_targets | `target_inventory` | none | Retrieved candidate rows only: `filters={"all":[...]}` with numeric `gt` (strict `>`) or `gte` (inclusive `>=`) on overall_association_score/association_score/known_drug_count and `is_true` on predicted_small_molecule_pocket/small_molecule_pocket_evidence; unknown stays unknown; see [Numeric filter operators](#numeric-filter-operators) |
 | stratify_target_evidence_layers | `target_inventory` | none | Native-ID source inventory via target_translation_layer method source_evidence_inventory_v1; no efficacy classification |
 | rank_targets | `target_inventory` | none | Retrieved association_score/overall_association_score and native Open Targets distinct known_drug_count; missing last |
 
@@ -48,6 +48,20 @@ Plan can run or that the research question has been answered.
 executor and organization/follow-up. The shared runtime capability contract is
 applied during planning in that entry. See `GTC_EXECUTABLE_WORKFLOW.md` for count
 definitions, the repaired PDAC test, and the remaining unmapped follow-up gaps.
+
+## Numeric filter operators
+
+`operation_registry.NUMERIC_FILTER_OPERATORS` is the one list: `gt` = strict `>`, `gte` = inclusive `>=`. Each layer keeps the operator the question states and never substitutes one for the other.
+
+| Layer | Behaviour |
+|---|---|
+| Planner | `execution_capabilities.runtime_contract_prompt` names both operators and forbids converting a stated bound or adding a threshold, field or operator the question does not state |
+| Question check | `plan_requirements._filter_requirements` maps a stated association operator: `>`, 大於, 嚴格大於, greater than -> `gt`; `>=`, `≥`, `≧`, 大於等於, 大於或等於, 至少, at least, greater than or equal (to) -> `gte` (NFKC first, so full-width `＞＝` counts). A plan with the other operator or another value is `violated`, its correction names the stated predicate; `<`, `<=`, `=`, `!=`, 小於, less than stay `unsupported`. The requirement keeps `origin=original_question` and the question excerpt; clarification-derived pocket conditions keep `origin=clarification` |
+| Preflight | `target_evidence_inventory.validate_numeric_filters` rejects any other operator before a source call |
+| Execution / recompute | `filter_inventory` compares with the stated operator; `filter_assessment.assessed_filters` recomputes from the saved manifest predicate, so a saved result under a different operator fails reproduction |
+| Answer | `filter_answer` renders `gt` as 嚴格大於 and `gte` as 大於或等於 |
+
+Operators written after the number (`0.5 以上`) or negated (`不低於`) are not parsed as a threshold: the question check then makes no association-threshold requirement and only the generic `unassessed_intent` review remains. Method id stays `source_numeric_filter_v1`: `gt` results are unchanged, so saved runs still reproduce.
 
 ## Collection contract
 

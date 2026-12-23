@@ -74,32 +74,69 @@ def test_saved_q6_proposed_step_cannot_be_deleted_and_missing_clarification_is_v
     assert status_for(findings(deleted, clarification), clarification.user_response) == 'violated'
 
 
-def association_plan(question, field='association_score', value=.42):
+def association_plan(question, field='association_score', value=.42, operator='gt'):
     p = payload([entity('d', 'DiseaseA', 'disease')], [
         step('resolve', 'resolve_disease', ['d'], ['open_targets']),
         step('discover', 'discover_targets', ['d'], ['open_targets'], ['resolve']),
         {**step('filter', 'filter_targets', [], [], ['discover']),
-         'filters': {'all': [{'field': field, 'operator': 'gt', 'value': value}]}},
+         'filters': {'all': [{'field': field, 'operator': operator, 'value': value}]}},
     ])
     p.original_question = question
     p.global_safeguards += ['association_score_not_probability', 'association_does_not_imply_efficacy']
     return p
 
 
-@pytest.mark.parametrize(('clause', 'value', 'status'), [
-    ('association score > .420', .42, 'covered'),
-    ('association score > 0.42', .4, 'violated'),
-    ('association score >= 0.42', .42, 'unsupported'),
-    ('association score > 0.42 or with prior drugs', .42, 'uncertain'),
-    ('association score > 0.42 without prior drugs', .42, 'uncertain'),
+@pytest.mark.parametrize(('clause', 'value', 'operator', 'status'), [
+    ('association score > .420', .42, 'gt', 'covered'),
+    ('association score greater than 0.42', .42, 'gt', 'covered'),
+    ('association score > 0.42', .4, 'gt', 'violated'),
+    ('association score >= 0.42', .42, 'gte', 'covered'),
+    ('association score ≥ 0.42', .42, 'gte', 'covered'),
+    ('association score at least 0.42', .42, 'gte', 'covered'),
+    ('association score greater than or equal to 0.42', .42, 'gte', 'covered'),
+    ('association score >= 0.42', .4, 'gte', 'violated'),
+    # A stated bound is never satisfied by the other operator.
+    ('association score >= 0.42', .42, 'gt', 'violated'),
+    ('association score > 0.42', .42, 'gte', 'violated'),
+    ('association score <= 0.42', .42, 'gt', 'unsupported'),
+    ('association score < 0.42', .42, 'gte', 'unsupported'),
+    ('association score = 0.42', .42, 'gte', 'unsupported'),
+    ('association score less than 0.42', .42, 'gt', 'unsupported'),
+    ('association score > 0.42 or with prior drugs', .42, 'gt', 'uncertain'),
+    ('association score greater than or equal to 0.42 or with prior drugs', .42, 'gte', 'uncertain'),
+    ('association score > 0.42 without prior drugs', .42, 'gt', 'uncertain'),
 ])
-def test_numeric_operator_value_and_ambiguous_boolean_scope(clause, value, status):
-    plan = association_plan('List DiseaseA targets with ' + clause, value=value)
+def test_numeric_operator_value_and_ambiguous_boolean_scope(clause, value, operator, status):
+    plan = association_plan('List DiseaseA targets with ' + clause, value=value, operator=operator)
     checks = findings(plan)
     assert checks[0].requirement_status == status
     if status == 'covered':
+        assert checks[0].requirement_origin == 'original_question'
         planner = NaturalLanguageResearchPlanner(agent=object(), execution_mode=True)
         assert planner._evaluate_rules(plan).passed
+
+
+@pytest.mark.parametrize(('clause', 'operator', 'status'), [
+    ('關聯分數大於 0.42', 'gt', 'covered'),
+    ('關聯分數嚴格大於 0.42', 'gt', 'covered'),
+    ('關聯分數大於等於 0.42', 'gte', 'covered'),
+    ('關聯分數大於或等於 0.42', 'gte', 'covered'),
+    ('關聯分數至少 0.42', 'gte', 'covered'),
+    ('關聯分數＞＝0.42', 'gte', 'covered'),
+    ('關聯分數≧0.42', 'gte', 'covered'),
+    ('關聯分數大於等於 0.42', 'gt', 'violated'),
+    ('關聯分數大於 0.42', 'gte', 'violated'),
+    ('關聯分數小於 0.42', 'gte', 'unsupported'),
+    ('關聯分數大於或等於 0.42 或有已知藥物', 'gte', 'uncertain'),
+])
+def test_chinese_operator_maps_to_the_stated_bound(clause, operator, status):
+    plan = association_plan('列出 DiseaseA ' + clause + ' 的標的', value=.42, operator=operator)
+    check = findings(plan)[0]
+    assert check.requirement_status == status
+    if status in {'covered', 'violated'}:
+        assert check.requirement_origin == 'original_question'
+    if status == 'violated':
+        assert 'overall_association_score ' + {'gt': 'gte', 'gte': 'gt'}[operator] + ' 0.42' in check.required_correction
 
 
 def test_confirmed_scope_resolver_does_not_count_for_other_disease_retrieval():

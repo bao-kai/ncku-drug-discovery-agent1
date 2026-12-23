@@ -47,6 +47,18 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-24 Agent 1 stage 4 historical Q1-Q5 acceptance
+
+Offline replay at `efa8091` of the five November 2026 workflow summaries used for the December 2 biomedical review. All five loaded through `Agent2MaterialReader(summary_path).select()`. Counts below describe those saved runs only. Replaying them checks the reader and available derivations. Fresh retrieval, live Planner and Organizer behavior, and scientific review remain unverified.
+
+| Case | Saved materials | Finding and limit |
+|---|---:|---|
+| Q1 | 10 | Discovery returned 10 of 7,656 associations. These cannot establish a complete list of therapeutic targets. |
+| Q2 | 173 | Discovery returned 10 of 7,656 associations and the ChEMBL collection returned 20 of 126 records. Drug links alone cannot establish efficacy for the queried indication. |
+| Q3 | 1 | The saved source scores cover the parent gene CLDN18. Isoform identity resolution alone cannot support a CLDN18.2 study-type breakdown. |
+| Q4 | 20 | `selection_audits` rechecked 40 values for 10 candidates. The original score > 0.7 AND pocket flag yielded 0 included, 10 excluded, 0 unknown. Discovery covered only 10 of 7,656. |
+| Q5 | 12 | The run stratified source evidence layers. It lacks the per-study classifications needed to compare research-type distributions. |
+
 ## 2026-12-24 Agent 1 stage 3 selection provenance and research comparisons
 
 - Numeric target filters distinguish strict and inclusive lower bounds. Existing scores, weights, ranking rules and defaults are unchanged.

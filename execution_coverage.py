@@ -6,6 +6,10 @@ import re
 
 from evidence_models import field_value_state, resolve_json_pointer
 from evidence_selection import build_catalog
+from operation_registry import effective_collection
+from plan_execution import PlanExecutor
+import query_chembl as chembl
+from schemas import QueryManifestV2
 
 
 def _field_options(coverage_id, rows, run_id):
@@ -37,6 +41,13 @@ def paged_collections(execution):
     return pages
 
 
+def _step_results(execution):
+    for step in execution['steps']:
+        for result in (step.get('result'), step.get('partial_result')):
+            if result:
+                yield step, result
+
+
 def _evidence_calls(execution):
     """call_id -> evidence collection for every disease.evidences call, the failed one included.
 
@@ -44,25 +55,222 @@ def _evidence_calls(execution):
     disease-identity path.
     """
     calls = {}
-    for step in execution['steps']:
-        for result in (step.get('result'), step.get('partial_result')):
-            for collection in (result or {}).get('evidence_collections', []):
-                for ref in collection.get('source_refs', []) + [collection.get('failed_call_id')]:
-                    if ref:
-                        calls[ref] = collection
+    for _, result in _step_results(execution):
+        for collection in result.get('evidence_collections', []):
+            for ref in collection.get('source_refs', []) + [collection.get('failed_call_id')]:
+                if ref:
+                    calls[ref] = collection
     return calls
 
 
 def _chembl_on_demand_calls(execution):
     """call_id -> on-demand entry (plan_execution._chembl_on_demand) for every activity/assay/indication call."""
     calls = {}
-    for step in execution['steps']:
-        for result in (step.get('result'), step.get('partial_result')):
-            for entry in (((result or {}).get('chembl_material') or {}).get('on_demand') or {}).values():
-                for ref in (entry.get('source_ref'), entry.get('failed_call_id')):
-                    if ref:
-                        calls[ref] = entry
+    for _, result in _step_results(execution):
+        for entry in ((result.get('chembl_material') or {}).get('on_demand') or {}).values():
+            for ref in (entry.get('source_ref'), entry.get('failed_call_id')):
+                if ref:
+                    calls[ref] = entry
     return calls
+
+
+class EditedCopyError(ValueError):
+    """A step-result copy (index row, count, state, request IDs) differs from the saved raw call it claims to describe."""
+
+
+def native_pages(execution):
+    """call_id -> Organizer page of every pair-evidence and ChEMBL on-demand call, re-derived from the saved raw call.
+
+    Value None = the call yields no Organizer records (failed call, page failing validation, past-end page). Otherwise
+    dict: `native` = (pointer, rows, total) in the shape of execution_organization._native_rows, `truncated`,
+    `material_kind`, `subject_ref` (coverage_index's), `records` = one identity dict per row (`json_pointer`,
+    `record_id`, native identity fields; pair evidence also requested vs row disease + relation).
+    Rows come only from the raw response, re-validated with plan_execution's own checks and request arguments
+    re-derived from manifest + upstream raw pages: pair evidence = the page's rows_used only (rows past a limit stay
+    raw-only); ChEMBL = success / empty first pages only. Step copies are never read as data, only compared:
+    any difference -> EditedCopyError.
+    """
+    pages = {}
+    calls = {c['call_id']: c for c in execution['calls']}
+    plan = None
+    for step, result in _step_results(execution):
+        if result.get('evidence_collections') or (result.get('chembl_material') or {}).get('on_demand'):
+            plan = plan or _plan_steps(execution)
+        found = {}
+        if result.get('evidence_collections'):
+            found.update(_pair_evidence_pages(step, result, calls, plan[step['step_id']]))
+        material = result.get('chembl_material') or {}
+        if material.get('on_demand'):
+            found.update(_on_demand_pages(step, material, calls, plan[step['step_id']]))
+        if set(found) & set(pages):
+            raise EditedCopyError('One source call claimed by two step results')
+        pages.update(found)
+    return pages
+
+
+def _plan_steps(execution):
+    return {s.step_id: s for s in QueryManifestV2.model_validate(execution['manifest']).plan_steps}
+
+
+def _source_call(calls, ref, step, source, tool):
+    call = calls.get(ref)
+    if call is None or call['step_id'] != step['step_id'] or call['source'] != source or call['tool'] != tool:
+        raise EditedCopyError(f'Step copy names a call outside its own step/source: {ref}')
+    return call
+
+
+def _pair_evidence_pages(step, result, calls, spec):
+    """Pages of every evidence collection of one step: same checks, in the same page order, as
+    PlanExecutor._page_evidence / _evidence_row; the step's pair_evidence index must equal the re-derived rows."""
+    query = spec.evidence_query
+    contract = effective_collection(spec)[0]
+    limit = contract['applied_limit'] if contract['applied_scope'] == 'bounded' else None
+    size = min(contract['page_size'], limit) if limit is not None else contract['page_size']
+    indirect = bool(query) and query.relation == 'direct_and_indirect'
+    datasources = (query.datasource_ids if query else None) or [None]
+    collections = result['evidence_collections']
+    if [c.get('datasource_id') for c in collections] != datasources:
+        raise EditedCopyError('Evidence collections differ from the Plan datasource request')
+    copies = defaultdict(list)
+    for row in result.get('pair_evidence', []):
+        copies[row.get('source_ref')].append(row)
+    pages = {}
+    for collection in collections:
+        disease, target = collection['disease_id'], collection['target_id']
+        if (collection.get('enable_indirect') != indirect or collection.get('applied_limit') != limit
+                or collection.get('page_size') != size):
+            raise EditedCopyError('Evidence collection scope differs from the Plan request')
+        refs = [p['call_id'] for p in collection.get('pages', [])]
+        if refs != collection.get('source_refs', []):
+            raise EditedCopyError('Evidence page list differs from collection source_refs')
+        probe = dict(disease_id=disease, target_id=target, datasource_id=collection['datasource_id'],
+                     enable_indirect=indirect, relation_counts={}, datasource_counts={})
+        seen, used_total, cursor = set(), 0, None
+        for index, page in enumerate(collection.get('pages', [])):
+            ref, used = page['call_id'], page['rows_used']
+            call = _source_call(calls, ref, step, 'open_targets', 'graphql')
+            expected = {'efoId': disease, 'ensemblId': target, 'enableIndirect': indirect,
+                        'datasourceIds': [probe['datasource_id']] if probe['datasource_id'] else None,
+                        'size': size, 'cursor': cursor}
+            if (call['status'] != 'success' or page.get('page_index') != index or page.get('cursor') != cursor
+                    or call['arguments'].get('variables') != expected):
+                raise EditedCopyError(f'Evidence page differs from its saved call: {ref}')
+            record = (call.get('raw_response') or {}).get('disease') or {}
+            data = record.get('evidences') or {}
+            count, rows = data.get('count'), data.get('rows')
+            valid = (record.get('id') == disease and isinstance(count, int) and not isinstance(count, bool)
+                     and count == collection['total_count'] and isinstance(rows, list) and len(rows) <= size
+                     and used_total + len(rows) <= count)
+            if not isinstance(used, int) or isinstance(used, bool) or used < 0 or used and (
+                    not valid or used > len(rows)):
+                raise EditedCopyError(f'Evidence rows_used not supported by the raw page: {ref}')
+            if not valid or used == 0 and count != 0:
+                # Page failed validation (only an empty collection's page legitimately uses no row): no Organizer rows.
+                pages[ref] = None
+                cursor = data.get('cursor')
+                continue
+            try:
+                derived = [PlanExecutor._evidence_row(probe, rows[i], ref, i, seen) for i in range(used)]
+            except ValueError as exc:
+                raise EditedCopyError(f'Evidence row counted as used fails validation: {ref}: {exc}') from exc
+            if copies.pop(ref, []) != derived:
+                raise EditedCopyError(f'pair_evidence index differs from the raw page: {ref}')
+            used_total += used
+            pages[ref] = dict(
+                material_kind='pair_evidence', subject_ref=f'pair:{disease}:{target}',
+                native=('/disease/evidences/rows', rows[:used], count),
+                truncated=not collection['complete_native_collection'],
+                records=[dict(json_pointer=d['pointer'], record_id=d['evidence_id'], evidence_id=d['evidence_id'],
+                              datasource_id=d['datasource_id'], datatype_id=d['datatype_id'], target_id=target,
+                              requested_disease_id=disease, row_disease_id=d['row_disease_id'],
+                              relation_request=collection['relation_request'], relation=d['relation'],
+                              relation_basis=d['relation_basis']) for d in derived])
+            cursor = data.get('cursor')
+        failed = collection.get('failed_call_id')
+        if failed:
+            if _source_call(calls, failed, step, 'open_targets', 'graphql')['status'] == 'success':
+                raise EditedCopyError(f'Collection names a successful call as failed: {failed}')
+            pages[failed] = None
+        complete = used_total == collection['total_count']
+        if (used_total != collection['returned_count'] or limit is not None and used_total > limit
+                or probe['relation_counts'] != collection.get('relation_counts')
+                or probe['datasource_counts'] != collection.get('datasource_counts')
+                or bool(collection.get('complete_native_collection')) != complete):
+            raise EditedCopyError('Evidence collection counts/state differ from its raw pages')
+    if any(copies.values()):
+        raise EditedCopyError('pair_evidence rows without a verified source page')
+    return pages
+
+
+def _request_ids(kind, mechanisms, activities):
+    """IDs plan_execution._chembl_on_demand derives for `kind` from the returned mechanism / activity pages."""
+    if kind == 'activities':
+        molecules = sorted(set(chembl.native_ids(mechanisms, 'molecule_chembl_id'))
+                           | set(chembl.native_ids(mechanisms, 'parent_molecule_chembl_id')))
+        targets = chembl.native_ids(mechanisms, 'target_chembl_id')
+        return {'molecule_chembl_id': molecules, 'target_chembl_id': targets} if molecules and targets else None
+    if kind == 'assays':
+        assays = chembl.native_ids(activities, 'assay_chembl_id')
+        return {'assay_chembl_id': assays} if assays else None
+    parents = chembl.native_ids(mechanisms, 'parent_molecule_chembl_id')
+    return {'molecule_chembl_id': parents} if parents else None
+
+
+def _on_demand_pages(step, material, calls, spec):
+    """Pages of one step's on-demand ChEMBL kinds: request IDs re-derived from the raw mechanism page (and the
+    re-validated activity page), every page re-read with query_chembl.read_page."""
+    mechanism_call = _source_call(calls, material.get('source_ref'), step, 'chembl', 'get_target_mechanisms')
+    mechanisms = (mechanism_call.get('raw_response') or {}).get('mechanisms')
+    if mechanism_call['status'] != 'success' or mechanisms != material.get('records'):
+        raise EditedCopyError('Mechanism records differ from the saved mechanism call')
+    kinds = [k for k in chembl.ON_DEMAND if k in (spec.chembl_query.records if spec.chembl_query else [])]
+    entries = material['on_demand']
+    if list(entries) != kinds:
+        raise EditedCopyError('On-demand kinds differ from the Plan chembl_query')
+    pages, activities = {}, []
+    for kind in kinds:
+        entry, tool = entries[kind], chembl.ON_DEMAND[kind]['tool']
+        ref, failed = entry.get('source_ref'), entry.get('failed_call_id')
+        if entry.get('kind') != kind or entry.get('tool') != tool or entry.get('pointer') != '/' + chembl.ON_DEMAND[kind]['key']:
+            raise EditedCopyError(f'On-demand {kind} entry identity differs')
+        if failed:
+            if ref or _source_call(calls, failed, step, 'chembl', tool)['status'] == 'success':
+                raise EditedCopyError(f'On-demand {kind} names a successful call as failed: {failed}')
+            pages[failed] = None
+            continue
+        if not ref:
+            continue  # not queried / no source IDs: no call, nothing to verify
+        call = _source_call(calls, ref, step, 'chembl', tool)
+        ids = _request_ids(kind, mechanisms, activities)
+        if (call['status'] != 'success' or ids is None or entry.get('request_ids') != ids
+                or call['arguments'] != chembl.page_request(kind, ids)):
+            raise EditedCopyError(f'On-demand {kind} request differs from IDs of the returned upstream pages: {ref}')
+        try:
+            page = chembl.read_page(kind, call['arguments'], call.get('raw_response'))
+        except ValueError:
+            if entry.get('status') != 'failed':
+                raise EditedCopyError(f'On-demand {kind} copy accepts a page that fails validation: {ref}')
+            pages[ref] = None
+            continue
+        copied = (entry.get('status'), entry.get('records'), entry.get('total_count'), entry.get('returned_count'),
+                  entry.get('truncated'), entry.get('next_offset'))
+        if copied != (page['status'], page['records'], page['total_count'], page['returned'], page['truncated'],
+                      page['next_offset']):
+            raise EditedCopyError(f'On-demand {kind} copy differs from the raw page: {ref}')
+        if kind == 'activities':
+            activities = page['records']
+        if page['status'] not in ('success', 'empty'):
+            pages[ref] = None  # past_end: no rows and not an empty source result
+            continue
+        identity, filters = chembl.ON_DEMAND[kind]['identity'], chembl.ON_DEMAND[kind]['filters']
+        pointer = entry['pointer']
+        pages[ref] = dict(
+            material_kind='chembl_' + kind, subject_ref='call:' + ref,
+            native=(pointer, page['records'], page['total_count']), truncated=page['truncated'],
+            records=[dict(json_pointer=f'{pointer}/{i}', record_id=str(row[identity]), identity_field=identity,
+                          **{f: row[f] for f in (identity, *filters) if f in row})
+                     for i, row in enumerate(page['records'])])
+    return pages
 
 
 def coverage_index(execution, records, groups):

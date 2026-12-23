@@ -5,7 +5,7 @@ from pathlib import Path
 
 from automatic_followup import planned_candidates
 from evidence_models import EvidencePreparation, field_value_state, resolve_json_pointer
-from operation_registry import FIELD_EXACT_LOOKUPS, plan_required_fields
+from operation_registry import COMPARISON_REQUEST_OPERATIONS, FIELD_EXACT_LOOKUPS, plan_required_fields
 
 EXPRESSION_FIELDS = {'targetId','targetFromSourceId','datasourceId','datatypeId','unit',
     'median','qualityControls','tissueBiosample','tissueBiosampleFromSource',
@@ -276,7 +276,9 @@ def plan_status(execution,preparation):
             ledger.append(row)
         if not spec.get('sources'):
             step=next((s for s in execution['steps'] if s['step_id']==spec['step_id']),{})
-            state={'success':'computed','error':'step_failed','blocked':'blocked'}.get(step.get('status'),'not_computed')
+            # A comparison step only saved its request: never `computed` (-> completion not_met until organized).
+            done='comparison_requested' if spec['operation'] in COMPARISON_REQUEST_OPERATIONS else 'computed'
+            state={'success':done,'error':'step_failed','blocked':'blocked'}.get(step.get('status'),'not_computed')
             row=dict(step_id=spec['step_id'],operation=spec['operation'],source=None,state=state,call_ids=[],coverage_ids=[])
             row.update(_plan_completion(execution,preparation,spec,None,state,[],[]))
             ledger.append(row)

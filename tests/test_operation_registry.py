@@ -74,7 +74,7 @@ def test_executable_bindings_are_a_subset_of_the_table():
 
 
 def test_handler_ids_match_the_executor_and_one_function_serves_two_ids():
-    # Not a bijection: 8 handler ids -> 7 functions; exact_pair and discover_targets share
+    # Not a bijection: 9 handler ids -> 8 functions; exact_pair and discover_targets share
     # _disease_target_association, which branches on the operation (EXACT_PAIR_OPERATIONS).
     used = {registry.OPERATION_TABLE[op].executor_handler for op in EXECUTABLE}
     assert used == set(PlanExecutor.HANDLERS)
@@ -82,7 +82,8 @@ def test_handler_ids_match_the_executor_and_one_function_serves_two_ids():
     for handler_id, function in PlanExecutor.HANDLERS.items():
         functions.setdefault(function, set()).add(handler_id)
     assert sorted(map(sorted, functions.values())) == [
-        ["discover_targets", "exact_pair"], ["normal_tissue_expression"], ["pair_evidence"], ["resolve"],
+        ["comparison_request"], ["discover_targets", "exact_pair"], ["normal_tissue_expression"], ["pair_evidence"],
+        ["resolve"],
         ["target_inventory"], ["target_material"], ["text_search"]]
 
 
@@ -171,6 +172,8 @@ EXPECTED = {
     ("filter_targets", None): ["ENSG1"],
     ("rank_targets", None): ["ENSG1", "ENSG2"],
     ("stratify_target_evidence_layers", None): ["ENSG2", "ENSG1"],
+    # One target in the fixed scenario: the comparison request is refused, still without any source call.
+    ("compare_evidence_types", None): ValueError,
 }
 
 
@@ -211,8 +214,16 @@ def test_expectations_cover_every_bound_operation_and_source():
 
 @pytest.mark.parametrize("operation,source", sorted(EXPECTED, key=str))
 def test_each_binding_runs_its_own_source_query(monkeypatch, operation, source):
-    call, result = _dispatch(monkeypatch, operation, [source] if source else [])
     expected = EXPECTED[operation, source]
+    if expected is ValueError:
+        monkeypatch.setattr(PlanExecutor, "_call", lambda *a, **k: pytest.fail("no source call"))
+        executor = PlanExecutor()
+        executor.plan = SimpleNamespace(plan_steps=[], entities=[_DISEASE, _TARGET])
+        step = SimpleNamespace(step_id="s1", operation=operation, sources=[], entity_refs=["d", "t"], depends_on=[])
+        with pytest.raises(ValueError, match="at least two distinct target"):
+            executor._execute_step(step, [_DISEASE, _TARGET], _UPSTREAM)
+        return
+    call, result = _dispatch(monkeypatch, operation, [source] if source else [])
     if source is None:
         assert call is None and [row["target_id"] for row in result["targets"]] == expected
         return

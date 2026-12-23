@@ -32,12 +32,13 @@ unchanged; it is not the V2 execution entry.
 | filter_targets | `target_inventory` | none | Retrieved candidate rows only: `filters={"all":[...]}` with numeric `gt` (strict `>`) or `gte` (inclusive `>=`) on overall_association_score/association_score/known_drug_count and `is_true` on predicted_small_molecule_pocket/small_molecule_pocket_evidence; unknown stays unknown; see [Numeric filter operators](#numeric-filter-operators) |
 | stratify_target_evidence_layers | `target_inventory` | none | Native-ID source inventory via target_translation_layer method source_evidence_inventory_v1; no efficacy classification |
 | rank_targets | `target_inventory` | none | Retrieved association_score/overall_association_score and native Open Targets distinct known_drug_count; missing last |
+| compare_evidence_types | `comparison_request` | none | Saves the explicit research-evidence comparison request and its per-target input scope; no call, no count; see [Research-evidence comparison request](#research-evidence-comparison-request) |
 
 The operation table describes more research capabilities than this executable
 registry. Unimplemented operations/sources, filters on any operation other than `filter_targets` or outside its registered predicates, unsupported aggregation, and
 unsupported ranking metrics are reported **before any network calls**, alongside
 existing operation-rule failures. They are never ignored or sent to `eval`.
-The table above mirrors `operation_registry._EXECUTABLE_BINDINGS` (25 operations): each names its allowed sources and an executor handler id. `PlanExecutor.HANDLERS` maps the 8 handler ids to 7 step functions, not one-to-one: `exact_pair` and `discover_targets` share `_disease_target_association`, and the shared functions (`_disease_target_association`, `_target_material`, `_target_inventory`, `_text_search`) still branch on the operation name inside. An operation without a handler is rejected by `PlanExecutor._execute_step` before any candidate lookup or source call, also when called outside `run`'s preflight. Adding an executable operation = one registry row (+ a handler if the id is new, + an operation-specific branch if a shared function must behave differently, + its expected first call in `tests/test_operation_registry.py:EXPECTED`, which fails until added); runtime validation, planner catalogs, dispatch and the Europe PMC abstract contract (`automatic_followup.planned_candidates` and `local_material.required_fields`, both via `operations_with_source`) follow.
+The table above mirrors `operation_registry._EXECUTABLE_BINDINGS` (26 operations): each names its allowed sources and an executor handler id. `PlanExecutor.HANDLERS` maps the 9 handler ids to 8 step functions, not one-to-one: `exact_pair` and `discover_targets` share `_disease_target_association`, and the shared functions (`_disease_target_association`, `_target_material`, `_target_inventory`, `_text_search`) still branch on the operation name inside. An operation without a handler is rejected by `PlanExecutor._execute_step` before any candidate lookup or source call, also when called outside `run`'s preflight. Adding an executable operation = one registry row (+ a handler if the id is new, + an operation-specific branch if a shared function must behave differently, + its expected first call in `tests/test_operation_registry.py:EXPECTED`, which fails until added); runtime validation, planner catalogs, dispatch and the Europe PMC abstract contract (`automatic_followup.planned_candidates` and `local_material.required_fields`, both via `operations_with_source`) follow.
 Stratification accepts only the registered source inventory method; free-text
 classification conditions are not executable. The earlier full PDAC v4 model Plan is still not executable:
 its stratification method and ranking are not converted into automatic science
@@ -62,6 +63,19 @@ definitions, the repaired PDAC test, and the remaining unmapped follow-up gaps.
 | Answer | `filter_answer` renders `gt` as 嚴格大於 and `gte` as 大於或等於 |
 
 Operators written after the number (`0.5 以上`) or negated (`不低於`) are not parsed as a threshold: the question check then makes no association-threshold requirement and only the generic `unassessed_intent` review remains. Method id stays `source_numeric_filter_v1`: `gt` results are unchanged, so saved runs still reproduce.
+
+## Research-evidence comparison request
+
+`compare_evidence_types` is executable only as a request: the organizer (`research_comparison.compare_targets`, keyed by `operation=compare_evidence_types` + `step.entity_refs`) classifies and counts after organization. A Plan without the step runs the same source calls and is the ablation baseline.
+
+| Layer | Behaviour |
+|---|---|
+| Question check | `plan_requirements.assess_plan_requirements` key `evidence_comparison_request`: a comparison verb (比較, 對比, compare/comparison, versus/vs) and a research-evidence noun (研究, 證據, 文獻, research, evidence, study, literature, publication) in one clause -> `covered`; conditional or quoted framing -> `uncertain` (review); none -> `violated`, blocks execution |
+| Plan scope | `execution_capabilities.comparison_scope`, run by preflight and by the handler: >= 2 distinct target refs (+ optional disease refs); every target needs an ancestor in `operation_registry.RESEARCH_MATERIAL_OPERATIONS` (text_search + pair_evidence) whose only target ref is that target; a step naming several targets is joint and counts for none; every target carries the same set of conditions (operation, sources, other refs = disease scope, collection, evidence_query, filters); comparison disease refs must lie in that scope; sources, filters, ranking, aggregation refused |
+| Execution | `PlanExecutor._comparison_request` -> `result.comparison_request` (`evidence_type_comparison_request_v1`, status `requested_pending_organization`): target/disease refs, per target mention, `requested_level` (default gene) and own upstream step ids, joint steps not attributed, shared conditions. No `targets`/`entities` key, so no inventory reads it as rows; no classification, count or comparability verdict |
+| Ledger | `local_material.plan_status` state `comparison_requested`, never `computed`: completion stays `not_met` until organized |
+
+Missing, failed or truncated upstream material, molecular-level differences and differing retrieved results are not resolved at execution; the organizer comparison reports them per axis.
 
 ## Collection contract
 

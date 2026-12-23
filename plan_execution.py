@@ -18,7 +18,7 @@ from query_europepmc import search_publications
 from operation_rules import evaluate_operation_rules, evaluate_question_requirements
 from schemas import QueryManifestV2
 from human_entity_context import HumanConfirmedEntityContext, HumanResearchClarification
-from execution_capabilities import runtime_findings
+from execution_capabilities import COMPARISON_REQUEST_CONTRACT, comparison_scope, runtime_findings
 from operation_registry import EXACT_PAIR_OPERATIONS, OPERATION_TABLE, PAIR_EVIDENCE_OPERATIONS, effective_collection
 from run_records import error_record
 from stage_artifacts import save_execution
@@ -60,6 +60,7 @@ def _execution_issues(plan, human_confirmed_context, requirement_findings):
 class PlanExecutor:
     def __init__(self):
         self.report = None
+        self.plan = None
         self.human_confirmed_context = None
 
     def _call(self, step, source, tool, args, fn):
@@ -765,6 +766,28 @@ class PlanExecutor:
         return {'source_material': packets,
                 'limitations': ['Keyword hits require evidence organization; do not establish target engagement, safety, negative findings or efficacy.']}
 
+    def _comparison_request(self, s, entities, upstream):
+        """Save the explicit comparison request + its input scope; no call, nothing classified or counted here.
+
+        Scope comes from the Plan (comparison_scope, the same check preflight runs); the organizer computes the
+        per-target inventory and comparability later. Result keys avoid `targets`/`entities` so no downstream
+        inventory reads this step as target rows.
+        """
+        scope = comparison_scope(self.plan, s)
+        if scope['problems']:
+            raise ValueError('; '.join(scope['problems']))
+        by_ref = {e.entity_ref: e for e in self.plan.entities}
+        return {'comparison_request': dict(
+            contract=COMPARISON_REQUEST_CONTRACT, operation=s.operation, status='requested_pending_organization',
+            target_refs=scope['target_refs'], disease_refs=scope['disease_refs'],
+            compared_targets=[dict(target_ref=t, mention=by_ref[t].mention,
+                                   requested_level=by_ref[t].requested_level or 'gene',
+                                   upstream_step_ids=scope['own_steps'][t]) for t in scope['target_refs']],
+            joint_steps_not_attributed=scope['joint_steps'], shared_conditions=scope['shared_conditions']),
+            'limitations': ['Request and input scope only: no classification, count, proportion or comparability '
+                            'verdict is computed at execution.',
+                            'Missing, failed or truncated upstream material stays a gap for the organizer to report.']}
+
     # Registry handler id -> step function; keys == ids operation_registry assigns (tested). Not one-to-one:
     # exact_pair + discover_targets share _disease_target_association, which branches on the operation.
     HANDLERS = {
@@ -776,6 +799,7 @@ class PlanExecutor:
         'normal_tissue_expression': _normal_tissue_expression,
         'target_inventory': _target_inventory,
         'text_search': _text_search,
+        'comparison_request': _comparison_request,
     }
 
     def _chembl_drugs(self, s, targets):
@@ -825,6 +849,7 @@ class PlanExecutor:
             human_confirmed_context: HumanConfirmedEntityContext | None = None,
             research_clarification: HumanResearchClarification | None = None):
         run_id = run_id or str(uuid4())
+        self.plan = plan
         if research_clarification is not None:
             research_clarification=research_clarification.for_run(plan.original_question,run_id)
         self.human_confirmed_context = None

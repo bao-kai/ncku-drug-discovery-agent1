@@ -27,27 +27,36 @@ def validate_numeric_filters(filters):
             raise ValueError('Numeric filter threshold must be finite and must not be bool')
 
 
+def predicate_state(row, predicate):
+    """One validated predicate on one row -> (True | False | None=undeterminable, native field, native value).
+
+    Sole comparison path: filter_inventory and the selection audit both call it. Invalid native value -> ValueError.
+    """
+    field=METRIC_ALIASES.get(predicate['field'],predicate['field'])
+    value=row.get(field)
+    if field in BOOLEAN_FILTER_FIELDS:
+        if value is not None and not isinstance(value,bool):
+            raise ValueError('Invalid native pocket evidence flag')
+        return value,field,value
+    if value is None:
+        return None,field,value
+    if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value):
+        raise ValueError(f'Invalid native numeric value for {field}')
+    return _COMPARE[predicate['operator']](value,predicate['value']),field,value
+
+
+def row_selection_state(states):
+    """AND over predicate states: all True -> included; any False -> excluded; else undetermined."""
+    return 'included' if all(s is True for s in states) else 'excluded' if False in states else 'undetermined'
+
+
 def filter_inventory(rows, filters):
     validate_numeric_filters(filters)
     selected=[]; unknown=[]
     for row in rows:
-        states=[]
-        for predicate in filters['all']:
-            field=METRIC_ALIASES.get(predicate['field'],predicate['field'])
-            value=row.get(field)
-            if field in BOOLEAN_FILTER_FIELDS:
-                if value is not None and not isinstance(value,bool):
-                    raise ValueError('Invalid native pocket evidence flag')
-                states.append(value)
-                continue
-            if value is None:
-                states.append(None)
-            elif isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value):
-                raise ValueError(f'Invalid native numeric value for {field}')
-            else:
-                states.append(_COMPARE[predicate['operator']](value,predicate['value']))
-        if all(s is True for s in states): selected.append(deepcopy(row))
-        elif False not in states: unknown.append(deepcopy(row))
+        state=row_selection_state([predicate_state(row,p)[0] for p in filters['all']])
+        if state=='included': selected.append(deepcopy(row))
+        elif state=='undetermined': unknown.append(deepcopy(row))
     return dict(targets=selected,unknown_targets=unknown,
                 selection_input_keys=[[r['disease_id'],r['target_id']] for r in rows],
                 method='source_numeric_filter_v1',predicates=deepcopy(filters),

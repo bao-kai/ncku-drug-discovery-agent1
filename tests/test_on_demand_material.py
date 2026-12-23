@@ -288,3 +288,19 @@ def test_handoff_chembl_pages_reach_the_organizer(monkeypatch):
     (collection,) = [c for c in preparation.source_collections if c['datasource_id'] == ref]
     assert (collection['total_evidence_count'], collection['fetched_evidence_count'], collection['truncated']) == (
         45, 2, True)
+
+
+def test_missing_mapping_does_not_require_a_mechanism_call(monkeypatch):
+    calls = []
+    get = cq.chembl_server(calls, overrides={'target.json': {'targets': [], 'page_meta': cq.meta(0)}})
+    report = cq.run(monkeypatch, cq.query_plan(['activities', 'drug_indications']), get)
+    assert [path for path, _ in calls] == ['target.json']
+    assert native_pages(report) == {}
+    assert all(row['status'] == 'no_source_ids' for row in on_demand(report).values())
+
+
+def test_relation_request_must_match_the_plan(monkeypatch):
+    report = pe.run(monkeypatch, pe.pair_plan(), pe.server(pe.evidence(1), calls=[]))
+    ev_result(report)['evidence_collections'][0]['relation_request'] = 'direct_and_indirect'
+    with pytest.raises(EditedCopyError):
+        native_pages(report)

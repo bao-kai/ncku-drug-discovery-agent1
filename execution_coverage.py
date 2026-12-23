@@ -137,7 +137,8 @@ def _pair_evidence_pages(step, result, calls, spec):
     pages = {}
     for collection in collections:
         disease, target = collection['disease_id'], collection['target_id']
-        if (collection.get('enable_indirect') != indirect or collection.get('applied_limit') != limit
+        if (collection.get('relation_request') != (query.relation if query else 'direct')
+                or collection.get('enable_indirect') != indirect or collection.get('applied_limit') != limit
                 or collection.get('page_size') != size):
             raise EditedCopyError('Evidence collection scope differs from the Plan request')
         refs = [p['call_id'] for p in collection.get('pages', [])]
@@ -219,13 +220,19 @@ def _request_ids(kind, mechanisms, activities):
 def _on_demand_pages(step, material, calls, spec):
     """Pages of one step's on-demand ChEMBL kinds: request IDs re-derived from the raw mechanism page (and the
     re-validated activity page), every page re-read with query_chembl.read_page."""
-    mechanism_call = _source_call(calls, material.get('source_ref'), step, 'chembl', 'get_target_mechanisms')
-    mechanisms = (mechanism_call.get('raw_response') or {}).get('mechanisms')
-    if mechanism_call['status'] != 'success' or mechanisms != material.get('records'):
-        raise EditedCopyError('Mechanism records differ from the saved mechanism call')
+    if material.get('status') == 'mapping_unavailable':
+        if (material.get('source_ref') or material.get('records') or
+                any(c['step_id'] == step['step_id'] and c['tool'] == 'get_target_mechanisms' for c in calls.values())):
+            raise EditedCopyError('Missing mapping contradicts mechanism records')
+        mechanisms = []
+    else:
+        mechanism_call = _source_call(calls, material.get('source_ref'), step, 'chembl', 'get_target_mechanisms')
+        mechanisms = (mechanism_call.get('raw_response') or {}).get('mechanisms')
+        if mechanism_call['status'] != 'success' or mechanisms != material.get('records'):
+            raise EditedCopyError('Mechanism records differ from the saved mechanism call')
     kinds = [k for k in chembl.ON_DEMAND if k in (spec.chembl_query.records if spec.chembl_query else [])]
     entries = material['on_demand']
-    if list(entries) != kinds:
+    if set(entries) != set(kinds):
         raise EditedCopyError('On-demand kinds differ from the Plan chembl_query')
     pages, activities = {}, []
     for kind in kinds:

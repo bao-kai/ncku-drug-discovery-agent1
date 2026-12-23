@@ -22,6 +22,8 @@ class Requirement:
     operation: str | None = None
     step_id: str | None = None
     origin: str = 'original_question'
+    # Stated condition (field, operator, value) a covered filter requirement maps to; value exact Decimal or bool.
+    predicate: tuple | None = None
 
 
 _NUMBER = r'[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?'
@@ -194,26 +196,31 @@ def _filter_requirements(question, clarification, steps, ancestors, diseases):
 
     # A chained filter inherits its ancestor's selection. Independent filters
     # cannot represent AND, and a downstream rank must consume the selection.
+    # Each bundle entry keeps the step that applies the predicate: a covered condition binds to that step, not the
+    # chain's last filter, so a selection audit can name the step and predicate the condition came from.
+    order = {s.step_id: i for i, s in enumerate(steps)}
     bundles = []
     for step in filters:
         if any(step.step_id not in ancestors[rank.step_id]
                or (inputs(rank) & selected) - inputs(step)
                for rank in ranks):
             continue
-        bundle = [p for f in filters if inputs(f) == inputs(step)
-                  and (f.step_id == step.step_id or f.step_id in ancestors[step.step_id])
-                  for p in predicates(f)]
-        bundles.append((step, bundle))
+        chain = sorted((f for f in filters if inputs(f) == inputs(step)
+                        and (f.step_id == step.step_id or f.step_id in ancestors[step.step_id])),
+                       key=lambda f: order[f.step_id])
+        bundles.append((step, [(f, p) for f in chain for p in predicates(f)]))
     for step, bundle in bundles:
         relevant_fields = {'association_score', 'overall_association_score'} if thresholds else set()
         if any(item[0] == 'pocket' for item in expected):
             relevant_fields.update({POCKET_EVIDENCE_FIELD, PREDICTED_POCKET_FIELD})
-        if (all(any(_equals(p, item[2]) for p in bundle) for item in expected)
+        if (all(any(_equals(p, item[2]) for _, p in bundle) for item in expected)
                 and all(any(_equals(p, item[2]) for item in expected)
-                        for p in bundle if p.get('field') in relevant_fields)):
+                        for _, p in bundle if p.get('field') in relevant_fields)):
+            # Same condition in several chained steps -> the first (upstream-most) applying step.
             return pending + [Requirement(key, excerpt, 'covered', 'Executable filter carries this condition.',
-                                         step_id=step.step_id, origin=origin)
-                              for key, excerpt, _, origin in expected]
+                                         step_id=next(f for f, p in bundle if _equals(p, stated)).step_id,
+                                         origin=origin, predicate=stated)
+                              for key, excerpt, stated, origin in expected]
     correction = 'Attach these conditions as executable AND filters on the selected association branch: ' + ', '.join(
         f'{field} {operator} {value}' for _, _, (field, operator, value), _ in expected
     ) + '. Ensure downstream ranking consumes the filtered rows and preserve the required inputs.'

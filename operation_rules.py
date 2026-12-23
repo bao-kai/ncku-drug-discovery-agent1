@@ -26,6 +26,12 @@ class OperationRuleDefinition(BaseModel):
     description_zh_tw: str
 
 
+class RequirementPredicate(BaseModel):
+    field: str
+    operator: str
+    value: bool | int | float
+
+
 class OperationRuleFinding(BaseModel):
     rule_id: str
     severity: RuleSeverity
@@ -38,6 +44,25 @@ class OperationRuleFinding(BaseModel):
     requirement_origin: str | None = None
     requirement_excerpt: str | None = None
     requirement_status: Literal['covered', 'violated', 'unsupported', 'uncertain'] | None = None
+    # Covered filter conditions only: the stated {field, operator, value} and step_id = the step applying it.
+    # Absent (None) on every other finding and on findings saved before this field existed.
+    requirement_predicate: RequirementPredicate | None = None
+
+
+def _predicate(stated):
+    """(field, operator, Decimal | bool) -> JSON-exact predicate; Decimal -> int when integral text, else float.
+
+    covered implies an int/float plan value with Decimal(str(value)) == stated -> float(stated) round-trips exactly.
+    """
+    if stated is None:
+        return None
+    field, operator, value = stated
+    if isinstance(value, Decimal):
+        number = int(value) if value == value.to_integral_value() and value.as_tuple().exponent >= 0 else float(value)
+        if Decimal(str(number)) != value:
+            raise ValueError(f'Stated value {value} has no exact JSON number')
+        value = number
+    return RequirementPredicate(field=field, operator=operator, value=value)
 
 
 def evaluate_question_requirements(plan, clarification=None, confirmed=None):
@@ -55,6 +80,7 @@ def evaluate_question_requirements(plan, clarification=None, confirmed=None):
         requirement_origin=check.origin,
         requirement_excerpt=check.excerpt,
         requirement_status=check.status,
+        requirement_predicate=_predicate(check.predicate),
     ) for check in assess_plan_requirements(plan, clarification, confirmed)]
 
 

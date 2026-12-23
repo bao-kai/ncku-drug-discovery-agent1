@@ -1,7 +1,9 @@
 """Typed stage artifacts and their one load / save / version gate.
 
-Artifacts: ExecutionReport (`execution.json`, `*.followup.execution.json`), OrganizationReport (`organization.json`),
-RunSummary (`summary.json`, the Agent 1 -> Agent 2 handoff entry), Agent2Report (Agent 2 `run_*/report.json`).
+Artifacts: ExecutionReport (`execution.json`, `*.followup.execution.json`), Agent2Report (Agent 2 `run_*/report.json`);
+run layout 1.1 (run_layout.RunDirectory): RunManifest (`summary.json`, the Agent 1 -> Agent 2 handoff entry naming the
+run's effective files), OrganizationReport 1.1 (`organization.<r>.json`); legacy layout (unversioned / 1.0):
+LegacyRunSummary (`summary.json`), LegacyOrganizationReport (`organization.json`).
 Writers build JSON documents (dicts): execution/organization are cited by file + JSON Pointer and compared raw by
 Agent2MaterialReader. save_* validates the document against the current model, then writes it unchanged.
 load_* applies the version gate and returns the typed model; `.document()` = the saved JSON values.
@@ -13,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, ClassVar, Literal, Union
@@ -23,6 +26,7 @@ from run_records import same_json, save, write_text
 
 Number = Union[int, float]  # strict union keeps the saved type; strict `float` would turn 2 into 2.0
 UNVERSIONED = '0'  # label of a document written before its artifact carried schema_version
+MANIFEST = 'summary.json'  # run entry file: the legacy summary or the layout 1.1 RunManifest
 
 
 class ArtifactVersionError(ValueError):
@@ -131,6 +135,35 @@ def _anchored(path, directory):
     return str(path) if path.is_absolute() else str(Path(directory) / path.name)
 
 
+# Layout 1.1 file name = the only spellings run_layout links or writes: lowercase ASCII start, [a-z0-9._-], fixed
+# .json / .md suffix. -> one name = one directory entry, so name equality is file identity: no directory part, drive
+# or stream (`/ \ :`), no case variant (NTFS / APFS are case-insensitive), no trailing dot or space (Win32 strips them:
+# `execution.json.` opens execution.json), no `~` (8.3 short names like EXECUT~1.JSO; write_text temps), no reserved
+# device stem (`nul.json` opens a device on Windows). Admits every R2 layout name (summary.legacy.json,
+# planner_call_<n>.input.json, organization.<r>.supplement.<k>.preparation.json, organization.<r>.answer.md).
+_RUN_FILE = re.compile(r'[a-z0-9][a-z0-9._-]*\.(?:json|md)')
+_DEVICE = re.compile(r'(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)')
+
+
+def run_file_name(name) -> bool:
+    """Layout 1.1 link or write target: a name of the run file grammar above."""
+    return isinstance(name, str) and _RUN_FILE.fullmatch(name) is not None and _DEVICE.match(name) is None
+
+
+def sealed_run_file(path) -> bool:
+    """Effective 1.1 file on disk: a regular file entry, never a link -> a link could let a working file (replaced by
+    ckpt) stand behind committed evidence; os.replace protects a link at the destination, not one pointing at it."""
+    path = Path(path)
+    return path.is_file() and not path.is_symlink()
+
+
+def _require_run_files(names, label):
+    bad = sorted(repr(n) for n in names if not run_file_name(n))
+    if bad:
+        raise ValueError(f'{label}: links must be run file names (lowercase [a-z0-9._-], .json or .md suffix, no '
+                         f'directory part), got {", ".join(bad)}')
+
+
 # --- Execution report: PlanExecutor.run, automatic_followup.execute_followups (augmented copy) ---
 
 class ExecutionCall(_Envelope):
@@ -232,9 +265,10 @@ class MaterialDelivery(_Model):
     NULLABLE = frozenset({'execution_file'})  # organization run without a saved execution path
 
 
-class OrganizationReport(_Artifact):
-    """'1.0' from 2026-12-20; unversioned = prior generations (fields added over time, `initial_*` re-organization
-    keys) -> read through the identity adapter; written only by a retry that continues a legacy run (save_organization)."""
+class LegacyOrganizationReport(_Artifact):
+    """Legacy layout `organization.json`. '1.0' from 2026-12-20; unversioned = prior generations (fields added over
+    time, `initial_*` re-organization keys) -> read through the identity adapter; written only by a retry that continues
+    a legacy run (save_organization)."""
     KIND: ClassVar[str] = 'organization report'
     PRIOR = {None: _unchanged}
     REQUIRED = frozenset({
@@ -277,17 +311,17 @@ def upgrade_organization(report):
     """Once, before a finish_followup retry writes anything: an unversioned report (checkpoint saved before 1.0) that
     validates as 1.0 becomes current in place; any other stays legacy for the whole retry (as main wrote it)."""
     if 'schema_version' not in report:
-        candidate = dict(report, schema_version=OrganizationReport.CURRENT)
+        candidate = dict(report, schema_version=LegacyOrganizationReport.CURRENT)
         try:
-            OrganizationReport.model_validate(candidate, context={'current': True})
+            LegacyOrganizationReport.model_validate(candidate, context={'current': True})
         except ValidationError:
             return report
-        report['schema_version'] = OrganizationReport.CURRENT
+        report['schema_version'] = LegacyOrganizationReport.CURRENT
     return report
 
 
-def load_organization(path) -> OrganizationReport:
-    return _load(OrganizationReport, path)
+def load_organization(path) -> LegacyOrganizationReport:
+    return _load(LegacyOrganizationReport, path)
 
 
 def save_organization(document, path):
@@ -295,10 +329,56 @@ def save_organization(document, path):
     loadable prior shape; written unversioned, as main did."""
     document = document.document() if isinstance(document, BaseModel) else document
     if isinstance(document, dict) and 'schema_version' not in document:  # only an absent key is the prior version
-        _validate(OrganizationReport, document, str(path))
+        _validate(LegacyOrganizationReport, document, str(path))
         save(path, document)
         return document
-    return _save(OrganizationReport, document, path)
+    return _save(LegacyOrganizationReport, document, path)
+
+
+class OrganizationReport(_Artifact):
+    """Layout 1.1 `organization.<r>.json`: one organizer attempt. Legacy 1.0 minus `material_delivery` (the manifest
+    names the Agent 2 pair); links are bare names, provenance only (what this attempt read and wrote) -> no reader
+    selects through them. Every attempt reads the manifest's base execution -> source_execution_file never null."""
+    KIND: ClassVar[str] = 'organization report'
+    CURRENT: ClassVar[str] = '1.1'
+    NULLABLE = frozenset()
+    schema_version: Literal['1.1']
+    source_run_id: str
+    status: Literal['running', 'references_validated', 'incomplete', 'no_material']
+    research_question: str
+    prepared_input_file: str
+    source_execution_file: str
+    source_integrity: dict[str, Any]
+    execution_status: str
+    groups: list[dict[str, Any]]
+    source_collections: list[dict[str, Any]]
+    execution_calls: list[dict[str, Any]]
+    execution_coverage: list[dict[str, Any]]
+    limitations: list[str]
+    target_selection_results: list[dict[str, Any]]
+    target_identity_inventory: list[dict[str, Any]]
+    assessed_filters: list[dict[str, Any]]
+    plan_material_status: list[dict[str, Any]]
+    material_requirements: dict[str, Any]
+    resumed_from: str | None = None  # attempt whose completed first pass this attempt continues
+    initial_coverage_decisions: list[dict[str, Any]] | None = None
+    followup: dict[str, Any] | None = None
+    supplements: list[dict[str, Any]] | None = None
+    planned_material_gaps: dict[str, Any] | None = None
+    gap_availability: Any = None
+
+    @model_validator(mode='after')
+    def _bare_links(self):
+        followup = self.followup or {}
+        failed = followup.get('failed_supplements', [])  # free-form follow-up record: its packet list checked here
+        if not isinstance(failed, list) or not all(isinstance(p, dict) for p in failed):
+            raise ValueError(f'{self.KIND}: followup.failed_supplements must be a list of objects')
+        nested = [followup[k] for k in ('execution_file', 'prepared_input_file') if k in followup]
+        nested += [p['prepared_input_file'] for p in (self.supplements or []) + failed if 'prepared_input_file' in p]
+        top = [self.prepared_input_file, self.source_execution_file] + (
+            [] if self.resumed_from is None else [self.resumed_from])  # present = a link; '' is no run file name
+        _require_run_files(top + nested, self.KIND)
+        return self
 
 
 # --- Run summary: agent1_workflow._run_query, patched by run_query on error ---
@@ -353,9 +433,13 @@ def _prior_summary(raw, source):
     return raw
 
 
-class RunSummary(_Artifact):
-    """'1.0' from 2026-12-20; unversioned with run_id = same shape, question and delivery details optional (identity
-    adapter, as main's Agent2MaterialReader read it); without run_id = rejected."""
+RunStatus = Literal['running', 'blocked_at_planner', 'blocked_at_execution', 'references_validated', 'incomplete',
+                    'no_material', 'workflow_error']
+
+
+class LegacyRunSummary(_Artifact):
+    """Legacy layout `summary.json`. '1.0' from 2026-12-20; unversioned with run_id = same shape, question and delivery
+    details optional (identity adapter, as main's Agent2MaterialReader read it); without run_id = rejected."""
     KIND: ClassVar[str] = 'run summary'
     PRIOR = {None: _prior_summary}
     REQUIRED = frozenset({'schema_version', 'question', 'output_dir', 'elapsed_seconds', 'stages'})
@@ -363,8 +447,7 @@ class RunSummary(_Artifact):
     schema_version: Literal['1.0'] | None = None
     run_id: str
     question: str | None = None  # unversioned: may be absent -> the execution's question is the run's
-    status: Literal['running', 'blocked_at_planner', 'blocked_at_execution', 'references_validated', 'incomplete',
-                    'no_material', 'workflow_error']
+    status: RunStatus
     output_dir: str | None = None
     elapsed_seconds: Number | None = None
     stages: SummaryStages | None = None
@@ -376,12 +459,140 @@ class RunSummary(_Artifact):
     diagnosis: dict[str, Any] | None = None
 
 
-def load_summary(path) -> RunSummary:
-    return _load(RunSummary, path)
+def load_summary(path) -> LegacyRunSummary:
+    return _load(LegacyRunSummary, path)
 
 
 def save_summary(document, path):
-    return _save(RunSummary, document, path)
+    return _save(LegacyRunSummary, document, path)
+
+
+# --- Run manifest (layout 1.1): run_layout.RunDirectory.commit ---
+
+class ManifestPlannerStage(_Model):
+    NULLABLE = frozenset()
+    status: str
+    execution_checked: bool
+    calls: int
+    elapsed_seconds: Number
+
+
+class ManifestExecutionStage(_Model):
+    NULLABLE = frozenset()
+    status: str
+    calls: int
+    uniprot_calls: int
+    elapsed_seconds: Number
+
+
+class ManifestOrganizationStage(_Model):
+    """Current organizer attempt; the full follow-up record stays in its organization file."""
+    NULLABLE = frozenset()
+    status: str
+    attempt: int
+    groups: int
+    elapsed_seconds: Number | None = None  # absent while the attempt runs
+    followup_status: str | None = None  # absent until the attempt's follow-up part ran
+
+
+class ManifestStages(_Model):
+    NULLABLE = frozenset()
+    planner: ManifestPlannerStage | None = None
+    execution: ManifestExecutionStage | None = None
+    organization: ManifestOrganizationStage | None = None
+
+
+class ManifestDelivery(_Model):
+    NULLABLE = frozenset()
+    analysis_step_ids: list[str]
+    scope: str
+
+
+class ManifestFiles(_Model):
+    """Sealed effective files: never written again while a committed manifest names them. `execution` = base
+    PlanExecutor output, input of every organizer attempt."""
+    NULLABLE = frozenset()
+    plan: str | None = None
+    planner_report: str | None = None
+    execution: str | None = None
+    organization: str | None = None
+    answer: str | None = None
+    research_clarification: str | None = None
+    human_confirmed_context: str | None = None
+    converted_from: str | None = None  # sealed pre-conversion legacy summary
+
+
+class ManifestMaterial(_Model):
+    """The (execution, preparation) pair Agent 2 reads; one object -> switches in one commit. preparation null =
+    source-only partial."""
+    NULLABLE = frozenset({'preparation'})
+    execution: str
+    preparation: str | None
+
+
+class ManifestWorking(_Model):
+    """At most one progress file per stage, checkpointed by atomic replace; may not exist yet. Agent 2 never reads it."""
+    NULLABLE = frozenset()
+    planner_report: str | None = None
+    execution: str | None = None
+    organization: str | None = None
+
+
+class RunManifest(_Artifact):
+    """Layout 1.1 `summary.json`: run identity, status, stages and the names of its effective files, replaced
+    atomically only after every file it names is complete (RunDirectory.commit). No prior version: legacy summaries are
+    read by LegacyRunSummary (load_linked_run dispatches on schema_version)."""
+    KIND: ClassVar[str] = 'run manifest'
+    CURRENT: ClassVar[str] = '1.1'
+    NULLABLE = frozenset({'material'})
+    schema_version: Literal['1.1']
+    run_id: str
+    question: str
+    status: RunStatus
+    elapsed_seconds: Number
+    stages: ManifestStages
+    files: ManifestFiles
+    material: ManifestMaterial | None  # null = nothing deliverable yet
+    working: ManifestWorking
+    research_clarification: dict[str, Any] | None = None
+    scope_basis: Literal['explicit_user_scope_confirmation'] | None = None
+    requirement_findings: list[dict[str, Any]] | None = None
+    delivery: ManifestDelivery | None = None
+    original_error: dict[str, Any] | None = None
+    diagnosis: dict[str, Any] | None = None
+
+    def effective_names(self) -> set[str]:
+        """Names of the sealed files this manifest makes effective (`files` + `material`)."""
+        material = self.material.model_dump(exclude_none=True).values() if self.material else ()
+        return set(self.files.model_dump(exclude_none=True).values()) | set(material)
+
+    def working_names(self) -> set[str]:
+        return set(self.working.model_dump(exclude_none=True).values())
+
+    @model_validator(mode='after')
+    def _names(self):
+        """Run file names only (run_file_name) -> one name = one file: a working name never aliases a sealed one."""
+        working, effective = self.working_names(), self.effective_names()
+        _require_run_files(effective | working, self.KIND)
+        if MANIFEST in effective | working:
+            raise ValueError(f'{self.KIND}: a link may not name the manifest {MANIFEST} itself')
+        if working & effective:
+            raise ValueError(f'{self.KIND}: working files {sorted(working)} are also named as effective (sealed) files '
+                             f'{sorted(effective)}')
+        return self
+
+
+def check_manifest(document) -> RunManifest:
+    """Version gate + shape of an in-memory manifest document."""
+    return _validate(RunManifest, document, 'run manifest')
+
+
+def load_manifest(path) -> RunManifest:
+    return _load(RunManifest, path)
+
+
+def save_manifest(document, path):
+    return _save(RunManifest, document, path)
 
 
 # --- Agent 2 report: agent2_workflow.Agent2EvidenceWorkflow.run ---
@@ -436,18 +647,19 @@ def save_agent2_report(document, path):
 class LinkedRun:
     """summary.json resolved to the (execution, preparation) pair Agent 2 reads; run identity checked.
 
-    Pair = 6206aad's Agent2MaterialReader rule. Integrity within a run = run/question binding (here: versions, run ids,
-    question, question context) + the consumer's recompute of the preparation from the execution (Agent2MaterialReader).
+    Pair: layout 1.1 = the manifest's `material`; legacy = the legacy pair rule (_load_legacy_run). Integrity within a
+    run = run/question binding (here: versions, run ids, question, question context) + the consumer's recompute of the
+    preparation from the execution (Agent2MaterialReader).
     """
     summary_path: Path
-    summary: RunSummary
+    summary: RunManifest | LegacyRunSummary
     organization_path: str | None
-    organization: OrganizationReport | None
-    material_delivery: dict  # as saved: the summary's entry, else the organization's; {} when none
-    execution_path: str | None  # material_delivery.execution_file, else the summary's delivery.execution_file
+    organization: OrganizationReport | LegacyOrganizationReport | None
+    material_delivery: dict  # legacy, as saved: the summary's entry, else the organization's; {} when none or 1.1
+    execution_path: str | None  # 1.1: material.execution; legacy: material_delivery.execution_file, else the summary's delivery.execution_file
     execution: dict  # validated document of execution_path; {} when it is not saved
     preparation_path: str | None
-    preparation: dict | None  # raw JSON of preparation_path; None when not saved
+    preparation: dict | None  # raw JSON object of preparation_path; None exactly when preparation_path is None
 
 
 def _bound(copy, run_id, question, label):
@@ -465,13 +677,82 @@ def _saved(path):
     return os.path.abspath(path) if path and Path(path).is_file() else None
 
 
+def _linked_preparation(path):
+    """Raw JSON of a linked preparation. Only a missing link means a source-only partial: a linked file holding
+    anything but an object (JSON null included) is refused, never read as "no preparation"."""
+    if path is None:
+        return None
+    raw = json.loads(Path(path).read_text(encoding='utf-8'))
+    if not isinstance(raw, dict):
+        raise ValueError(f'{path}: linked preparation must be a JSON object, got {type(raw).__name__}')
+    return raw
+
+
+def _check_execution_binding(summary, execution, run_question):
+    """Saved execution vs its run entry: run id, (trimmed) question, research clarification, human-confirmed scope.
+    Returns the execution's question."""
+    run_id = summary.run_id
+    if execution['run_id'] != run_id:
+        raise ValueError('Linked run execution belongs to a different run')
+    asked = execution['manifest']['original_question']
+    if run_question is not None and asked != run_question:
+        raise ValueError('Linked run execution question differs from the summary question')
+    if not same_json(summary.research_clarification, execution.get('research_clarification')):
+        raise ValueError('Linked run research clarification differs between summary and execution')
+    _bound(execution.get('research_clarification'), run_id, asked, 'execution research clarification')
+    hcc = execution.get('human_confirmed_context')
+    _bound(hcc, run_id, asked, 'human-confirmed scope')
+    if summary.scope_basis != (hcc or {}).get('approval_basis') or (summary.scope_basis is None) != (hcc is None):
+        raise ValueError('Linked run human-confirmed scope differs between summary and execution')
+    return asked
+
+
 def load_linked_run(summary_path) -> LinkedRun:
-    """The pair 6206aad's Agent2MaterialReader read, in every state a writer leaves (retries and hard stops included):
-    delivery = summary material_delivery, else the organization's; execution = its execution_file, else the summary's
-    delivery.execution_file; preparation = its preparation_file, else organization prepared_input_file. A preparation
-    that does not match its execution fails the consumer's recompute, as on main."""
-    path = Path(summary_path).resolve()  # as 6206aad: a summary opened through a link finds its real siblings
-    summary = _load(RunSummary, path)
+    """summary.json -> the pair Agent 2 reads. schema_version '1.1' = run manifest (_load_manifest_run); anything else
+    = legacy layout (_load_legacy_run), whose version gate rejects what it does not support."""
+    path = Path(summary_path).resolve()  # a summary opened through a link finds its real siblings
+    raw = json.loads(path.read_bytes().decode('utf-8'))
+    if isinstance(raw, dict) and raw.get('schema_version') == RunManifest.CURRENT:
+        return _load_manifest_run(path, raw)
+    return _load_legacy_run(path)
+
+
+def _load_manifest_run(path, raw) -> LinkedRun:
+    """Layout 1.1: pair = manifest `material`, names resolved in the summary's directory; every file in `files` and
+    `material` must exist; `working` is never read. The organization is loaded for run binding only, never content."""
+    manifest = _validate(RunManifest, raw, str(path))
+    run_id, run_question = manifest.run_id, manifest.question.strip()  # planner plans question.strip()
+    _bound(manifest.research_clarification, run_id, manifest.question, 'summary research clarification')
+    missing = sorted(n for n in manifest.effective_names() if not sealed_run_file(path.parent / n))
+    if missing:
+        raise ValueError(f'{path}: files named by the run manifest are missing: {missing}')
+    at_run = lambda name: str(path.parent / name) if name else None
+    organization_path = at_run(manifest.files.organization)
+    organization = _load(OrganizationReport, organization_path) if organization_path else None
+    if organization is not None:
+        if organization.source_run_id != run_id:
+            raise ValueError('Linked run organization belongs to a different run')
+        if organization.research_question != run_question:
+            raise ValueError('Linked run organization question differs from the run question')
+    material = manifest.material
+    execution_path = at_run(material and material.execution)
+    preparation_path = at_run(material and material.preparation)
+    execution = _load(ExecutionReport, execution_path).document() if execution_path else {}
+    if execution:
+        _check_execution_binding(manifest, execution, run_question)
+    preparation = _linked_preparation(preparation_path)
+    return LinkedRun(summary_path=path, summary=manifest, organization_path=organization_path,
+                     organization=organization, material_delivery={}, execution_path=execution_path,
+                     execution=execution, preparation_path=preparation_path, preparation=preparation)
+
+
+def _load_legacy_run(path) -> LinkedRun:
+    """Legacy layout (unversioned / 1.0 summary): the pair Agent2MaterialReader read before layout 1.1, in every state
+    a legacy writer leaves (retries and hard stops included): delivery = summary material_delivery, else the
+    organization's; execution = its execution_file, else the summary's delivery.execution_file; preparation = its
+    preparation_file, else organization prepared_input_file. A preparation that does not match its execution fails the
+    consumer's recompute."""
+    summary = _load(LegacyRunSummary, path)
     run_id, question = summary.run_id, summary.question  # question: None only in unversioned summaries
     # Planner (run_with_report) plans question.strip(): execution and organization carry the trimmed question.
     run_question = None if question is None else question.strip()
@@ -480,7 +761,7 @@ def load_linked_run(summary_path) -> LinkedRun:
     # Every path is anchored on the directory of the artifact that names it, never on this process's cwd.
     at_summary = lambda p: _anchored(p, path.parent)
     organization_path = _saved(at_summary(saved.get('organization_file')) or path.with_name('organization.json'))
-    organization = _load(OrganizationReport, organization_path) if organization_path else None
+    organization = _load(LegacyOrganizationReport, organization_path) if organization_path else None
     at_organization = lambda p: _anchored(p, Path(organization_path).parent if organization_path else path.parent)
     if organization is not None and organization.source_run_id != run_id:
         raise ValueError('Linked run organization belongs to a different run')
@@ -495,25 +776,14 @@ def load_linked_run(summary_path) -> LinkedRun:
     execution, asked = {}, run_question
     if execution_path:
         execution = _load(ExecutionReport, execution_path).document()
-        if execution['run_id'] != run_id:
-            raise ValueError('Linked run execution belongs to a different run')
-        asked = execution['manifest']['original_question']
-        if run_question is not None and asked != run_question:
-            raise ValueError('Linked run execution question differs from the summary question')
-        if not same_json(summary.research_clarification, execution.get('research_clarification')):
-            raise ValueError('Linked run research clarification differs between summary and execution')
-        _bound(execution.get('research_clarification'), run_id, asked, 'execution research clarification')
-        hcc = execution.get('human_confirmed_context')
-        _bound(hcc, run_id, asked, 'human-confirmed scope')
-        if summary.scope_basis != (hcc or {}).get('approval_basis') or (summary.scope_basis is None) != (hcc is None):
-            raise ValueError('Linked run human-confirmed scope differs between summary and execution')
+        asked = _check_execution_binding(summary, execution, run_question)
     # Summary question, else (unversioned summary) the execution's.
     if organization is not None and None not in (organization.research_question, asked) \
             and organization.research_question != asked:
         raise ValueError('Linked run organization question differs from the run question')
     preparation_path = _saved(at_material(material_delivery.get('preparation_file'))
                               or (at_organization(organization.prepared_input_file) if organization else None))
-    preparation = json.loads(Path(preparation_path).read_text(encoding='utf-8')) if preparation_path else None
+    preparation = _linked_preparation(preparation_path)
     return LinkedRun(summary_path=path, summary=summary, organization_path=organization_path,
                      organization=organization, material_delivery=material_delivery,
                      execution_path=execution_path, execution=execution, preparation_path=preparation_path,

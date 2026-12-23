@@ -26,7 +26,7 @@ from local_material import (
     plan_status, python_expression_group, required_fields,
 )
 from run_records import error_record, same_json, write_text
-from stage_artifacts import OrganizationReport, check_execution, save_execution, save_organization, upgrade_organization
+from stage_artifacts import LegacyOrganizationReport, check_execution, save_execution, save_organization, upgrade_organization
 
 
 def _native_rows(call):
@@ -260,19 +260,28 @@ def verify_execution_preparation(preparation, execution):
 
 
 
-def native_material_delivery(preparation, prepared_path, execution_path=None):
-    """Deliver the complete saved source ledger, independent of model choices."""
+def material_delivery_metadata(run_id, execution_path, preparation_path, record_count):
+    """Delivery metadata of one (execution, preparation) pair: producer, pointers into the preparation, scope.
+    Layout 1.1 keeps no delivery copy -> Agent2MaterialReader builds its view's delivery with this."""
     return dict(
-        producer='python', source_run_id=preparation.source_run_id,
-        basic_records=basic_record_inventory(preparation),
-        basic_record_group_scopes={g.group_id:group_selection_scope(preparation,g) for g in preparation.groups},
-        preparation_file=str(Path(prepared_path).resolve()),
+        producer='python', source_run_id=run_id,
+        preparation_file=str(Path(preparation_path).resolve()),
         source_records_pointer='/source_records',
         source_context_pointer='/query_context',
         source_collections_pointer='/source_collections',
-        source_record_count=len(preparation.source_records),
+        source_record_count=record_count,
         execution_file=str(Path(execution_path).resolve()) if execution_path else None,
         scope='All saved Plan execution and authorized follow-up material; Organizer selections do not filter this delivery. Native subject, filter, background and collection states retain their recorded scope; no scientific acceptance is implied.')
+
+
+def native_material_delivery(preparation, prepared_path, execution_path=None):
+    """Deliver the complete saved source ledger, independent of model choices."""
+    metadata = material_delivery_metadata(preparation.source_run_id, execution_path, prepared_path,
+                                          len(preparation.source_records))
+    identity = {k: metadata.pop(k) for k in ('producer', 'source_run_id')}  # saved key order as before
+    return dict(identity, basic_records=basic_record_inventory(preparation),
+                basic_record_group_scopes={g.group_id:group_selection_scope(preparation,g) for g in preparation.groups},
+                **metadata)
 
 
 def organize_execution(execution, client, output_path, *, execution_path=None):
@@ -287,7 +296,7 @@ def organize_execution(execution, client, output_path, *, execution_path=None):
     output_path.parent.mkdir(parents=True, exist_ok=True)
     preparation = prepare_execution(execution)
     write_text(prepared_path, preparation.model_dump_json(indent=2))
-    report = {'schema_version': OrganizationReport.CURRENT, 'source_run_id': execution['run_id'], 'status': 'running',
+    report = {'schema_version': LegacyOrganizationReport.CURRENT, 'source_run_id': execution['run_id'], 'status': 'running',
               'source_execution_file': str(Path(execution_path).resolve()) if execution_path else None,
               'research_question': preparation.research_question,
               'prepared_input_file': str(prepared_path.resolve()),

@@ -13,7 +13,7 @@ from filter_assessment import filter_answer
 from nim_inference import stream_nim_completion
 from compact_error_diagnosis import diagnose_failure
 from run_records import error_record
-from stage_artifacts import RunSummary, load_organization, load_summary, save_summary
+from stage_artifacts import LegacyRunSummary, load_organization, load_summary, save_summary
 
 
 class HostedPlannerModel:
@@ -44,7 +44,7 @@ def _run_query(question, client, output_dir, *, acceptance_case=None,
     if any(output_dir.iterdir()):
         raise ValueError('Use an empty output directory to preserve previous run evidence')
     start = perf_counter()
-    summary = {'schema_version': RunSummary.CURRENT, 'question': question, 'status': 'running', 'stages': {},
+    summary = {'schema_version': LegacyRunSummary.CURRENT, 'question': question, 'status': 'running', 'stages': {},
                'output_dir': str(output_dir.resolve())}
     summary['run_id'] = run_id
     if research_clarification is not None:

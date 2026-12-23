@@ -5,13 +5,13 @@ from pathlib import Path
 
 from evidence_models import EvidencePreparation
 from evidence_selection import group_selection_scope
-from execution_organization import prepare_execution
+from execution_organization import material_delivery_metadata, prepare_execution
 from run_records import same_json
-from stage_artifacts import load_linked_run
+from stage_artifacts import RunManifest, load_linked_run
 from local_material import basic_record_inventory, plan_status
 
 
-# native_material_delivery metadata; other saved delivery fields are unverified and never forwarded.
+# material_delivery_metadata keys, kept from a legacy saved delivery; other saved fields are unverified, never forwarded.
 _DELIVERY_METADATA = ('producer', 'source_run_id', 'preparation_file', 'execution_file', 'source_records_pointer',
                       'source_context_pointer', 'source_collections_pointer', 'source_record_count', 'scope')
 # query_context keys Agent 2 reads (directly or via inventory / group scope / Plan status / identities).
@@ -68,8 +68,8 @@ class Agent2MaterialReader:
         self.group_scopes = {}
         self.plan_material_status = []
         prepared_path = run.preparation_path
-        if run.preparation is None:
-            return  # A source-only partial retains its entry and is not analysis-ready.
+        if prepared_path is None:
+            return  # Only a missing link is a source-only partial: it retains its entry and is not analysis-ready.
         if not self.execution:
             raise ValueError('Native preparation requires its saved source execution')
         saved = run.preparation  # load_linked_run's one read of the cited copy; checked below against the recompute
@@ -93,9 +93,12 @@ class Agent2MaterialReader:
         # Not the Organizer's saved copy: same function the writer uses, on the recomputed preparation.
         self.plan_material_status = plan_status(self.execution, self.preparation)
         self.records = {r.snapshot_id: r.model_dump(mode='json') for r in self.preparation.source_records}
-        self.delivery.update(source_run_id=self.run_id, preparation_file=str(Path(prepared_path).resolve()),
-                             execution_file=str(Path(execution_path).resolve()),
-                             source_record_count=len(self.records))
+        metadata = material_delivery_metadata(self.run_id, execution_path, prepared_path, len(self.records))
+        if isinstance(run.summary, RunManifest):  # layout 1.1 saves no delivery copy: metadata of the manifest's pair
+            self.delivery = metadata
+        else:  # legacy: saved producer, pointers (checked above) and scope kept; identity, paths and count recomputed
+            self.delivery.update({k: metadata[k] for k in
+                                  ('source_run_id', 'preparation_file', 'execution_file', 'source_record_count')})
 
     def select(self, *, disease_id=None, target_id=None, drug_id=None, source=None,
                study_id=None, snapshot_ids=None):

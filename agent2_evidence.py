@@ -1,6 +1,6 @@
 """Python native cards, textual positions and strict stage contracts for one Agent2."""
 from copy import deepcopy
-from typing import Annotated,Literal
+from typing import Annotated,ClassVar,Literal
 from pydantic import BaseModel,ConfigDict,Field,StrictInt
 from agent2_nim import digest
 
@@ -17,7 +17,29 @@ class TextFinding(StageModel):
     quotes: dict[str,str] = Field(min_length=1)
 
 
+class UnitDisposition(StageModel):
+    status: Literal['read','irrelevant','unprocessed']
+    account: str = Field(min_length=1)
+
+
+# Hosted extraction wire: one disposition per unit in one map -> grammar lists every batch unit exactly once.
+# Three disjoint maps cannot be made disjoint + complete by the hosted grammar (2026-12-24 live: every unit in accounts,
+# some again in irrelevant). decode() -> Extraction; validate_extraction still runs on it.
+# No class docstring: pydantic would send it to the model as the schema description.
+class ExtractionWire(StageModel):
+    dispositions: dict[str,UnitDisposition]
+    findings: list[TextFinding] = Field(default_factory=list)
+    absent: list[Annotated[str,Field(min_length=1)]] = Field(default_factory=list)
+
+    def decode(self):
+        groups={status:{} for status in ('read','irrelevant','unprocessed')}
+        for key,disposition in self.dispositions.items():groups[disposition.status][key]=disposition.account
+        return Extraction(accounts=groups['read'],findings=self.findings,absent=self.absent,
+                          irrelevant=groups['irrelevant'],unprocessed=groups['unprocessed'])
+
+
 class Extraction(StageModel):
+    hosted_wire: ClassVar[type[StageModel]]=ExtractionWire  # ClassVar -> not a field, plain schema bytes unchanged.
     accounts: dict[str,str]
     findings: list[TextFinding] = Field(default_factory=list)
     # Batch-level: what the read units do not contain for the question (no unit owns an absence -> not in accounts).

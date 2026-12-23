@@ -47,6 +47,13 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-24 Agent 2 hosted extraction dispositions wire
+
+- Failure: live hosted probe (Q6 batch 1, 60 units, `main` 93c18d0): valid JSON, all keys real unit IDs, but `validate_extraction` failed "dispositions must cover exactly this batch once": every unit in `accounts` and 11 again in `irrelevant`. Three disjoint maps cannot be made disjoint and complete by the hosted grammar.
+- Hosted extraction now replies as `agent2_evidence.ExtractionWire`: one `dispositions` object listing every batch unit ID as a required property (`additionalProperties: false`), value `{status: read | irrelevant | unprocessed, account}`; `findings` / `quotes` / `absent` unchanged. The hosted extract message shows this wire schema and describes `dispositions`. Python decodes it to `Extraction` (`ExtractionWire.decode`) before the unchanged `validate_extraction`; `parsed.json` keeps the decoded `Extraction`, `raw_result.json` the wire text. Capacity output example uses the wire shape in hosted mode.
+- Hosted contract `protocol` -> `hosted_batch_schema_strict_json_links_v2`: v1 hosted dirs are refused as incompatible. Ordinary request and contract bytes unchanged (frozen sha256 test). Synthesis wire unchanged: its "cited or `not_used` exactly once" rule spans claim links and is not the same disjoint-maps shape; still enforced by `validate_claims`.
+- Evidence: offline tests in `tests/test_agent2_complete_evidence.py` (wire requires every unit once under one status and admits no foreign key or three-map reply; decode maps statuses; hosted call saves decoded `Extraction` + raw wire text). No live call. Open: rerun the Q6 hosted probe (needs maintainer authorization). Docs: [Agent 2](docs/AGENT2_COMPLETE_EVIDENCE.md).
+
 ## 2026-12-24 Agent 2 hosted structured output (batch-keyed wire schema)
 
 - Failure: live Q6 extraction in `ordinary_json` dropped one `}` -> JSONDecodeError, run halted. Manually run probe (same request, hosted `response_format` with the plain `Extraction` schema, thinking on): schema-valid JSON in 594 s, but `validate_extraction` failed because finding `quotes` used invented keys instead of batch unit IDs.

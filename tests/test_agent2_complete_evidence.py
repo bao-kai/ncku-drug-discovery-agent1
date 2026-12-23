@@ -5,11 +5,12 @@ from types import SimpleNamespace
 import httpx2
 import pytest
 from openai import APIError
+from pydantic import ValidationError
 
 from agent2 import Agent2EvidenceWorkflow
 from agent2_material import Agent2MaterialReader
 from agent2_nim import NimAgent2Adapter,CapacityError
-from agent2_evidence import Extraction,Synthesis,native_card,validate_extraction
+from agent2_evidence import Extraction,ExtractionWire,Synthesis,native_card,validate_extraction
 from agent2_scope import citation_links
 from model_roles import HOSTED_JSON_SCHEMA,ORDINARY_JSON
 from test_agent2_material import material_run,persist_material_run
@@ -27,6 +28,18 @@ def claim_response(data,statement='Integrated source observations with limitatio
         evidence=[dict(link_id=key,applies_to=[0],role='comparison') for key in selected],limitations=['Limited source observation'])},summary_claims={'C1':True})
 
 
+MAPS={'read':'accounts','irrelevant':'irrelevant','unprocessed':'unprocessed'}
+
+
+def hosted_wire(response):
+    """Test-side encoder: Extraction-shaped reply -> hosted dispositions wire. A unit in two maps is a fixture bug."""
+    keys=[k for name in MAPS.values() for k in response.get(name,{})]
+    assert len(keys)==len(set(keys)),'not expressible on the hosted wire'
+    rest={k:v for k,v in response.items() if k not in MAPS.values()}
+    return dict(dispositions={k:dict(status=status,account=text) for status,name in MAPS.items()
+                              for k,text in response.get(name,{}).items()},**rest)
+
+
 class NIM:
     base_url='https://integrate.api.nvidia.com/v1/'
     max_retries=0
@@ -42,18 +55,21 @@ class NIM:
         data=json.loads(request['messages'][1]['content'])
         if 'text_units' in data:assert 'summary_claims' not in request['messages'][0]['content']
         if 'nodes' in data:assert 'accounts' not in request['messages'][0]['content']
+        hosted_extract='text_units' in data and self.mode==HOSTED_JSON_SCHEMA
+        if hosted_extract:assert 'dispositions' in request['messages'][0]['content'] and 'accounts' not in request['messages'][0]['content']
+        def wire(response):return hosted_wire(response) if hosted_extract and isinstance(response,dict) else response
         if self.respond:
             result=self.respond(data,self)
             if isinstance(result,Exception):return FakeStream([chunk('partial'),result])
             if isinstance(result,str):return FakeStream([chunk(result),chunk(finish='stop')])
-            if result is not None:return FakeStream([chunk(json.dumps(result)),chunk(finish='stop')])
+            if result is not None:return FakeStream([chunk(json.dumps(wire(result))),chunk(finish='stop')])
         if 'text_units' in data:
             response=dict(accounts={u['unit_id']:'Read source text; mechanical account, not scientific approval' for u in data['text_units']},
                 findings=[dict(subject=None,conditions=None,result='NEGATIVE' if 'NEGATIVE' in u['text'] else 'POSITIVE',
                     limitations='limited observation',quotes={u['unit_id']:u['text']}) for u in data['text_units']])
         else:
             response=claim_response(data,'NEGATIVE and POSITIVE observations retained' if 'NEGATIVE' in json.dumps(data['nodes']) else 'Integrated source observations')
-        return FakeStream([chunk(json.dumps(response)),chunk(finish='stop')])
+        return FakeStream([chunk(json.dumps(wire(response))),chunk(finish='stop')])
 
 
 def runner(client,bound=60000):return Agent2EvidenceWorkflow(NimAgent2Adapter(client,counter=len,bound=bound,output_mode=client.mode))
@@ -504,12 +520,13 @@ def test_a_dir_written_under_the_pre_absence_extraction_schema_is_refused_and_it
     old=_pre_absence_extraction();real=NimAgent2Adapter.request;out=tmp_path/'flow'
     with monkeypatch.context() as patch:
         patch.setattr(NimAgent2Adapter,'request',lambda self,stage,payload,schema:real(self,stage,payload,old if stage=='extract' else schema))
-        runner(NIM()).run(Agent2MaterialReader(material_run),out)
+        # Pre-absence dirs predate hosted mode -> ordinary only.
+        runner(NIM(mode=ORDINARY_JSON)).run(Agent2MaterialReader(material_run),out)
     saved=out/'run_001'/'report.json';data=json.loads(saved.read_text(encoding='utf-8'))
     for call in data['calls']:call.pop('absent',None)  # a real pre-absence report has no such key
     saved.write_text(json.dumps(data,ensure_ascii=False),encoding='utf-8')
     before={p.relative_to(out):p.read_bytes() for p in out.rglob('*') if p.is_file()}
-    client=NIM()
+    client=NIM(mode=ORDINARY_JSON)
     with pytest.raises(ValueError,match='incompatible'):runner(client).run(Agent2MaterialReader(material_run),out)
     assert not client.requests and {p.relative_to(out):p.read_bytes() for p in out.rglob('*') if p.is_file()}==before
     assert load_agent2_report(out/'run_001'/'report.json').status=='completed_selected_scope'
@@ -540,11 +557,9 @@ def test_hosted_wire_schema_lists_only_this_batch_ids_without_grammar_unsupporte
     from agent2_nim import wire_schema
     (_,units,_),(_,nodes,_)=_stage_payloads()
     extract=wire_schema('extract',units,Extraction)
-    for field in (*(extract['properties'][k] for k in ('accounts','irrelevant','unprocessed')),extract['$defs']['TextFinding']['properties']['quotes']):
-        # A foreign key (e.g. an invented quote label) is outside the grammar: listed IDs only, nothing else.
-        assert list(field['properties'])==['T1_0','T2_0'] and field['additionalProperties'] is False
-        assert 'invented_label' not in field['properties']
-    assert extract['$defs']['TextFinding']['properties']['quotes']['minProperties']==1
+    quotes=extract['$defs']['TextFinding']['properties']['quotes']
+    # A foreign key (e.g. an invented quote label) is outside the grammar: listed IDs only, nothing else.
+    assert list(quotes['properties'])==['T1_0','T2_0'] and quotes['additionalProperties'] is False and quotes['minProperties']==1
     synth=wire_schema('synthesize',nodes,Synthesis)
     for name in ('UnusedBatch','ResearchNeed'):
         field=synth['$defs'][name]['properties']['references']
@@ -557,6 +572,53 @@ def test_hosted_wire_schema_lists_only_this_batch_ids_without_grammar_unsupporte
     assert '"propertyNames"' not in text and '"not"' not in text
     # Plain schema unchanged: local validation still owns every rule.
     assert Extraction.model_json_schema()['properties']['accounts']['additionalProperties']=={'type':'string'}
+
+
+def test_hosted_extraction_wire_requires_every_unit_once_under_one_status():
+    from agent2_nim import wire_schema
+    (_,units,_),_=_stage_payloads()
+    extract=wire_schema('extract',units,Extraction)
+    # Three maps are off the wire: a unit listed in accounts and again in irrelevant is not a valid instance.
+    assert not {'accounts','irrelevant','unprocessed'}&set(extract['properties']) and extract['additionalProperties'] is False
+    assert extract['required']==['dispositions']
+    dispositions=extract['properties']['dispositions']
+    # Every batch unit a required property, nothing else allowed -> each unit exactly once, no foreign or missing key.
+    assert list(dispositions['properties'])==dispositions['required']==['T1_0','T2_0']
+    assert dispositions['additionalProperties'] is False and 'UNKNOWN' not in dispositions['properties']
+    assert all(v=={'$ref':'#/$defs/UnitDisposition'} for v in dispositions['properties'].values())
+    # One status per unit: a unit cannot be read and irrelevant at once.
+    value=extract['$defs']['UnitDisposition']
+    assert value['properties']['status']['enum']==['read','irrelevant','unprocessed'] and value['properties']['status']['type']=='string'
+    assert value['required']==['status','account'] and value['properties']['account']['minLength']==1 and value['additionalProperties'] is False
+    assert '"propertyNames"' not in json.dumps(extract) and '"not"' not in json.dumps(extract)
+
+
+def test_hosted_wire_decodes_statuses_into_the_three_extraction_maps():
+    wire=ExtractionWire.model_validate(dict(dispositions={'T1':dict(status='read',account='Read'),
+        'T2':dict(status='irrelevant',account='Unrelated'),'T3':dict(status='unprocessed',account='Not handled')},
+        findings=[dict(result='Observed',quotes={'T1':'Observation'})],absent=[ABSENT]))
+    decoded=wire.decode()
+    assert isinstance(decoded,Extraction) and decoded.accounts=={'T1':'Read'}
+    assert decoded.irrelevant=={'T2':'Unrelated'} and decoded.unprocessed=={'T3':'Not handled'}
+    assert decoded.absent==[ABSENT] and decoded.findings[0].quotes=={'T1':'Observation'}
+    with pytest.raises(ValidationError):ExtractionWire.model_validate(dict(dispositions={'T1':dict(status='read',account=' ')}))
+    with pytest.raises(ValidationError):ExtractionWire.model_validate(dict(dispositions={'T1':dict(status='skipped',account='Read')}))
+
+
+def test_hosted_extract_call_saves_decoded_extraction_and_raw_wire_text(tmp_path):
+    payload={'text_units':[dict(unit_id=k,record_id='R000001',field_path='/abstractText',start=0,text='Observation') for k in ('T1_0','T2_0')]}
+    wire=dict(dispositions={'T1_0':dict(status='read',account='Read'),'T2_0':dict(status='irrelevant',account='Unrelated')},
+              findings=[dict(result='Observed',quotes={'T1_0':'Observation'})])
+    client=NIM(lambda data,_:json.dumps(wire));adapter=NimAgent2Adapter(client,counter=len)
+    parsed=adapter.complete('extract',payload,Extraction,tmp_path/'call')
+    assert parsed.accounts=={'T1_0':'Read'} and parsed.irrelevant=={'T2_0':'Unrelated'} and parsed.unprocessed=={}
+    assert json.loads((tmp_path/'call'/'parsed.json').read_text(encoding='utf8'))==parsed.model_dump(mode='json')
+    assert json.loads(json.loads((tmp_path/'call'/'raw_result.json').read_text(encoding='utf8'))['response_text'])==wire
+    assert validate_extraction(parsed,payload['text_units'])[0]['spans'][0]['quote']=='Observation'
+    assert adapter.contract['protocol']=='hosted_batch_schema_strict_json_links_v2'
+    # The three-map shape (live failure) is not the hosted reply shape: rejected before decoding.
+    old=dict(accounts={'T1_0':'Read','T2_0':'Read'},irrelevant={'T2_0':'Unrelated'})
+    with pytest.raises(ValidationError):NimAgent2Adapter(NIM(lambda data,_:json.dumps(old)),counter=len).complete('extract',payload,Extraction,tmp_path/'old')
 
 
 @pytest.mark.parametrize('stage,payload,schema',_stage_payloads())

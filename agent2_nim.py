@@ -34,16 +34,17 @@ class Agent2ModelError(RuntimeError):
         super().__init__('Agent2 model call did not produce a complete valid response')
 
 
-def _output_example(payload):
+def _output_example(payload,hosted=False):
     """Planning proxy only. Never sent to the model or substituted for its answer."""
     if 'text_units' in payload:
         # Reserve a complete quote and a short finding per unit. This scales
         # with both the number of fields and the length of long narrative text.
-        units=payload['text_units']
-        return dict(accounts={u['unit_id']:'Reviewed the supplied observation in its original context.' for u in units},
-            findings=[dict(subject='Reported study population',conditions='Study arm and endpoint',
-                result='Observed result under the reported conditions',limitations='Limited to the study population',
-                quotes={u['unit_id']:u['text']}) for u in units],irrelevant={},unprocessed={})
+        units=payload['text_units'];account='Reviewed the supplied observation in its original context.'
+        findings=[dict(subject='Reported study population',conditions='Study arm and endpoint',
+            result='Observed result under the reported conditions',limitations='Limited to the study population',
+            quotes={u['unit_id']:u['text']}) for u in units]
+        if hosted:return dict(dispositions={u['unit_id']:dict(status='read',account=account) for u in units},findings=findings)
+        return dict(accounts={u['unit_id']:account for u in units},findings=findings,irrelevant={},unprocessed={})
     if 'nodes' in payload:
         links=payload['citation_links'];claims={};unused=[]
         for i,(node_id,node) in enumerate(payload['nodes'].items()):
@@ -66,18 +67,26 @@ def _closed(field,keys):
     return dict(field,properties={key:deepcopy(value) for key in keys},additionalProperties=False)
 
 
+def hosted_model(schema):
+    """Shape of the hosted reply: the schema's `hosted_wire` (decoded back to `schema`), else `schema` itself."""
+    return getattr(schema,'hosted_wire',None) or schema
+
+
 def wire_schema(stage,payload,schema):
     """Hosted grammar view of `schema` for one request: ID-keyed objects list exactly this batch's IDs.
+
+    Extraction goes through its hosted wire: `dispositions` lists every unit as a required property -> each unit once,
+    no foreign key, no unit under two statuses (three disjoint maps cannot be closed that way).
 
     Hosted llguidance rejects propertyNames and not ("Unimplemented keys", organizer_wire) -> listed properties +
     additionalProperties false. Front guard only: validate_extraction / validate_claims still check every key, quote,
     coverage and citation rule. Left plain, model-chosen or wider than the payload: claim/readback keys, summary_claims
     (subset of own claim keys: not expressible without propertyNames), readback record_id (any record of the run).
     """
-    wire=schema.model_json_schema()
+    wire=hosted_model(schema).model_json_schema()
     if stage=='extract':
         units=[u['unit_id'] for u in payload.get('text_units',[])]
-        for name in ('accounts','irrelevant','unprocessed'):wire['properties'][name]=_closed(wire['properties'][name],units)
+        wire['properties']['dispositions']=dict(_closed(wire['properties']['dispositions'],units),required=units)
         quotes=wire['$defs']['TextFinding']['properties']
         quotes['quotes']=_closed(quotes['quotes'],units)
     elif stage=='synthesize':
@@ -114,15 +123,23 @@ class NimAgent2Adapter:
     @property
     def contract(self):
         # Ordinary contract bytes unchanged -> earlier ordinary_json dirs stay resumable.
-        protocol='ordinary_messages_strict_json_links_v3' if self.role.output_mode==ORDINARY_JSON else 'hosted_batch_schema_strict_json_links_v1'
+        protocol='ordinary_messages_strict_json_links_v3' if self.role.output_mode==ORDINARY_JSON else 'hosted_batch_schema_strict_json_links_v2'
         return dict(model=AGENT2.model,base_url=AGENT2.base_url,parameters=AGENT2.parameters(),
                     protocol=protocol,bound=self.bound,counter_basis=self.counter_basis,
                     model_role=self.role.record())
 
     def request(self,stage,payload,schema):
-        stage_instruction=(
+        hosted=self.role.output_mode==HOSTED_JSON_SCHEMA
+        shown=hosted_model(schema) if hosted else schema  # Message schema text = shape the reply takes.
+        coverage=(
+            'For extraction, dispositions has one entry per unit_id: status read for read material, irrelevant for read and judged '
+            'unrelated (account gives the reason even with no findings), or unprocessed for material not handled; account is a short '
+            'non-empty note. Do not label read-irrelevant material unprocessed. '
+        ) if shown is not schema else (
             'For extraction, cover every unit_id exactly once: accounts for read material, irrelevant for read and judged unrelated '
-            '(give a reason even with no findings), or unprocessed for material not handled. Do not label read-irrelevant material unprocessed. '
+            '(give a reason even with no findings), or unprocessed for material not handled. Do not label read-irrelevant material unprocessed. ')
+        stage_instruction=(
+            coverage+
             'Extraction quotes must be exact substrings of the supplied original text units. '
             'Every finding quotes the text it reports. What these units do not contain for the question goes in absent as short notes, '
             'never as a finding without quotes; absent describes only this batch and is not evidence. '
@@ -147,11 +164,11 @@ class NimAgent2Adapter:
             'Use only supplied lookup keys. '
             'Research needs remain proposed, not executed; any readback must name an available record/field/range. '
             'Return one JSON data instance matching the following schema, not its definition or Markdown.\n'
-            +json.dumps(schema.model_json_schema(),ensure_ascii=False,separators=(',',':')))
+            +json.dumps(shown.model_json_schema(),ensure_ascii=False,separators=(',',':')))
         request=dict(model=AGENT2.model,messages=[dict(role='system',content=instruction),
             dict(role='user',content=json.dumps(payload,ensure_ascii=False,separators=(',',':')))],
             **AGENT2.parameters())
-        if self.role.output_mode==HOSTED_JSON_SCHEMA:
+        if hosted:
             # Part of the request -> in request.json, the capacity count and the dir identity digests.
             request['response_format']=dict(type='json_schema',json_schema=dict(name='agent2_'+stage,schema=wire_schema(stage,payload,schema)))
         return request
@@ -159,7 +176,7 @@ class NimAgent2Adapter:
     def capacity(self,request):
         count=self.counter(json.dumps(request,ensure_ascii=False,separators=(',',':'))) if self.counter is not None else None
         reserve=request['max_tokens']
-        example=_output_example(json.loads(request['messages'][-1]['content']))
+        example=_output_example(json.loads(request['messages'][-1]['content']),hosted='response_format' in request)
         estimate=self.counter(json.dumps(example,ensure_ascii=False,separators=(',',':'))) if self.counter is not None and example is not None else None
         status='estimated_within_project_bound'
         if count is None or (example is not None and estimate is None):
@@ -198,7 +215,9 @@ class NimAgent2Adapter:
         save(directory/'raw_result.json',result)  # Carries the sent response_format, as on the organizer path.
         if result['status']!='response_received' or result.get('finish_reason')!='stop':
             raise Agent2ModelError(result)
-        parsed=schema.model_validate(parse_json_object(result['response_text']))
+        model=hosted_model(schema) if self.role.output_mode==HOSTED_JSON_SCHEMA else schema
+        parsed=model.model_validate(parse_json_object(result['response_text']))
+        if model is not schema:parsed=parsed.decode()  # Wire reply -> stage model; raw_result keeps the wire text.
         save(directory/'parsed.json',parsed.model_dump(mode='json'))
         return parsed
 

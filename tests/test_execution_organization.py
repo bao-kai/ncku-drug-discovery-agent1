@@ -178,3 +178,80 @@ def test_preparation_bytes_do_not_depend_on_the_hash_seed():
                               env={**os.environ, 'PYTHONHASHSEED': str(seed)}).stdout for seed in range(4)}
     assert len(outputs) == 1
     assert b'"model_inputs"' in outputs.pop()
+
+
+# --- Layout 1.1: organize_execution(run, client) through run_layout.RunDirectory ---
+
+def layout_run(e, directory):
+    """Layout 1.1 run as run_query leaves it before organizing: sealed base execution, source-only pair committed."""
+    from run_layout import RunDirectory
+    run = RunDirectory.create(directory)
+    start = dict(schema_version='1.1', run_id=e['run_id'], question=e['manifest']['original_question'],
+                 status='running', elapsed_seconds=0.0, stages={}, files={}, material=None, working={})
+    run.commit(start)
+    run.seal('execution.json', json.dumps(e))
+    run.commit(dict(start, files=dict(execution='execution.json'),
+                    material=dict(execution='execution.json', preparation=None)))
+    return run
+
+
+def test_layout_1_1_attempt_commits_bare_named_family_and_loads_for_agent2(monkeypatch, tmp_path):
+    from agent2_material import Agent2MaterialReader
+    from run_layout import MANIFEST
+    from stage_artifacts import OrganizationReport, load_linked_run
+    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', fake_stream)
+    e = execution()
+    run = layout_run(e, tmp_path / 'run')
+    report = bridge.organize_execution(run, object())
+    assert report['schema_version'] == '1.1' and 'material_delivery' not in report
+    assert (report['prepared_input_file'], report['source_execution_file']) == ('organization.1.preparation.json',
+                                                                                'execution.json')
+    manifest = run.manifest
+    assert manifest.status == report['status'] == 'references_validated'
+    assert manifest.files.organization == 'organization.1.json' and manifest.working.organization is None
+    assert manifest.material.model_dump() == dict(execution='execution.json',
+                                                  preparation='organization.1.preparation.json')
+    assert (manifest.stages.organization.attempt, manifest.stages.organization.groups) == (1, 4)
+    saved = OrganizationReport.model_validate(json.loads((run.directory / 'organization.1.json').read_text('utf-8')))
+    assert saved.document() == report
+    linked = load_linked_run(run.directory / MANIFEST)
+    assert Path(linked.preparation_path) == run.directory / 'organization.1.preparation.json'
+    reader = Agent2MaterialReader(run.directory / MANIFEST)
+    assert len(reader.records) == len(bridge.prepare_execution(e).source_records)
+    assert sorted(p.name for p in run.directory.iterdir()) == [
+        'execution.json', 'organization.1.json', 'organization.1.preparation.json', 'summary.json']
+
+
+def test_layout_1_1_reorganize_switches_pair_at_attempt_end_and_never_rewrites_attempt_1(monkeypatch, tmp_path):
+    """Q4 b: a run with a committed preparation keeps it while attempt 2 runs; attempt 2's pair is committed at its
+    end. Attempt 1's files stay byte-identical (write-once)."""
+    from run_layout import RunDirectory
+    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', fake_stream)
+    run = layout_run(execution(), tmp_path / 'run')
+    bridge.organize_execution(run, object())
+    first = {p.name: p.read_bytes() for p in run.directory.iterdir() if p.name.startswith('organization.1')}
+    seen = []  # pair on disk while attempt 2 organizes each of its 4 groups
+    def stream(client, role, messages, response_schema=None):
+        seen.append(RunDirectory.open(run.directory).manifest.material.preparation)
+        return fake_stream(client, role, messages, response_schema)
+    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', stream)
+    again = RunDirectory.open(run.directory)
+    report = bridge.organize_execution(again, object())
+    assert seen == ['organization.1.preparation.json'] * 4
+    assert report['prepared_input_file'] == 'organization.2.preparation.json'
+    manifest = again.manifest
+    assert manifest.material.preparation == 'organization.2.preparation.json'
+    assert (manifest.files.organization, manifest.stages.organization.attempt) == ('organization.2.json', 2)
+    assert {p.name: p.read_bytes() for p in run.directory.iterdir() if p.name.startswith('organization.1')} == first
+
+
+def test_layout_1_1_refuses_legacy_arguments_and_foreign_base_execution(tmp_path):
+    e = execution()
+    run = layout_run(e, tmp_path / 'run')
+    with pytest.raises(TypeError, match='names its own files'):
+        bridge.organize_execution(run, object(), tmp_path / 'organization.json')
+    foreign = layout_run(dict(deepcopy(e), run_id='other'), tmp_path / 'foreign')
+    (foreign.directory / 'execution.json').unlink()
+    (foreign.directory / 'execution.json').write_text(json.dumps(e), encoding='utf-8')
+    with pytest.raises(ValueError, match='different run'):
+        bridge.organize_execution(foreign, object())

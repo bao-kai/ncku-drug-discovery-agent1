@@ -182,3 +182,19 @@ def test_successful_empty_lookup_and_unavailable_are_not_unqueried():
     assert plan_status(e,prepare_execution(e))[0]['state']=='empty_result'
     e['calls'][0]['status']='unavailable'
     assert plan_status(e,prepare_execution(e))[0]['state']=='unavailable'
+
+
+def test_gap_availability_reads_a_bare_supplement_link_in_the_run_directory(tmp_path,monkeypatch):
+    """Layout 1.1 links are names relative to the run directory, never to the process cwd."""
+    from local_material import gap_availability_report
+    e=expression_execution();p=prepare_execution(e);g=next(g for g in p.groups if required_fields(p,g))
+    delta=p.model_copy(deep=True);delta.groups=[g.model_copy(update=dict(group_id='supplement'))]
+    (tmp_path/'run').mkdir();(tmp_path/'run'/'organization.1.supplement.1.preparation.json').write_text(
+        delta.model_dump_json(),encoding='utf-8')
+    report={'plan_material_status':plan_status(e,p),'groups':[],'supplements':[dict(group_id='supplement',
+        prepared_input_file='organization.1.supplement.1.preparation.json',
+        result={'structured_output':{'review_flags':[{'missing_material':'x'}]}})]}
+    monkeypatch.chdir(tmp_path)  # a cwd-relative read would miss the file
+    assert gap_availability_report(p,report)[0]['packet_field_availability']==[]
+    rows=gap_availability_report(p,report,tmp_path/'run')
+    assert rows[0]['packet_field_availability']==required_fields(delta,delta.groups[0])!=[]

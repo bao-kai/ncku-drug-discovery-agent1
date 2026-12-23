@@ -147,3 +147,13 @@ def test_present_truncated_collection_scope_flag_kept_without_cache_reorganizati
     assert not already_assessed_filter_input(assessed,changed)
     changed=deepcopy(decision);changed['original_flag']['followup_request_id']='explicit-material-request'
     assert not already_assessed_filter_input(assessed,changed)
+
+
+def test_layout_1_1_attempt_seals_its_answer_with_a_run_relative_execution_link(monkeypatch,tmp_path):
+    from test_execution_organization import layout_run
+    e=source_execution(monkeypatch);run=layout_run(e,tmp_path/'run')
+    monkeypatch.setattr(evidence_organizer,'stream_nim_completion',empty_model)
+    report=organize_execution(run,object())
+    assert report['assessed_filters'] and run.manifest.files.answer=='organization.1.answer.md'
+    text=(run.directory/'organization.1.answer.md').read_text(encoding='utf-8')
+    assert text==filter_answer(e,report,'execution.json') and '](execution.json)' in text

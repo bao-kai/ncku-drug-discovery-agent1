@@ -5,6 +5,7 @@ from copy import deepcopy
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
+from time import perf_counter
 from uuid import NAMESPACE_URL, uuid5
 
 from evidence_models import (
@@ -19,14 +20,17 @@ from automatic_followup import (
     followup_catalog, execute_followups, matching_records, planned_candidates, validate_organization_run,
 )
 from execution_coverage import coverage_index, collection_contract_recorded, native_pages, paged_collections, reconcile_gap
-from filter_assessment import already_assessed_filter_input, assessed_filters, group_assessed_result
+from filter_assessment import already_assessed_filter_input, assessed_filters, filter_answer, group_assessed_result
 from human_entity_context import HumanConfirmedEntityContext, HumanResearchClarification
 from local_material import (
     basic_record_inventory, gap_availability_report, local_enabled, plan_followup_report, plan_gap_followup,
     plan_status, python_expression_group, required_fields,
 )
+from run_layout import RunDirectory
 from run_records import error_record, same_json, write_text
-from stage_artifacts import LegacyOrganizationReport, check_execution, save_execution, save_organization, upgrade_organization
+from stage_artifacts import (LegacyOrganizationReport, OrganizationReport, check_execution, execution_text,
+                             load_execution, load_organization_attempt, organization_text, save_execution,
+                             save_organization, sealed_run_file, upgrade_organization)
 
 
 def _native_rows(call):
@@ -328,59 +332,263 @@ def native_material_delivery(preparation, prepared_path, execution_path=None):
                 **metadata)
 
 
-def organize_execution(execution, client, output_path, *, execution_path=None):
-    """Prepare, organize all material groups once each, verify and save progress."""
-    output_path = Path(output_path)
-    prepared_path = output_path.with_suffix('.preparation.json')
-    output_files = {output_path.resolve(), prepared_path.resolve(),
-                    output_path.with_suffix('.followup.execution.json').resolve(),
-                    output_path.with_suffix('.followup.preparation.json').resolve()}
-    if execution_path and Path(execution_path).resolve() in output_files:
-        raise ValueError('Organization outputs must not overwrite the source execution')
-    output_path.parent.mkdir(parents=True, exist_ok=True)
+class _LegacyFiles:
+    """Legacy in-place layout beside output_path: bare-file organize (organize-evidence --execution, execute-plan
+    --organize; Q2 b), run_query until it writes layout 1.1, retries of legacy runs. Absolute links; the report carries
+    the material_delivery copy the legacy pair rule reads. Write order pinned by tests/test_interrupt_matrix."""
+    schema_version = LegacyOrganizationReport.CURRENT
+    directory = None  # links absolute (or as a legacy writer recorded them)
+
+    def __init__(self, output_path, execution_path=None):
+        self.output_path, self.base_execution = Path(output_path), execution_path
+
+    def source_execution(self):
+        return str(Path(self.base_execution).resolve()) if self.base_execution else None
+
+    def write_preparation(self, suffix, preparation):
+        path = self.output_path.with_suffix(suffix)
+        write_text(path, preparation.model_dump_json(indent=2))
+        return str(path.resolve())
+
+    def write_execution(self, suffix, execution):
+        path = self.output_path.with_suffix(suffix)
+        save_execution(execution, path)
+        return str(path.resolve())
+
+    def pair(self, report, execution_link, preparation_link, preparation):
+        report['material_delivery'] = native_material_delivery(preparation, preparation_link, execution_link)
+
+    def followup_execution(self, report, link):
+        if report.get('material_delivery'):  # delivery names the new execution before its preparation exists
+            report['material_delivery']['execution_file'] = link
+
+    def begin_followup(self, report):
+        upgrade_organization(report)  # a retry on a pre-1.0 checkpoint: current if it validates, else stays legacy
+
+    def save(self, report):
+        save_organization(report, self.output_path)
+
+    def final_preparation(self, report):
+        return EvidencePreparation.model_validate_json(
+            Path(report['material_delivery']['preparation_file']).read_text(encoding='utf-8'))
+
+    def finish(self, execution, report):
+        pass  # run_query writes summary and answer
+
+
+class _RunAttempt:
+    """Organizer attempt r of a layout 1.1 run: family `organization.<r>*`; preparations, follow-up execution and
+    answer sealed; `organization.<r>.json` checkpointed (named working) until the final commit seals it. Links bare
+    names. Pair switch (Q4 b): a run with no committed preparation commits each pair as written (initial run); else the
+    pair switches at the attempt's end -- final commit, or a caught error -> a hard stop leaves the previous pair."""
+    schema_version = OrganizationReport.CURRENT
+
+    def __init__(self, run, execution):
+        manifest = run.manifest
+        self.run, self.base_execution, self.attempt = run, execution, run.next_attempt()
+        self.name = f'organization.{self.attempt}.json'
+        self.per_phase = manifest.material is None or manifest.material.preparation is None
+        self.pending = None  # (execution, preparation name, preparation or None = read from the run) of this attempt
+        self.report, self.due, self.started = None, True, perf_counter()  # due: attempt start commit at first save
+
+    @property
+    def directory(self):
+        return self.run.directory
+
+    def source_execution(self):
+        return self.base_execution
+
+    def _family(self, suffix):
+        return f'organization.{self.attempt}{suffix}'
+
+    def write_preparation(self, suffix, preparation):
+        name = self._family(suffix)
+        self.run.seal(name, preparation.model_dump_json(indent=2))
+        return name
+
+    def write_execution(self, suffix, execution):
+        name = self._family(suffix)
+        self.run.seal(name, execution_text(execution))
+        return name
+
+    def pair(self, report, execution, preparation_name, preparation):
+        self.pending, self.report = (execution, preparation_name, preparation), report
+        self.due = self.due or self.per_phase
+
+    def followup_execution(self, report, link):
+        pass  # the pair switches only with its preparation
+
+    def begin_followup(self, report):
+        pass
+
+    def save(self, report):
+        self.report = report
+        self.run.ckpt(self.name, organization_text(report))
+        if self.due:
+            self._commit(material=self.per_phase)
+
+    def final_preparation(self, report):
+        _, name, preparation = self.pending
+        if preparation is not None:
+            return preparation
+        return EvidencePreparation.model_validate_json(self.run.path(name).read_text(encoding='utf-8'))
+
+    def finish(self, execution, report):
+        answer = None
+        if report.get('assessed_filters'):
+            answer = self._family('.answer.md')
+            self.run.seal(answer, filter_answer(execution, report, self.base_execution))
+        self._commit(material=True, final=True, answer=answer)
+
+    def _commit(self, *, material, final=False, answer=None):
+        document, report = self.run.manifest.document(), self.report
+        stage = dict(status=report['status'], attempt=self.attempt, groups=len(report['groups']))
+        if final:
+            stage['elapsed_seconds'] = round(perf_counter() - self.started, 3)
+        if report.get('followup', {}).get('status'):
+            stage['followup_status'] = report['followup']['status']
+        document['stages']['organization'] = stage
+        if material and self.pending is not None:
+            document['material'] = dict(execution=self.pending[0], preparation=self.pending[1])
+        if final:
+            document['working'].pop('organization', None)
+            document['files'].pop('answer', None)
+            document['files'].update(organization=self.name, **({'answer': answer} if answer else {}))
+            document['status'] = report['status']
+        else:
+            document['working']['organization'] = self.name
+            document['status'] = 'running'
+        self.run.commit(document)
+        self.due = False
+
+    def run_attempt(self, step):
+        """step(); a caught error first commits this attempt's latest complete pair (Q4 b), then propagates."""
+        try:
+            return step()
+        except Exception as exc:
+            committed = self.run.manifest.material
+            pair = None if self.pending is None else dict(execution=self.pending[0], preparation=self.pending[1])
+            if pair is not None and (committed is None or committed.model_dump() != pair):
+                try:
+                    self._commit(material=True)
+                except Exception as commit_error:
+                    exc.add_note(f'Committing the attempt pair after this error failed too: {commit_error!r}')
+            raise
+
+
+def _organize(execution, client, store, followup):
+    """One organizer pass over every prepared group, then the bounded follow-up; persistence by `store`."""
     preparation = prepare_execution(execution)
-    write_text(prepared_path, preparation.model_dump_json(indent=2))
-    report = {'schema_version': LegacyOrganizationReport.CURRENT, 'source_run_id': execution['run_id'], 'status': 'running',
-              'source_execution_file': str(Path(execution_path).resolve()) if execution_path else None,
+    prepared = store.write_preparation('.preparation.json', preparation)
+    report = {'schema_version': store.schema_version, 'source_run_id': execution['run_id'], 'status': 'running',
+              'source_execution_file': store.source_execution(),
               'research_question': preparation.research_question,
-              'prepared_input_file': str(prepared_path.resolve()),
+              'prepared_input_file': prepared,
               'source_integrity': verify_execution_preparation(preparation, execution),
               'execution_status': execution['status'], 'groups': [],
               'source_collections': preparation.source_collections,
               'execution_calls': preparation.query_context['execution_calls'],
               'execution_coverage': preparation.query_context['execution_coverage'],
               'limitations': preparation.limitations}
-    report['material_delivery']=native_material_delivery(preparation,prepared_path,execution_path)
+    store.pair(report, store.base_execution, prepared, preparation)
     report['target_selection_results']=deepcopy(preparation.query_context.get('executed_filters',[]))
     report['target_identity_inventory']=deepcopy(execution.get('uniprot_targets',[]))
     report['assessed_filters']=deepcopy(preparation.query_context.get('assessed_filters',[]))
     report['plan_material_status']=plan_status(execution,preparation)
     report['material_requirements']={g.group_id:required_fields(preparation,g) for g in preparation.groups}
-    def save():
-        save_organization(report, output_path)
-    save()
+    store.save(report)
     for group in preparation.groups:
         result = run_prepared_group(preparation, group.group_id, client)
         verification = verify_evidence_result(preparation, result)
         report['groups'].append({'group_id': group.group_id, 'result': result, 'verification': verification})
-        save()
+        store.save(report)
     all_valid = all(g['result']['status'] == 'references_validated' and g['verification']['status'] != 'failed'
                     for g in report['groups'])
     report['status'] = ('no_material' if not report['groups'] else
                         'references_validated' if all_valid and execution['status'] == 'completed' else 'incomplete')
-    save()  # Persist the first accepted/failed pass before any supplemental work.
-    report = finish_followup(execution, report, client, output_path)
-    final_preparation = EvidencePreparation.model_validate_json(
-        Path(report['material_delivery']['preparation_file']).read_text(encoding='utf-8'))
-    report['gap_availability'] = gap_availability_report(final_preparation, report)
-    save()
+    store.save(report)  # Persist the first accepted/failed pass before any supplemental work.
+    return _complete(execution, followup(report), store)
+
+
+def _complete(execution, report, store):
+    report['gap_availability'] = gap_availability_report(store.final_preparation(report), report, store.directory)
+    store.save(report)
+    store.finish(execution, report)
     return report
 
 
+def organize_execution(source, client, output_path=None, *, execution_path=None):
+    """Prepare, organize all material groups once each, verify and save progress.
+
+    organize_execution(run, client): layout 1.1 run (run_layout.RunDirectory) -> new attempt on the manifest's base
+    execution. organize_execution(execution, client, output_path, execution_path=...): legacy files beside output_path
+    (bare-file commands, Q2 b)."""
+    if isinstance(source, RunDirectory):
+        if output_path is not None or execution_path is not None:
+            raise TypeError('A layout 1.1 run names its own files: organize_execution(run, client)')
+        execution, name = _base_execution(source)
+        store = _RunAttempt(source, name)
+        return store.run_attempt(lambda: _organize(
+            execution, client, store, lambda report: _finish_followup(execution, report, client, store)))
+    if output_path is None:
+        raise TypeError('organize_execution(execution, client, output_path): output path required')
+    execution, output_path = source, Path(output_path)
+    output_files = {output_path.resolve()} | {output_path.with_suffix(s).resolve() for s in
+                    ('.preparation.json', '.followup.execution.json', '.followup.preparation.json')}
+    if execution_path and Path(execution_path).resolve() in output_files:
+        raise ValueError('Organization outputs must not overwrite the source execution')
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    return _organize(execution, client, _LegacyFiles(output_path, execution_path),
+                     lambda report: finish_followup(execution, report, client, output_path))
+
+
+def _base_execution(run):
+    manifest = run.manifest
+    if manifest is None or manifest.files.execution is None:
+        raise ValueError(f'{run.directory}: run manifest names no base execution to organize')
+    execution = load_execution(run.path(manifest.files.execution)).document()
+    if execution['run_id'] != manifest.run_id:
+        raise ValueError('Run base execution belongs to a different run')
+    return execution, manifest.files.execution
+
+
+# First-pass report keys: what a resumed attempt copies from the interrupted one (finish_followup rewrites the rest).
+_FOLLOWUP_KEYS = frozenset({'initial_coverage_decisions', 'followup', 'supplements', 'planned_material_gaps',
+                            'gap_availability', 'resumed_from'})
+
+
+def resume_organization(run, client):
+    """Layout 1.1 follow-up retry: the committed working attempt p whose first pass completed is continued by a new
+    attempt r = p's first-pass report + resumed_from p, then the follow-up part; p is never written again. The pair
+    stays the committed one until r ends (Q4 b). An attempt whose first pass did not finish -> re-organize."""
+    manifest = run.manifest
+    working = manifest.working.organization if manifest is not None else None
+    if working is None or not sealed_run_file(run.path(working)):
+        raise ValueError(f'{run.directory}: no organizer attempt to resume; re-organize with organize_execution(run, '
+                         'client)')
+    previous = load_organization_attempt(run.path(working))
+    if previous.status == 'running':
+        raise ValueError(f'{working}: first pass incomplete, nothing to resume; re-organize with '
+                         'organize_execution(run, client)')
+    execution, name = _base_execution(run)
+    store = _RunAttempt(run, name)
+    report = {k: v for k, v in previous.document().items() if k not in _FOLLOWUP_KEYS}
+    report['resumed_from'] = working
+    store.pending = (name, report['prepared_input_file'], None)
+    store.save(report)  # org.r + attempt start commit (working.organization = org.r)
+    return store.run_attempt(lambda: _complete(execution, _finish_followup(execution, report, client, store), store))
+
+
 def finish_followup(execution, report, client, output_path):
+    """Legacy layout: one bounded follow-up pass on the report saved at output_path (also the retry API of legacy
+    runs)."""
+    return _finish_followup(execution, report, client, _LegacyFiles(output_path))
+
+
+def _finish_followup(execution, report, client, store):
     """One bounded pass; append verified new-material packets, never replace groups."""
     validate_organization_run(execution, report)
-    upgrade_organization(report)  # a retry on a pre-1.0 checkpoint: current if it validates, else stays legacy
+    store.begin_followup(report)
     if report.get('followup', {}).get('status') == 'one_round_finished':
         return report
     original_preparation = prepare_execution(execution)
@@ -426,12 +634,10 @@ def finish_followup(execution, report, client, output_path):
     if not requests or all(r['status']=='not_required' for r in requests):
         report['followup']['status'] = 'not_needed' if report['status'] == 'references_validated' else 'not_determined'
         return report
-    augmented_path = Path(output_path).with_suffix('.followup.execution.json')
-    save_execution(augmented, augmented_path)
-    report['followup']['execution_file'] = str(augmented_path.resolve())
-    if report.get('material_delivery'):
-        report['material_delivery']['execution_file']=str(augmented_path.resolve())
-    save_organization(report, output_path)
+    augmented_link = store.write_execution('.followup.execution.json', augmented)
+    report['followup']['execution_file'] = augmented_link
+    store.followup_execution(report, augmented_link)
+    store.save(report)
     preparation = prepare_execution(augmented)
     report['followup']['source_integrity'] = verify_execution_preparation(preparation, augmented)
     # Each supplement has its own catalog and saved preparation. E1 in a new
@@ -454,17 +660,15 @@ def finish_followup(execution, report, client, output_path):
                 packet = packets.setdefault(key, dict(native=native, ids=selected, origin_flags=[]))
                 if origin not in packet['origin_flags']:
                     packet['origin_flags'].append(deepcopy(origin))
-    final_path = Path(output_path).with_suffix('.followup.preparation.json')
-    write_text(final_path, preparation.model_dump_json(indent=2))
-    report['followup']['prepared_input_file'] = str(final_path.resolve())
-    report['material_delivery']=native_material_delivery(preparation,final_path,augmented_path)
+    final_link = store.write_preparation('.followup.preparation.json', preparation)
+    report['followup']['prepared_input_file'] = final_link
+    store.pair(report, augmented_link, final_link, preparation)
     # The complete source ledger is deliverable even if supplemental organization fails.
-    save_organization(report, output_path)
+    store.save(report)
     original_results = {g['group_id']: g for g in report['groups']}
     for number, packet in enumerate(packets.values(), 1):
         delta = _supplement_preparation(preparation, augmented, packet, original_results)
-        path = Path(output_path).with_suffix(f'.supplement.{number}.preparation.json')
-        write_text(path, delta.model_dump_json(indent=2))
+        delta_link = store.write_preparation(f'.supplement.{number}.preparation.json', delta)
         group_id = delta.groups[0].group_id
         try:
             result = run_prepared_group(delta, group_id, client)
@@ -474,7 +678,7 @@ def finish_followup(execution, report, client, output_path):
                           status='supplement_error', error=error_record(exc))
             verification = dict(status='failed', automated_checks=[])
         supplement = dict(group_id=group_id, origin_flags=packet['origin_flags'],
-                          prepared_input_file=str(path.resolve()), result=result,
+                          prepared_input_file=delta_link, result=result,
                           material_requirements=required_fields(delta,delta.groups[0]),
                           verification=verification, gap_resolution='not_assessed',
                           comparison_with_original='not_assessed')
@@ -483,7 +687,7 @@ def finish_followup(execution, report, client, output_path):
             report['supplements'].append(supplement)
         else:
             report['followup']['failed_supplements'].append(supplement)
-        save_organization(report, output_path)
+        store.save(report)
     report['followup']['status'] = 'one_round_finished'
     report['followup']['remaining_flags'] = [
         {'group_id': g['group_id'], 'flag_index': i, 'flag': flag,

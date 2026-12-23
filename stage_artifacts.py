@@ -381,6 +381,20 @@ class OrganizationReport(_Artifact):
         return self
 
 
+def load_organization_attempt(path) -> OrganizationReport:
+    return _load(OrganizationReport, path)
+
+
+def organization_text(document) -> str:
+    """JSON text of a layout 1.1 organization report, checked as current (RunDirectory seal / ckpt input)."""
+    return _encoded(OrganizationReport, document, 'organization report')[1]
+
+
+def execution_text(document) -> str:
+    """JSON text of an execution report, checked as current; same bytes save_execution writes."""
+    return _encoded(ExecutionReport, document, 'execution report')[1]
+
+
 # --- Run summary: agent1_workflow._run_query, patched by run_query on error ---
 
 class PlannerStage(_Model):

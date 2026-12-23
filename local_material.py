@@ -418,11 +418,13 @@ def _plan_completion(execution,preparation,spec,source,state,calls,coverage):
         completion='met' if not reasons else 'not_met',completion_reasons=reasons)
 
 
-def gap_availability_report(preparation, report):
+def gap_availability_report(preparation, report, directory=None):
     """Label model gap prose; compare only explicit, identical Plan target scopes.
 
-    This is delivery metadata, never a semantic verdict or dispatch input.
+    This is delivery metadata, never a semantic verdict or dispatch input. directory: run directory the report's links
+    are relative to (layout 1.1 bare names); None = links as the legacy writer recorded them.
     """
+    at_run=lambda link:Path(link) if directory is None else Path(directory)/link
     specs={s['step_id']:s for s in preparation.query_context.get('manifest',{}).get('plan_steps',[])}
     targets={e['entity_ref']:e for e in preparation.query_context.get('manifest',{}).get('entities',[]) if e['entity_type']=='target'}
     calls={c['call_id']:c for c in preparation.query_context.get('execution_calls',[])}
@@ -447,7 +449,7 @@ def gap_availability_report(preparation, report):
         group=groups.get(entry['group_id'])
         if group is None and entry.get('prepared_input_file'):
             try:
-                delta=EvidencePreparation.model_validate_json(Path(entry['prepared_input_file']).read_text('utf-8'))
+                delta=EvidencePreparation.model_validate_json(at_run(entry['prepared_input_file']).read_text('utf-8'))
                 group=next((g for g in delta.groups if g.group_id==entry['group_id']),None)
             except (OSError,ValueError):
                 group=None

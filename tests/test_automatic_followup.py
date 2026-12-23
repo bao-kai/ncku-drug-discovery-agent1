@@ -251,3 +251,194 @@ def test_explicit_question_locator_dispatches_correct_tool(monkeypatch, identifi
     _, decisions = followup.execute_followups(e, report_request(e, candidate['request_id']))
     assert called == [args]
     assert decisions[0]['status'] == 'not_found'
+
+
+# --- Layout 1.1 attempts (organize_execution(run, client), resume_organization) ---
+
+class HardStop(BaseException):
+    """Process killed at a write: no except clause of the writer runs."""
+
+
+def _stop_at(monkeypatch, stop=None, after=False):
+    """Every run file write of the 1.1 writer (RunDirectory seal / ckpt, manifest commit) -> names list; HardStop at
+    write number `stop`, before its replace or after it."""
+    import run_layout
+    import stage_artifacts
+    from run_records import write_text as real
+    names = []
+    def write(path, text, encoding='utf-8'):
+        names.append(Path(path).name)
+        if len(names) == stop and not after:
+            raise HardStop
+        real(path, text, encoding)
+        if len(names) == stop and after:
+            raise HardStop
+    monkeypatch.setattr(run_layout, 'write_text', write)
+    monkeypatch.setattr(stage_artifacts, 'write_text', write)
+    return names
+
+
+def _manifest(run):
+    """Committed manifest on disk, attempt timing removed (differs per run)."""
+    document = json.loads((run.directory / 'summary.json').read_text(encoding='utf-8'))
+    document['stages'].get('organization', {}).pop('elapsed_seconds', None)
+    return document
+
+
+def _records(run):
+    from agent2_material import Agent2MaterialReader
+    return len(Agent2MaterialReader(run.directory / 'summary.json').records)
+
+
+def _followup_mocks(monkeypatch, lookup=publication):
+    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', organizer)
+    monkeypatch.setitem(followup.TOOLS, 'get_publication_by_pmid', lambda **kw: lookup(**kw))
+
+
+def _untimed(value):
+    """Without `generated_at` timestamps (organizer results, preparations): they differ per call."""
+    if isinstance(value, dict):
+        return {k: _untimed(v) for k, v in value.items() if k != 'generated_at'}
+    return [_untimed(v) for v in value] if isinstance(value, list) else value
+
+
+def _links_removed(report):
+    """Organizer report without layout-owned keys (version, delivery copy, file links) and timestamps."""
+    report = _untimed(report)
+    for key in ('schema_version', 'material_delivery', 'prepared_input_file', 'source_execution_file'):
+        report.pop(key, None)
+    for key in ('execution_file', 'prepared_input_file'):
+        report['followup'].pop(key, None)
+    for entry in report['supplements'] + report['followup']['failed_supplements']:
+        entry.pop('prepared_input_file')
+    return report
+
+
+def _content(path):
+    return _untimed(json.loads(Path(path).read_text(encoding='utf-8')))
+
+
+def test_layout_1_1_attempt_has_the_legacy_research_output(monkeypatch, tmp_path):
+    """Same organizer, follow-up and supplement results in both layouts; only links and the delivery copy differ."""
+    from test_execution_organization import layout_run
+    from interrupt_flows import _clock
+    _followup_mocks(monkeypatch)
+    monkeypatch.setattr(followup, 'datetime', _clock('fixed'))  # follow-up fetch time, else per-run
+    e = trial_execution()
+    legacy = bridge.organize_execution(e, object(), tmp_path / 'legacy' / 'organization.json')
+    run = layout_run(e, tmp_path / 'run')
+    report = bridge.organize_execution(run, object())
+    assert report['supplements'] and _links_removed(report) == _links_removed(legacy)
+    at_run = lambda name: run.directory / name
+    pairs = [(legacy['prepared_input_file'], at_run(report['prepared_input_file'])),
+             (legacy['followup']['execution_file'], at_run(report['followup']['execution_file'])),
+             (legacy['followup']['prepared_input_file'], at_run(report['followup']['prepared_input_file']))]
+    pairs += [(a['prepared_input_file'], at_run(b['prepared_input_file']))
+              for a, b in zip(legacy['supplements'], report['supplements'])]
+    assert all(_content(a) == _content(b) for a, b in pairs)
+    assert report['followup']['execution_file'] == 'organization.1.followup.execution.json'
+    assert report['supplements'][0]['prepared_input_file'] == 'organization.1.supplement.1.preparation.json'
+    manifest = run.manifest
+    assert manifest.material.model_dump() == dict(execution='organization.1.followup.execution.json',
+                                                  preparation='organization.1.followup.preparation.json')
+    assert manifest.stages.organization.followup_status == 'one_round_finished'
+    assert _records(run) == 2  # base call record + PMID 456
+
+
+@pytest.mark.parametrize('flow', ['initial', 'reorganize'])
+def test_layout_1_1_hard_stop_at_any_write_leaves_a_committed_manifest(monkeypatch, tmp_path, flow):
+    """Unit-level hard-stop check (S3 runs the full property): at every write, before or after its replace, summary.json
+    is the last commit that completed and Agent 2 loads it. initial: pair P -> B -> F in order; reorganize (Q4 b):
+    attempt 1's pair until attempt 2's final commit."""
+    from run_layout import RunDirectory
+    from test_execution_organization import layout_run
+    _followup_mocks(monkeypatch)
+    e = trial_execution()
+    def start(directory):
+        run = layout_run(e, directory)
+        if flow == 'reorganize':
+            bridge.organize_execution(run, object())
+        return RunDirectory.open(directory)
+    reference = start(tmp_path / 'reference')
+    committed = [_manifest(reference)]
+    names = _stop_at(monkeypatch)
+    real_commit = RunDirectory.commit
+    def commit(self, document):
+        result = real_commit(self, document)
+        committed.append((len(names), _manifest(self)))
+        return result
+    monkeypatch.setattr(RunDirectory, 'commit', commit)
+    bridge.organize_execution(reference, object())
+    monkeypatch.setattr(RunDirectory, 'commit', real_commit)
+    initial, commits = committed[0], committed[1:]
+    assert len(commits) == (3 if flow == 'initial' else 2)  # per-phase pairs only without a committed preparation
+    classes = []
+    for stop in range(1, len(names) + 1):
+        for after in (False, True):
+            _stop_at(monkeypatch)  # count-only while the run is set up
+            run = start(tmp_path / f'{stop}-{after}')
+            _stop_at(monkeypatch, stop, after)
+            with pytest.raises(HardStop):
+                bridge.organize_execution(run, object())
+            done = [m for at, m in commits if at < stop or (after and at == stop)]
+            assert _manifest(run) == (done[-1] if done else initial), (stop, after, names[stop - 1])
+            classes.append(_records(run) if run.manifest.material.preparation else 0)
+    if flow == 'initial':
+        assert classes == sorted(classes) and set(classes) == {0, 1, 2}
+    else:
+        assert set(classes) == {2}
+        assert _manifest(RunDirectory.open(tmp_path / f'{len(names)}-False'))['material']['preparation'] == \
+            'organization.1.followup.preparation.json'
+
+
+def test_layout_1_1_caught_error_commits_the_attempt_pair_and_resume_continues_it(monkeypatch, tmp_path):
+    """Q4 b caught error: attempt 2 of an organized run raises in the follow-up -> its base pair is committed and it
+    stays working; resume_organization continues it as attempt 3, never writing attempt 2 again."""
+    from run_layout import RunDirectory
+    from test_execution_organization import layout_run
+    _followup_mocks(monkeypatch)
+    run = layout_run(trial_execution(), tmp_path / 'run')
+    bridge.organize_execution(run, object())
+    real = bridge.execute_followups
+    def failing(*args, **kwargs):
+        raise RuntimeError('follow-up execution failed')
+    monkeypatch.setattr(bridge, 'execute_followups', failing)
+    with pytest.raises(RuntimeError, match='follow-up execution failed'):
+        bridge.organize_execution(run, object())
+    manifest = RunDirectory.open(run.directory).manifest
+    assert manifest.material.model_dump() == dict(execution='execution.json',
+                                                  preparation='organization.2.preparation.json')
+    assert manifest.working.organization == 'organization.2.json' and manifest.status == 'running'
+    assert manifest.files.organization == 'organization.1.json'  # last finished attempt
+    assert _records(run) == 1
+    interrupted = (run.directory / 'organization.2.json').read_bytes()
+    monkeypatch.setattr(bridge, 'execute_followups', real)
+    report = bridge.resume_organization(RunDirectory.open(run.directory), object())
+    assert report['resumed_from'] == 'organization.2.json'
+    assert report['prepared_input_file'] == 'organization.2.preparation.json'
+    assert report['followup']['status'] == 'one_round_finished' and report['supplements']
+    manifest = RunDirectory.open(run.directory).manifest
+    assert manifest.material.model_dump() == dict(execution='organization.3.followup.execution.json',
+                                                  preparation='organization.3.followup.preparation.json')
+    assert (manifest.files.organization, manifest.working.organization) == ('organization.3.json', None)
+    assert (run.directory / 'organization.2.json').read_bytes() == interrupted
+    assert _records(run) == 2
+    with pytest.raises(ValueError, match='no organizer attempt to resume'):
+        bridge.resume_organization(RunDirectory.open(run.directory), object())
+
+
+def test_layout_1_1_resume_refuses_an_unfinished_first_pass(monkeypatch, tmp_path):
+    from run_layout import RunDirectory
+    from test_execution_organization import layout_run
+    _followup_mocks(monkeypatch)
+    probe = layout_run(trial_execution(), tmp_path / 'probe')
+    names = _stop_at(monkeypatch)
+    bridge.organize_execution(probe, object())
+    run = layout_run(trial_execution(), tmp_path / 'run')
+    _stop_at(monkeypatch, names.index('summary.json') + 2)  # first write after the attempt start commit
+    with pytest.raises(HardStop):
+        bridge.organize_execution(run, object())
+    run = RunDirectory.open(run.directory)
+    assert run.manifest.working.organization == 'organization.1.json'
+    with pytest.raises(ValueError, match='first pass incomplete'):
+        bridge.resume_organization(run, object())

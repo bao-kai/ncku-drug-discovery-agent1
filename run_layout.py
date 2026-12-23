@@ -8,17 +8,23 @@ absent or writable already. Organizer attempt r writes the fresh family `organiz
 manifest records never falls across commits -> an attempt number is never reused. Invariant C: commit replaces the
 manifest atomically, only after every file it names exists (seal before commit) -> a hard stop leaves the previous or
 the next manifest, each naming a complete set. Links are bare names relative to the directory -> the directory can be
-moved; names are compared casefolded (one file on a case-insensitive file system). The committed manifest is held as a
-private copy and handed out as copies -> no caller edit reaches the identity gate.
-Single writer per run assumed (no lock). Every write goes through run_records.write_text (temp + os.replace).
+moved.
+Identity: every link and write target is a run file name (stage_artifacts.run_file_name) -> one name = one directory
+entry, so name equality is file identity; "on disk" = the file system's own lookup of the name (os.path.lexists), never
+a comparison of spellings. A RunDirectory is built only by create / open: directory resolved to an absolute path once
+(a later chdir never moves the run), baseline = the manifest on disk, held as a private copy and handed out as copies
+-> no caller value reaches the identity gate.
+Single writer per run assumed (no lock). Every write goes through run_records.write_text (temp + os.replace: replaces
+the directory entry, never writes through a link).
 """
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
 from run_records import write_text
-from stage_artifacts import MANIFEST, RunManifest, bare_name, check_manifest, load_manifest, save_manifest
+from stage_artifacts import MANIFEST, RunManifest, check_manifest, load_manifest, run_file_name, save_manifest
 
 _ATTEMPT = re.compile(r'organization\.(\d+)(?:\.|$)', re.IGNORECASE)  # organization.<r>.json and its derived family
 
@@ -34,10 +40,17 @@ def _highest_attempt(manifest: RunManifest | None, names=()) -> int:
 
 
 class RunDirectory:
-    def __init__(self, directory, manifest: RunManifest | None):
-        self.directory = Path(directory)
-        self._manifest = manifest  # last committed manifest; None before the first commit
-        self._fresh: set[str] = set()  # created by ckpt since the last commit: writable though no manifest names them
+    def __init__(self, *args, **kwargs):
+        raise TypeError('Build a RunDirectory with RunDirectory.create or RunDirectory.open: directory and baseline '
+                        'come from disk')
+
+    @classmethod
+    def _bind(cls, directory: Path, manifest: RunManifest | None) -> RunDirectory:
+        run = object.__new__(cls)
+        run._directory = directory.resolve()  # absolute once: cwd changes never retarget this run
+        run._manifest = manifest  # last committed manifest; None before the first commit
+        run._fresh = set()  # created by ckpt since the last commit: writable though no manifest names them
+        return run
 
     @classmethod
     def create(cls, directory) -> RunDirectory:
@@ -46,13 +59,18 @@ class RunDirectory:
         directory.mkdir(parents=True, exist_ok=True)
         if any(directory.iterdir()):
             raise ValueError('Use an empty output directory to preserve previous run evidence')
-        return cls(directory, None)
+        return cls._bind(directory, None)
 
     @classmethod
     def open(cls, directory) -> RunDirectory:
         """Existing layout 1.1 run; a legacy summary fails the manifest's version gate."""
-        directory = Path(directory)
-        return cls(directory, load_manifest(directory / MANIFEST))
+        directory = Path(directory).resolve()
+        return cls._bind(directory, load_manifest(directory / MANIFEST))
+
+    @property
+    def directory(self) -> Path:
+        """Absolute run directory, bound at create / open."""
+        return self._directory
 
     @property
     def manifest(self) -> RunManifest | None:
@@ -60,29 +78,28 @@ class RunDirectory:
         return None if self._manifest is None else self._manifest.model_copy(deep=True)
 
     def path(self, name) -> Path:
-        if not bare_name(name):
-            raise ValueError(f'Run file name must be a bare file name, got {name!r}')
-        return self.directory / name
+        if not run_file_name(name):
+            raise ValueError(f'Not a run file name (lowercase [a-z0-9._-], .json or .md suffix, no directory part): '
+                             f'{name!r}')
+        return self._directory / name
 
     def _writable(self) -> set[str]:
         return self._fresh | (self._manifest.working_names() if self._manifest is not None else set())
 
-    def _claimed(self) -> set[str]:
-        """Casefolded names already taken: on disk, linked by the committed manifest, or the manifest itself."""
-        names = {p.name for p in self.directory.iterdir()} | {MANIFEST}
-        if self._manifest is not None:
-            names |= self._manifest.effective_names() | self._manifest.working_names()
-        return {n.casefold() for n in names}
+    def _taken(self, name) -> bool:
+        """`name` is the manifest, linked by the committed manifest, or resolves to an existing directory entry."""
+        linked = set() if self._manifest is None else self._manifest.effective_names() | self._manifest.working_names()
+        return name == MANIFEST or name in linked or os.path.lexists(self.path(name))
 
     def next_attempt(self) -> int:
         """1 + the highest organizer attempt on disk or recorded by the manifest, orphans of crashed attempts
         included -> an attempt number is never reused."""
-        return 1 + _highest_attempt(self._manifest, (p.name for p in self.directory.iterdir()))
+        return 1 + _highest_attempt(self._manifest, (p.name for p in self._directory.iterdir()))
 
     def seal(self, name, text):
-        """Write a complete file once; a name already taken in any spelling is refused (os.replace would overwrite)."""
+        """Write a complete file once; a taken name is refused (os.replace would overwrite)."""
         path = self.path(name)
-        if name.casefold() in self._claimed():
+        if self._taken(name):
             raise FileExistsError(f'Run file name already taken (on disk or linked by the manifest): {path}')
         write_text(path, text)
 
@@ -90,7 +107,7 @@ class RunDirectory:
         """Atomic replace of a working (progress) file; any other taken name is refused (invariant W)."""
         path = self.path(name)
         fresh = name not in self._writable()
-        if fresh and name.casefold() in self._claimed():
+        if fresh and self._taken(name):
             raise ValueError(f'Run file {name} is not a working file (sealed, superseded or linked by the manifest); '
                              'write a new revision instead')
         write_text(path, text)
@@ -109,9 +126,9 @@ class RunDirectory:
         missing = sorted(n for n in manifest.effective_names() if not self.path(n).is_file())
         if missing:
             raise ValueError(f'Commit names files not sealed yet: {missing}')
-        taken = sorted(n for n in manifest.working_names() - self._writable() if n.casefold() in self._claimed())
+        taken = sorted(n for n in manifest.working_names() - self._writable() if self._taken(n))
         if taken:
             raise ValueError(f'Commit names taken files as working (sealed, superseded or linked): {taken}')
-        save_manifest(manifest.document(), self.directory / MANIFEST)
+        save_manifest(manifest.document(), self._directory / MANIFEST)
         self._manifest, self._fresh = manifest.model_copy(deep=True), set()
         return manifest

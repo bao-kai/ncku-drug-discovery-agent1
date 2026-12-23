@@ -1,12 +1,14 @@
 """Run layout 1.1: RunManifest model rules and RunDirectory write rules (seal, ckpt, commit, attempt numbers)."""
+import ctypes
 import json
+import os
 
 import pytest
 from pydantic import ValidationError
 
 from execution_organization import prepare_execution
 from run_layout import MANIFEST, RunDirectory
-from stage_artifacts import ArtifactVersionError, RunManifest, check_manifest, save_summary
+from stage_artifacts import ArtifactVersionError, RunManifest, check_manifest, run_file_name, save_summary
 from test_execution_organization import execution
 
 
@@ -51,13 +53,31 @@ def manifest_run(e, directory, *, question=None, preparation=True, organization=
     return directory / MANIFEST
 
 
-@pytest.mark.parametrize('name', ['../execution.json', 'sub/execution.json', 'sub\\execution.json', 'C:execution.json',
-                                  '/execution.json', '', '.', '..'])
-def test_manifest_links_are_bare_names(name):
+# Not run file names: directory parts, then spellings Windows resolves to another entry (trailing dot / space, 8.3 short
+# name, stream, case variant, device stem), then names outside the grammar's start / charset / suffix.
+ALIASES = ['../execution.json', 'sub/execution.json', 'sub\\execution.json', 'C:execution.json', '/execution.json', '',
+           '.', '..', 'execution.json.', 'execution.json ', 'summary.json.', 'EXECUT~1.JSO', 'execut~1.jso',
+           'execution.json:x', 'Execution.json', 'EXECUTION.JSON', 'nul.json', 'com1.json', 'lpt9.x.json', '~tmp.json',
+           '.json', '-x.json', 'plan.txt', 'plan', 'plan.json.bak', 'pl an.json', 'plän.json']
+
+
+@pytest.mark.parametrize('name', ALIASES)
+def test_manifest_links_are_run_file_names(name):
+    assert not run_file_name(name)
     for document in (manifest(files=dict(execution=name)), manifest(working=dict(organization=name)),
                      manifest(material=dict(execution=name, preparation=None))):
-        with pytest.raises(ValidationError, match='bare file names'):
+        with pytest.raises(ValidationError, match='run file names'):
             check_manifest(document)
+
+
+def test_run_file_grammar_admits_every_layout_name():
+    for name in ('summary.json', 'summary.legacy.json', 'research_clarification.json', 'human_confirmed_context.json',
+                 'planner_call_3.input.json', 'planner_call_3.result.json', 'planner.report.json', 'plan.json',
+                 'execution.json', 'organization.12.json', 'organization.2.preparation.json',
+                 'organization.2.followup.execution.json', 'organization.2.followup.preparation.json',
+                 'organization.2.supplement.4.preparation.json', 'organization.2.answer.md', 'console.json',
+                 'nullable.json'):
+        assert run_file_name(name), name
 
 
 def test_manifest_working_names_are_not_effective():
@@ -113,17 +133,12 @@ def test_seal_refuses_an_existing_target(tmp_path):
     with pytest.raises(FileExistsError):
         run.seal('plan.json', '{"a": 2}')
     assert (tmp_path / 'plan.json').read_text(encoding='utf-8') == '{"a": 1}'
-    with pytest.raises(ValueError, match='bare file name'):
+    with pytest.raises(ValueError, match='Not a run file name'):
         run.seal('../plan.json', '{}')
 
 
-def test_manifest_names_compare_casefolded():
-    # One file on a case-insensitive file system: a working spelling of a sealed file would let ckpt overwrite it.
-    with pytest.raises(ValidationError, match='also named as effective'):
-        check_manifest(manifest(files=dict(execution='execution.json'), working=dict(execution='EXECUTION.JSON')))
-    with pytest.raises(ValidationError, match='two spellings'):
-        check_manifest(manifest(files=dict(plan='Plan.json'), material=dict(execution='plan.json', preparation=None)))
-    for links in (dict(files=dict(answer='SUMMARY.json')), dict(working=dict(organization='summary.json'))):
+def test_manifest_never_links_itself():
+    for links in (dict(files=dict(answer='summary.json')), dict(working=dict(organization='summary.json'))):
         with pytest.raises(ValidationError, match='the manifest summary.json itself'):
             check_manifest(manifest(**links))
     same = check_manifest(manifest(files=dict(execution='execution.json'),  # one spelling in two slots: one file
@@ -158,12 +173,16 @@ def test_ckpt_writes_only_working_files_after_reopen(tmp_path):
     (tmp_path / 'organization.3.json').write_text('{"orphan": true}', encoding='utf-8')  # crashed attempt 3
     before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
     run = RunDirectory.open(tmp_path)  # history is not in memory: the rule is derived from disk + manifest
-    for name in ('summary.json', 'SUMMARY.JSON', 'organization.1.preparation.json', 'EXECUTION.JSON',
-                 'organization.1.followup.preparation.json', 'organization.3.json', 'Organization.2.json'):
+    for name in ('summary.json', 'organization.1.preparation.json', 'execution.json',
+                 'organization.1.followup.preparation.json', 'organization.3.json'):
         with pytest.raises(ValueError, match='not a working file'):
             run.ckpt(name, '{}')
         with pytest.raises(FileExistsError):
             run.seal(name, '{}')
+    for name in ('SUMMARY.JSON', 'EXECUTION.JSON', 'Organization.2.json'):  # case variants: never a run file name
+        for write in (run.ckpt, run.seal):
+            with pytest.raises(ValueError, match='Not a run file name'):
+                write(name, '{}')
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
     run.ckpt('organization.2.json', '{"groups": 1}')  # the manifest's working file
     run.ckpt('organization.4.json', '{"groups": 0}')  # a new name nothing claims: writable until the next commit
@@ -243,3 +262,80 @@ def test_manifest_run_helper_round_trips(tmp_path):
     assert run.manifest.effective_names() == {'execution.json', 'organization.1.json',
                                               'organization.1.preparation.json'}
     assert json.loads(summary.read_text(encoding='utf-8')) == run.manifest.document()
+
+
+def _short_name(path):
+    """8.3 short name of an existing file, None when the volume does not generate one (or not on Windows)."""
+    if os.name != 'nt':
+        return None
+    buffer = ctypes.create_unicode_buffer(1024)
+    if not ctypes.windll.kernel32.GetShortPathNameW(str(path), buffer, len(buffer)):
+        return None
+    name = os.path.basename(buffer.value)
+    return None if name == path.name else name
+
+
+def test_aliases_of_sealed_files_are_never_written(tmp_path):
+    # On Windows `execution.json.`, `execution.json ` and EXECUT~1.JSO open execution.json: refused by name, before any
+    # file system lookup, by seal, ckpt and commit alike.
+    manifest_run(execution(), tmp_path)
+    run = RunDirectory.open(tmp_path)
+    aliases = ['execution.json.', 'execution.json ', 'summary.json.', 'summary.json ', 'organization.1.json.']
+    short = _short_name(tmp_path / 'execution.json')
+    aliases += [short, short.lower()] if short else []
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    for name in aliases:
+        for write in (run.ckpt, run.seal):
+            with pytest.raises(ValueError, match='Not a run file name'):
+                write(name, '{"overwritten": true}')
+        with pytest.raises(ValidationError, match='run file names'):
+            run.commit(dict(run.manifest.document(), working=dict(organization=name)))
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+    if not short:
+        pytest.skip('volume generates no 8.3 short names: trailing dot / space aliases checked, short name not')
+
+
+def test_a_name_the_file_system_finds_is_taken_in_any_spelling(tmp_path):
+    # Taken = the file system's own lookup: on a case-insensitive volume a foreign Organization.9.json is the file
+    # organization.9.json names, so ckpt and seal refuse it as an orphan.
+    run = RunDirectory.create(tmp_path)
+    (tmp_path / 'Organization.9.json').write_text('{"foreign": true}', encoding='utf-8')
+    if not (tmp_path / 'organization.9.json').exists():
+        pytest.skip('case-sensitive volume: organization.9.json is another file')
+    with pytest.raises(ValueError, match='not a working file'):
+        run.ckpt('organization.9.json', '{}')
+    with pytest.raises(FileExistsError):
+        run.seal('organization.9.json', '{}')
+    with pytest.raises(ValueError, match='taken files as working'):
+        run.commit(manifest(working=dict(organization='organization.9.json')))
+    assert (tmp_path / 'Organization.9.json').read_text(encoding='utf-8') == '{"foreign": true}'
+
+
+def test_the_directory_is_bound_at_open_and_create(tmp_path, monkeypatch):
+    # A relative directory names the run where it was opened: a later chdir to a parent holding another run/ never
+    # retargets commits or checkpoints to that other run.
+    for parent in ('a', 'b'):
+        manifest_run(dict(execution(), run_id=f'run-{parent}'), tmp_path / parent / 'run',
+                     working=dict(organization='organization.2.json'))
+    monkeypatch.chdir(tmp_path / 'a')
+    opened, created = RunDirectory.open('run'), RunDirectory.create('new')
+    other = {p.name: p.read_bytes() for p in (tmp_path / 'b' / 'run').iterdir()}
+    monkeypatch.chdir(tmp_path / 'b')
+    opened.ckpt('organization.2.json', '{"groups": 1}')
+    opened.commit(opened.manifest.document())
+    assert {p.name: p.read_bytes() for p in (tmp_path / 'b' / 'run').iterdir()} == other
+    created.commit(manifest())
+    assert not (tmp_path / 'b' / 'new').exists() and (tmp_path / 'a' / 'new' / MANIFEST).is_file()
+    assert (tmp_path / 'a' / 'run' / 'organization.2.json').read_text(encoding='utf-8') == '{"groups": 1}'
+    assert RunDirectory.open(tmp_path / 'a' / 'run').manifest.run_id == 'run-a'
+    assert opened.directory == (tmp_path / 'a' / 'run').resolve() and opened.directory.is_absolute()
+
+
+def test_a_run_directory_is_built_only_from_disk(tmp_path):
+    # No caller-supplied baseline: RunDirectory(existing, None).commit(foreign) would skip the run identity gate.
+    manifest_run(execution(), tmp_path)
+    for args in ((tmp_path, None), (tmp_path, RunDirectory.open(tmp_path).manifest), ()):
+        with pytest.raises(TypeError, match='RunDirectory.create or RunDirectory.open'):
+            RunDirectory(*args)
+    with pytest.raises(ValueError, match='keep the run id'):
+        RunDirectory.open(tmp_path).commit(manifest(run_id='foreign'))

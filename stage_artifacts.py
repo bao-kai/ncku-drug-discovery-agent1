@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, ClassVar, Literal, Union
@@ -134,15 +135,26 @@ def _anchored(path, directory):
     return str(path) if path.is_absolute() else str(Path(directory) / path.name)
 
 
-def bare_name(name) -> bool:
-    """Layout 1.1 link: a file name relative to its run directory -> no directory part, drive or parent link."""
-    return isinstance(name, str) and name not in ('', '.', '..') and not any(c in name for c in '/\\:')
+# Layout 1.1 file name = the only spellings run_layout links or writes: lowercase ASCII start, [a-z0-9._-], fixed
+# .json / .md suffix. -> one name = one directory entry, so name equality is file identity: no directory part, drive
+# or stream (`/ \ :`), no case variant (NTFS / APFS are case-insensitive), no trailing dot or space (Win32 strips them:
+# `execution.json.` opens execution.json), no `~` (8.3 short names like EXECUT~1.JSO; write_text temps), no reserved
+# device stem (`nul.json` opens a device on Windows). Admits every R2 layout name (summary.legacy.json,
+# planner_call_<n>.input.json, organization.<r>.supplement.<k>.preparation.json, organization.<r>.answer.md).
+_RUN_FILE = re.compile(r'[a-z0-9][a-z0-9._-]*\.(?:json|md)')
+_DEVICE = re.compile(r'(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)')
 
 
-def _require_bare(names, label):
-    bad = sorted(repr(n) for n in names if not bare_name(n))
+def run_file_name(name) -> bool:
+    """Layout 1.1 link or write target: a name of the run file grammar above."""
+    return isinstance(name, str) and _RUN_FILE.fullmatch(name) is not None and _DEVICE.match(name) is None
+
+
+def _require_run_files(names, label):
+    bad = sorted(repr(n) for n in names if not run_file_name(n))
     if bad:
-        raise ValueError(f'{label}: links must be bare file names in the run directory, got {", ".join(bad)}')
+        raise ValueError(f'{label}: links must be run file names (lowercase [a-z0-9._-], .json or .md suffix, no '
+                         f'directory part), got {", ".join(bad)}')
 
 
 # --- Execution report: PlanExecutor.run, automatic_followup.execute_followups (augmented copy) ---
@@ -357,8 +369,8 @@ class OrganizationReport(_Artifact):
         nested = [followup[k] for k in ('execution_file', 'prepared_input_file') if k in followup]
         nested += [p['prepared_input_file'] for p in (self.supplements or []) + failed if 'prepared_input_file' in p]
         top = [self.prepared_input_file, self.source_execution_file] + (
-            [] if self.resumed_from is None else [self.resumed_from])  # present = a link; '' is no bare name
-        _require_bare(top + nested, self.KIND)
+            [] if self.resumed_from is None else [self.resumed_from])  # present = a link; '' is no run file name
+        _require_run_files(top + nested, self.KIND)
         return self
 
 
@@ -552,18 +564,14 @@ class RunManifest(_Artifact):
 
     @model_validator(mode='after')
     def _names(self):
-        """Names are compared casefolded: on a case-insensitive file system (Windows, macOS default) two spellings
-        are one file -> a working spelling of a sealed file would let ckpt overwrite it."""
+        """Run file names only (run_file_name) -> one name = one file: a working name never aliases a sealed one."""
         working, effective = self.working_names(), self.effective_names()
-        _require_bare(effective | working, self.KIND)
-        fold = lambda names: {n.casefold() for n in names}
-        if MANIFEST.casefold() in fold(effective | working):
+        _require_run_files(effective | working, self.KIND)
+        if MANIFEST in effective | working:
             raise ValueError(f'{self.KIND}: a link may not name the manifest {MANIFEST} itself')
-        if fold(working) & fold(effective):
+        if working & effective:
             raise ValueError(f'{self.KIND}: working files {sorted(working)} are also named as effective (sealed) files '
-                             f'{sorted(effective)} (names compared case-insensitively)')
-        if len(fold(effective | working)) != len(effective | working):
-            raise ValueError(f'{self.KIND}: one file is linked in two spellings: {sorted(effective | working)}')
+                             f'{sorted(effective)}')
         return self
 
 

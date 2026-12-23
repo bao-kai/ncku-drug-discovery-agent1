@@ -47,6 +47,10 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-24 Agent 1 stage 4 offline acceptance
+
+Added 17 saved-artifact cases in `tests/test_expert_acceptance.py` covering Q1-Q5, alternate inputs, partial collection, conflicting citations and condition provenance. [Acceptance criteria](docs/ACCEPTANCE_CRITERIA.md) separates offline checks from authorized live runs and biomedical review. No runtime or scoring changes.
+
 ## 2026-12-24 Agent 1 stage 4 historical Q1-Q5 acceptance
 
 Offline replay at `efa8091` of the five November 2026 workflow summaries used for the December 2 biomedical review. All five loaded through `Agent2MaterialReader(summary_path).select()`. Counts below describe those saved runs only. Replaying them checks the reader and available derivations. Fresh retrieval, live Planner and Organizer behavior, and scientific review remain unverified.

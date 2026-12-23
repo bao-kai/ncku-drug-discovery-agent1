@@ -27,6 +27,7 @@ from local_material import (
     basic_record_inventory, gap_availability_report, local_enabled, plan_followup_report, plan_gap_followup,
     plan_status, python_expression_group, required_fields,
 )
+from research_comparison import plan_comparisons
 from run_layout import RunDirectory
 from run_records import error_record, same_json, write_text
 from stage_artifacts import (LegacyOrganizationReport, OrganizationReport, check_execution, execution_text,
@@ -505,7 +506,7 @@ def _organize(execution, client, store, followup):
         store.save(report)
     report['status'] = _first_pass_status(execution, report['groups'])
     store.save(report)  # Persist the first accepted/failed pass before any supplemental work.
-    return _complete(execution, followup(report), store)
+    return _complete(execution, followup(report), store, preparation)
 
 
 def _first_pass_status(execution, groups):
@@ -516,8 +517,12 @@ def _first_pass_status(execution, groups):
             'references_validated' if all_valid and execution['status'] == 'completed' else 'incomplete')
 
 
-def _complete(execution, report, store):
+def _complete(execution, report, store, first_pass):
+    """first_pass: the base execution's preparation, i.e. the pair `report['groups']` were organized from."""
     report['gap_availability'] = gap_availability_report(store.final_preparation(report), report, store.directory)
+    comparisons = plan_comparisons(execution, first_pass, report)
+    if comparisons:  # only explicit Plan compare_evidence_types steps; key absent otherwise (unchanged reports)
+        report['target_comparisons'] = comparisons
     store.save(report)
     store.finish(execution, report)
     return report
@@ -561,7 +566,7 @@ def _base_execution(run):
 
 # First-pass report keys: what a resumed attempt copies from the interrupted one (finish_followup rewrites the rest).
 _FOLLOWUP_KEYS = frozenset({'initial_coverage_decisions', 'followup', 'supplements', 'planned_material_gaps',
-                            'gap_availability', 'resumed_from'})
+                            'gap_availability', 'resumed_from', 'target_comparisons'})
 
 
 def resume_organization(run, client):
@@ -579,13 +584,14 @@ def resume_organization(run, client):
                          'organize_execution(run, client)')
     execution, name = _base_execution(run)
     report = {k: v for k, v in previous.document().items() if k not in _FOLLOWUP_KEYS}
-    _check_resumed_pair(run, working, report, execution, name)  # before anything of it can become material
+    first_pass = _check_resumed_pair(run, working, report, execution, name)  # before anything of it can become material
     report['status'] = _first_pass_status(execution, report['groups'])  # p's copy may hold its follow-up status
     report['resumed_from'] = working
     store = _RunAttempt(run, name)
     store.pending = (name, report['prepared_input_file'], None)
     store.save(report)  # org.r + attempt start commit (working.organization = org.r)
-    return store.run_attempt(lambda: _complete(execution, _finish_followup(execution, report, client, store), store))
+    return store.run_attempt(lambda: _complete(
+        execution, _finish_followup(execution, report, client, store), store, first_pass))
 
 
 def _check_resumed_pair(run, working, report, execution, name):
@@ -599,11 +605,13 @@ def _check_resumed_pair(run, working, report, execution, name):
     if (report.get('source_execution_file'), prepared) == (name, expected) and sealed_run_file(run.path(prepared)):
         saved = json.loads(run.path(prepared).read_text(encoding='utf-8'))
         saved.pop('generated_at', None)
-    fresh = json.loads(prepare_execution(execution).model_dump_json())
+    preparation = prepare_execution(execution)
+    fresh = json.loads(preparation.model_dump_json())
     fresh.pop('generated_at', None)
     if saved is None or not same_json(saved, fresh):
         raise ValueError(f'{working}: its preparation link is not the base-execution pair it was organized from; '
                          're-organize with organize_execution(run, client)')
+    return preparation
 
 
 def finish_followup(execution, report, client, output_path):

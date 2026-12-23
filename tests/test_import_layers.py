@@ -16,7 +16,7 @@ LAYERS = [
     ['evidence_models'],
     ['evidence_selection', 'evidence_packet', 'organizer_wire'],
     ['execution_coverage', 'automatic_followup', 'filter_assessment', 'research_classification'],
-    ['local_material'],
+    ['local_material', 'research_comparison'],
     ['evidence_preparation'],
     ['evidence_organizer'],
     ['evidence_verification'],

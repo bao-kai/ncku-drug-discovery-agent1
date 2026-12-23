@@ -10,6 +10,8 @@ Reviews, trial registrations, database records, undetermined and unclassified re
 Counts are an inventory of retrieved material under model-interpreted labels: never evidence strength, no score,
 no weight. Comparability per axis (disease, period, query, inclusion, molecular level, classification, truncation,
 gaps): `consistent` only with a recorded basis; otherwise `different` / `not_established` with the reason.
+Called by execution_organization after the follow-up (plan_comparisons) only for explicit Plan `compare_evidence_types`
+steps -> report key `target_comparisons`; absent otherwise.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ import research_classification as rc
 from evidence_models import EvidencePreparation
 
 CONTRACT = 'research_target_comparison_v1'
+OPERATION = 'compare_evidence_types'  # the Plan operation requesting it; no step -> no comparison
 # Evaluation order: search_period derives from query.
 AXES = ('disease', 'query', 'search_period', 'inclusion', 'molecular_level', 'classification', 'truncation', 'gaps')
 NA = 'NA'
@@ -283,6 +286,45 @@ def compare_targets(execution: dict, preparation: EvidencePreparation | dict, or
             multi_label='each evidence type counted once per study', zero_denominator=NA,
             unknown='unlabeled or unclassified is reported apart, never counted as zero or absent'),
         interpretation=INTERPRETATION)
+
+
+def plan_comparison_steps(execution: dict) -> list[dict]:
+    """Plan steps requesting this comparison (explicit `compare_evidence_types` only); empty -> no comparison runs."""
+    return [s for s in execution['manifest'].get('plan_steps', []) if s.get('operation') == OPERATION]
+
+
+def plan_comparisons(execution: dict, preparation: EvidencePreparation, organization: dict) -> list[dict]:
+    """Organizer post-processing: one entry per requested Plan step, compared on the first-pass pair.
+
+    Targets = the step's own entity_refs of Plan type `target` (other refs ignored, order kept). Runs only when the
+    executor recorded the step `success`; else, or on unusable refs, the entry says why and holds no counts.
+    Follow-up material is outside the first-pass pair -> reported in `followup_material_not_compared`, never counted.
+    """
+    steps = plan_comparison_steps(execution)
+    if not steps:
+        return []
+    entities = {e['entity_ref']: e for e in execution['manifest']['entities']}
+    status ={s['step_id']: s.get('status') for s in execution['steps']}
+    followup = organization.get('followup') or {}
+    excluded = dict(followup_status=followup.get('status'), accepted_supplements=len(organization.get('supplements') or []),
+                    failed_supplements=len(followup.get('failed_supplements') or []),
+                    followup_network_calls=followup.get('network_calls'))
+    output = []
+    for step in steps:
+        refs = [r for r in step.get('entity_refs', []) if (entities.get(r) or {}).get('entity_type') == 'target']
+        entry = dict(step_id=step['step_id'], operation=OPERATION, target_refs=refs,
+                     execution_step_status=status.get(step['step_id'], 'not_executed'),
+                     material_scope='first-pass organization pair only (base execution + its preparation)',
+                     followup_material_not_compared=excluded)
+        if entry['execution_step_status'] != 'success':
+            entry.update(status='not_run', reason='Plan step was not recorded as successful by the executor')
+        else:
+            try:
+                entry.update(status='compared', comparison=compare_targets(execution, preparation, organization, refs))
+            except ValueError as exc:  # input mismatch or unusable target refs: stated, never a partial count
+                entry.update(status='not_run', reason=str(exc))
+        output.append(entry)
+    return output
 
 
 def _merge(studies: list[dict]) -> list[dict]:

@@ -302,6 +302,7 @@ class LegacyOrganizationReport(_Artifact):
     supplements: list[dict[str, Any]] | None = None
     planned_material_gaps: dict[str, Any] | None = None
     gap_availability: Any = None
+    target_comparisons: list[dict[str, Any]] | None = None  # research_comparison.plan_comparisons; only Plan-requested
     initial_groups: list[dict[str, Any]] | None = None
     initial_prepared_input_file: str | None = None
     initial_source_execution_file: str | None = None
@@ -366,6 +367,7 @@ class OrganizationReport(_Artifact):
     supplements: list[dict[str, Any]] | None = None
     planned_material_gaps: dict[str, Any] | None = None
     gap_availability: Any = None
+    target_comparisons: list[dict[str, Any]] | None = None  # research_comparison.plan_comparisons; only Plan-requested
 
     @model_validator(mode='after')
     def _bare_links(self):

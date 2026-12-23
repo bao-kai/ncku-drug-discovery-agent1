@@ -173,7 +173,7 @@ def test_executed_run_is_audited_and_every_value_reread_from_raw_responses(monke
     result = native_run(monkeypatch, rank=True)
     audits = {a['step_id']: a for a in selection_audits(result)}
     f = audits['filter']
-    assert f['state'] == 'audited' and f['stored_audit'] == 'absent_recomputed' and f['value_checks'] == 8
+    assert f['state'] == 'audited' and f['stored_audit'] == 'verified' and f['value_checks'] == 8
     rows = by_id(f['audit'])
     # B: High-Quality false, Med-Quality absent -> pocket unknown under the existing rule, not excluded.
     assert {k: v['selection'] for k, v in rows.items()} == {'A': 'included', 'B': 'undetermined', 'C': 'excluded', 'Z': 'included'}

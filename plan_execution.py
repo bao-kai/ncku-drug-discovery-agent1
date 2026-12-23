@@ -21,6 +21,7 @@ from human_entity_context import HumanConfirmedEntityContext, HumanResearchClari
 from execution_capabilities import COMPARISON_REQUEST_CONTRACT, comparison_scope, runtime_findings
 from operation_registry import EXACT_PAIR_OPERATIONS, OPERATION_TABLE, PAIR_EVIDENCE_OPERATIONS, effective_collection
 from run_records import error_record
+from selection_audit import filter_audit, ranking_audit
 from stage_artifacts import save_execution
 from target_evidence_inventory import target_inventory, rank_inventory, filter_inventory, rank_expression_material
 
@@ -690,12 +691,18 @@ class PlanExecutor:
         if diseases:
             rows = [r for r in rows if r['disease_id'] in {d['id'] for d in diseases}]
         population = self._input_population(upstream, {r['disease_id'] for r in rows} | {d['id'] for d in diseases})
+        # selection_audit: per-row record of the decision filter_inventory / rank_inventory already made, over the same
+        # rows; filter_assessment.selection_audits recomputes it from the saved file and requires equality.
+        if s.operation == 'filter_targets':
+            audit = filter_audit(rows, s.filters, step_id=s.step_id, input_population=population,
+                                 requirement_findings=self.report.get('requirement_findings', []))
+            return {**filter_inventory(rows, s.filters), 'input_population': population, 'selection_audit': audit}
+        extra = {}
         if s.operation == 'rank_targets':
             rows = rank_inventory(rows, s.ranking)
-        if s.operation == 'filter_targets':
-            return {**filter_inventory(rows, s.filters), 'input_population': population}
-        return {'targets': rows, 'method': 'source_evidence_inventory_v1', 'input_population': population,
-                'limitations': ['Source dimensions are not evidence-strength tiers or clinical efficacy.',
+            extra['selection_audit'] = ranking_audit(rows, s.ranking, step_id=s.step_id, input_population=population)
+        return {'targets': rows, 'method': 'source_evidence_inventory_v1', 'input_population': population, **extra,
+                'limitations':['Source dimensions are not evidence-strength tiers or clinical efficacy.',
                                 'Ranking applies only to retrieved candidates; unknown values remain last.',
                                 'known_drug_count counts observed distinct Open Targets drug IDs across reported indications; incomplete collections are lower bounds.']}
 

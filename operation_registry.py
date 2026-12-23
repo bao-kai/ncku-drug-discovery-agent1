@@ -469,6 +469,8 @@ def repair_area(operation: str) -> RepairArea | None:
 # Tuples: order = the order runtime_contract_prompt renders them in (golden prompt bytes depend on it).
 RANKING_METRICS = ("association_score", "overall_association_score", "known_drug_count")
 NUMERIC_FILTER_FIELDS = ("overall_association_score", "association_score", "known_drug_count")
+# Numeric filter operator -> comparison it executes. gt strict, gte inclusive: never substituted for each other.
+NUMERIC_FILTER_OPERATORS = {"gt": ">", "gte": ">="}
 # Executable metric alias -> native field it reads (ranking and filtering alike).
 METRIC_ALIASES = {"association_score": "overall_association_score"}
 PREDICTED_POCKET_FIELD = "predicted_small_molecule_pocket"

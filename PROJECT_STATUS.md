@@ -54,6 +54,22 @@ This section is rewritten in place, not appended; the dated sections below are t
 - `stream_nim_completion` gains `output_mode` (per-call override, recorded in `model_role`) and `schema_name`; organizer requests byte-identical. The schema is part of `request.json`, the capacity count and the dir identity; `raw_result.json` records the sent `response_format`. The contract's `protocol` and `model_role.output_mode` differ by mode -> hosted and ordinary runs never share a dir. Ordinary request and contract bytes equal the previous ones, so earlier ordinary dirs resume only with `output_mode=ORDINARY_JSON`.
 - Evidence: offline tests in `tests/test_agent2_complete_evidence.py` check four things: the wire schema excludes a foreign key; a hosted request sends and records `response_format`; ordinary mode sends none and matches frozen pre-change sha256s; mode is part of dir identity. No live call. Open: a live hosted run on Q6 (needs maintainer authorization). Docs: [Agent 2](docs/AGENT2_COMPLETE_EVIDENCE.md), [model configuration](docs/MODEL_CONFIGURATION.md).
 
+## 2026-12-24 Agent 1 stage 4 offline acceptance
+
+Added 17 saved-artifact cases in `tests/test_expert_acceptance.py` covering Q1-Q5, alternate inputs, partial collection, conflicting citations and condition provenance. [Acceptance criteria](docs/ACCEPTANCE_CRITERIA.md) separates offline checks from authorized live runs and biomedical review. No runtime or scoring changes.
+
+## 2026-12-24 Agent 1 stage 4 historical Q1-Q5 acceptance
+
+Offline replay at `efa8091` of the five November 2026 workflow summaries used for the December 2 biomedical review. All five loaded through `Agent2MaterialReader(summary_path).select()`. Counts below describe those saved runs only. Replaying them checks the reader and available derivations. Fresh retrieval, live Planner and Organizer behavior, and scientific review remain unverified.
+
+| Case | Saved materials | Finding and limit |
+|---|---:|---|
+| Q1 | 10 | Discovery returned 10 of 7,656 associations. These cannot establish a complete list of therapeutic targets. |
+| Q2 | 173 | Discovery returned 10 of 7,656 associations and the ChEMBL collection returned 20 of 126 records. Drug links alone cannot establish efficacy for the queried indication. |
+| Q3 | 1 | The saved source scores cover the parent gene CLDN18. Isoform identity resolution alone cannot support a CLDN18.2 study-type breakdown. |
+| Q4 | 20 | `selection_audits` rechecked 40 values for 10 candidates. The original score > 0.7 AND pocket flag yielded 0 included, 10 excluded, 0 unknown. Discovery covered only 10 of 7,656. |
+| Q5 | 12 | The run stratified source evidence layers. It lacks the per-study classifications needed to compare research-type distributions. |
+
 ## 2026-12-24 Agent 1 stage 3 selection provenance and research comparisons
 
 - Numeric target filters distinguish strict and inclusive lower bounds. Existing scores, weights, ranking rules and defaults are unchanged.

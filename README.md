@@ -89,9 +89,8 @@ last committed state. Re-organize a run as a new organizer attempt with
 `python agent.py organize-evidence --run outputs/asthma`; execute a saved Plan
 into a new run with `python agent.py execute-plan --plan PLAN.json --run DIR [--organize]`
 (without `--organize` the run ends with status `completed`).
-Runs written before layout 1.1 and bare files keep the in-place forms
-`organize-evidence --execution DIR/execution.json --output DIR/organization.json`
-and `execute-plan --plan PLAN.json --output FILE [--organize]`.
+A run written before layout 1.1 is converted on its first write (`organize-evidence --run`, or `execution_organization.resume_organization(RunDirectory.open(DIR), client)` to continue its organization checkpoint's follow-up): the old summary is kept byte-identical as `summary.legacy.json`, legacy files stay as written, Agent 2 reads the same pair as before, and organizer attempts start at `organization.1`; reading never converts. A legacy run whose files lie outside its directory, or without a base execution, is refused.
+Bare files keep the in-place forms `organize-evidence --execution FILE --output FILE` and `execute-plan --plan PLAN.json --output FILE [--organize]`.
 Replay fixtures live in `tests/fixtures/`.
 
 Organizer uses NVIDIA-hosted `nvidia/nemotron-3.5-lightning-30b-a3b` with

@@ -96,3 +96,120 @@ def test_legacy_pair_rule(tmp_path, case):
     assert len(reader.records) == count
     if digest:
         assert hashlib.sha256(json.dumps(sorted(reader.records)).encode()).hexdigest()[:8] == digest
+
+
+# --- Conversion on touch (decision Q3 a, R2 §6): RunDirectory.open by a writer ---
+
+def _dir(path):
+    path.mkdir()
+    return path
+
+
+def _files(run):
+    return {p.name: p.read_bytes() for p in Path(run).iterdir()}
+
+
+def _read(summary):
+    """Agent 2's outcome: E (mismatch), P, or the record set (count, digest)."""
+    try:
+        reader = Agent2MaterialReader(summary)
+    except ValueError as exc:
+        assert MISMATCH in str(exc)
+        return 'E'
+    if reader.preparation is None:
+        return 'P'
+    return len(reader.records), hashlib.sha256(json.dumps(sorted(reader.records)).encode()).hexdigest()[:8]
+
+
+@pytest.mark.parametrize('case', [c for c in EXPECTED if c != 'summary-only'])
+def test_conversion_keeps_what_agent2_reads(tmp_path, case):
+    from run_layout import RunDirectory
+    run = materialize(case, tmp_path)
+    before, read = _files(run), _read(run / 'summary.json')
+    assert _files(run) == before  # reading never converts
+    manifest = RunDirectory.open(run).manifest
+    assert _read(run / 'summary.json') == read  # same outcome and record set as the legacy pair rule's
+    assert (run / 'summary.legacy.json').read_bytes() == before.pop('summary.json')  # the old bytes
+    assert {n: b for n, b in _files(run).items() if n not in ('summary.json', 'summary.legacy.json')} == before
+    assert (manifest.files.converted_from, manifest.working.organization, manifest.stages.organization) == (
+        'summary.legacy.json', None, None)
+    assert (manifest.material.execution, manifest.material.preparation) == EXPECTED[case][1]  # the rule's pair
+    converted = _files(run)
+    assert RunDirectory.open(run).manifest == manifest and _files(run) == converted  # converted once
+
+
+def test_conversion_refuses_without_writing(tmp_path):
+    from run_layout import RunDirectory
+    run = materialize('summary-only', _dir(tmp_path / 'a'))  # no base execution: nothing to organize
+    before = _files(run)
+    with pytest.raises(ValueError, match='no base execution'):
+        RunDirectory.open(run)
+    assert _files(run) == before
+    run = materialize('error-summary-base', _dir(tmp_path / 'b'))
+    moved = tmp_path / 'moved'
+    run.rename(moved)  # absolute links still name the old directory
+    (tmp_path / 'b' / 'run').mkdir()  # the old directory again, without a summary
+    for name in ('execution.json', 'organization.preparation.json'):
+        (tmp_path / 'b' / 'run' / name).write_bytes((moved / name).read_bytes())
+    before = _files(moved)
+    with pytest.raises(ValueError, match='not a run file of this directory'):
+        RunDirectory.open(moved)
+    assert _files(moved) == before
+
+
+def test_conversion_after_a_stop_reuses_the_sealed_legacy_summary(tmp_path):
+    from run_layout import RunDirectory
+    run = materialize('error-summary-base', _dir(tmp_path / 'a'))
+    (run / 'summary.legacy.json').write_bytes((run / 'summary.json').read_bytes())  # stop after the seal
+    assert RunDirectory.open(run).manifest.files.converted_from == 'summary.legacy.json'
+    run = materialize('error-summary-base', _dir(tmp_path / 'b'))
+    (run / 'summary.legacy.json').write_text('{}', encoding='utf-8')
+    before = _files(run)
+    with pytest.raises(FileExistsError, match='not this legacy summary'):
+        RunDirectory.open(run)
+    assert _files(run) == before
+
+
+def _resume(run, fail=False):
+    import contextlib
+    from unittest import mock
+    import execution_organization as bridge
+    from interrupt_flows import _common_mocks
+    from run_layout import RunDirectory
+    with contextlib.ExitStack() as stack:
+        _common_mocks(stack, 'fixed', 'success', 0)
+        if fail:
+            stack.enter_context(mock.patch.object(bridge, 'execute_followups', mock.Mock(side_effect=RuntimeError)))
+        return bridge.resume_organization(RunDirectory.open(run), object())
+
+
+def test_resume_continues_the_legacy_checkpoint_through_a_new_attempt(tmp_path):
+    from stage_artifacts import load_manifest, load_organization_attempt
+    run = materialize('error-summary-first-pass', tmp_path)
+    checkpoint = (run / 'organization.json').read_bytes()
+    with pytest.raises(RuntimeError):
+        _resume(run, fail=True)  # attempt 1 committed as working, follow-up raised
+    assert load_organization_attempt(run / 'organization.1.json').resumed_from == 'organization.json'
+    _resume(run)  # attempt 2 resumes attempt 1, which sealed its own first-pass preparation
+    manifest = load_manifest(run / 'summary.json')
+    assert load_organization_attempt(run / 'organization.2.json').resumed_from == 'organization.1.json'
+    assert manifest.material.preparation == 'organization.2.followup.preparation.json'
+    assert (run / 'organization.json').read_bytes() == checkpoint  # the legacy checkpoint is never written
+    assert _read(run / 'summary.json') == RECORDS['F']
+
+
+@pytest.mark.parametrize('change,message', [
+    (lambda o, p: o.pop('schema_version') and o.update(initial_groups=[]), 'cannot be resumed'),  # unversioned
+    (lambda o, p: o.update(status='running'), 'no finished first pass'),
+    (lambda o, p: p['source_records'].clear(), 'not organized from the base execution'),
+])
+def test_resume_refuses_a_legacy_checkpoint_it_cannot_continue(tmp_path, change, message):
+    run = materialize('error-summary-first-pass', tmp_path)
+    organization, preparation = (json.loads((run / n).read_text(encoding='utf-8'))
+                                 for n in ('organization.json', 'organization.preparation.json'))
+    change(organization, preparation)
+    for name, document in (('organization.json', organization), ('organization.preparation.json', preparation)):
+        (run / name).write_text(json.dumps(document), encoding='utf-8')
+    with pytest.raises(ValueError, match=message):
+        _resume(run)
+    assert not list(run.glob('organization.1*'))

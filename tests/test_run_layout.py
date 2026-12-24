@@ -119,11 +119,13 @@ def test_create_refuses_a_used_directory(tmp_path):
     assert RunDirectory.create(tmp_path / 'new' / 'run').manifest is None
 
 
-def test_open_reads_only_a_manifest(tmp_path):
+def test_open_converts_a_legacy_run_only_with_a_base_execution(tmp_path):
     write_legacy_summary(dict(schema_version='1.0', run_id='r', question='Q', status='running', output_dir=str(tmp_path),
                       elapsed_seconds=0.0, stages={}), tmp_path / MANIFEST)
-    with pytest.raises(ArtifactVersionError):
+    before = (tmp_path / MANIFEST).read_bytes()
+    with pytest.raises(ValueError, match='no base execution'):
         RunDirectory.open(tmp_path)
+    assert [p.name for p in tmp_path.iterdir()] == [MANIFEST] and (tmp_path / MANIFEST).read_bytes() == before
     run = RunDirectory.create(tmp_path / 'run')
     run.commit(manifest())
     assert RunDirectory.open(tmp_path / 'run').manifest.run_id == 'r'

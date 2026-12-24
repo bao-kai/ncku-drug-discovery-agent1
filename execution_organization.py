@@ -6,6 +6,7 @@ from collections import defaultdict
 from datetime import datetime
 import json
 from pathlib import Path
+import re
 from time import perf_counter
 from uuid import NAMESPACE_URL, uuid5
 
@@ -32,8 +33,8 @@ from research_comparison import plan_comparisons
 from run_layout import RunDirectory
 from run_records import error_record, same_json, write_text
 from stage_artifacts import (LegacyOrganizationReport, OrganizationReport, check_execution, execution_text,
-                             load_execution, load_organization_attempt, organization_text, save_execution,
-                             save_organization, sealed_run_file, upgrade_organization)
+                             legacy_checkpoint, load_execution, load_organization_attempt, organization_text,
+                             save_execution, save_organization, sealed_run_file, upgrade_organization)
 
 
 def _native_rows(call):
@@ -253,6 +254,33 @@ def prepare_execution(execution: dict, *, pre_contract: bool = False) -> Evidenc
                                 if not python_expression_group(preparation,g)]
     verify_execution_preparation(preparation, execution, pre_contract)
     return preparation
+
+
+_CONTEXT_INPUTS = ('manifest', 'execution_calls', 'native_target_scopes', 'executed_filters', 'assessed_filters',
+                   'execution_coverage', 'uniprot_targets', 'human_confirmed_context', 'research_clarification',
+                   'native_record_identities', 'selection_audits')
+
+
+def verify_saved_preparation(saved, recomputed):
+    """Saved preparation (raw JSON, the cited copy) must equal the recompute on every field Agent 2 reads or cites.
+
+    Raw, not the parsed model: Pydantic coercion (int -> datetime, "2" -> 2, true -> 1) and dropped extra keys
+    would hide a saved-file difference that references then cite.
+    Omitted context key accepted only where the recompute lacks it or is empty (legacy shape, nothing hidden).
+    Group context_snapshot_ids excluded: never an Agent 2 input; legacy organizers stored follow-up context there.
+    """
+    fresh = json.loads(recomputed.model_dump_json())
+    def groups(p):
+        return [{k: v for k, v in g.items() if k != 'context_snapshot_ids'} for g in p['groups']]
+    for field, view in [('source_run_id', None), ('research_question', None), ('source_records', None),
+                        ('source_collections', None), ('groups', groups)]:
+        if field not in saved or not same_json(*(view(p) if view else p[field] for p in (saved, fresh))):
+            raise ValueError(f'Agent 2 preparation {field} differs from source execution')
+    copied, expected = saved.get('query_context', {}), fresh['query_context']
+    for key in _CONTEXT_INPUTS:
+        same = (key in expected and same_json(copied[key], expected[key])) if key in copied else not expected.get(key)
+        if not same:
+            raise ValueError(f'Agent 2 preparation query_context {key} differs from source execution')
 
 
 def verify_execution_preparation(preparation, execution, pre_contract=False):
@@ -498,6 +526,21 @@ def _organize(execution, client, store, followup):
     """One organizer pass over every prepared group, then the bounded follow-up; persistence by `store`."""
     preparation = prepare_execution(execution)
     prepared = store.write_preparation('.preparation.json', preparation)
+    report = _first_pass_report(execution, preparation, prepared, store)
+    store.save(report)
+    for group in preparation.groups:
+        result = run_prepared_group(preparation, group.group_id, client)
+        verification = verify_evidence_result(preparation, result)
+        report['groups'].append({'group_id': group.group_id, 'result': result, 'verification': verification})
+        store.save(report)
+    report['status'] = _first_pass_status(execution, report['groups'])
+    store.save(report)  # Persist the first accepted/failed pass before any supplemental work.
+    return _complete(execution, followup(report), store, preparation)
+
+
+def _first_pass_report(execution, preparation, prepared, store):
+    """Attempt report before its organizer pass (no groups yet): source state of the base pair (base execution,
+    `prepared` = its preparation's link), which `store` makes the attempt's pending pair."""
     report = {'schema_version': store.schema_version, 'source_run_id': execution['run_id'], 'status': 'running',
               'source_execution_file': store.source_execution(),
               'research_question': preparation.research_question,
@@ -514,15 +557,7 @@ def _organize(execution, client, store, followup):
     report['assessed_filters']=deepcopy(preparation.query_context.get('assessed_filters',[]))
     report['plan_material_status']=plan_status(execution,preparation)
     report['material_requirements']={g.group_id:required_fields(preparation,g) for g in preparation.groups}
-    store.save(report)
-    for group in preparation.groups:
-        result = run_prepared_group(preparation, group.group_id, client)
-        verification = verify_evidence_result(preparation, result)
-        report['groups'].append({'group_id': group.group_id, 'result': result, 'verification': verification})
-        store.save(report)
-    report['status'] = _first_pass_status(execution, report['groups'])
-    store.save(report)  # Persist the first accepted/failed pass before any supplemental work.
-    return _complete(execution, followup(report), store, preparation)
+    return report
 
 
 def _first_pass_status(execution, groups):
@@ -589,9 +624,13 @@ _FOLLOWUP_KEYS = frozenset({'initial_coverage_decisions', 'followup', 'supplemen
 def resume_organization(run, client):
     """Layout 1.1 follow-up retry: the committed working attempt p whose first pass completed is continued by a new
     attempt r = p's first-pass report + resumed_from p, then the follow-up part; p is never written again. The pair
-    stays the committed one until r ends (Q4 b). An attempt whose first pass did not finish -> re-organize."""
+    stays the committed one until r ends (Q4 b). An attempt whose first pass did not finish -> re-organize. A converted
+    legacy run with no attempt yet continues its legacy checkpoint instead (_resume_legacy)."""
     manifest = run.manifest
     working = manifest.working.organization if manifest is not None else None
+    if working is None and manifest is not None and manifest.files.converted_from \
+            and manifest.stages.organization is None:
+        return _resume_legacy(run, client)
     if working is None or not sealed_run_file(run.path(working)):
         raise ValueError(f'{run.directory}: no organizer attempt to resume; re-organize with organize_execution(run, '
                          'client)')
@@ -633,17 +672,71 @@ def _check_resumed_pair(run, working, report, execution, name):
 
 
 def _first_pass_attempt(run, working):
-    """Attempt that ran the first pass `working` carries: a resumed attempt copies its predecessor's first pass, link
-    included, and names it in resumed_from -> follow resumed_from to the attempt without one. Cycle or missing file ->
+    """Attempt that sealed the first-pass preparation `working` links: a resumed attempt copies its predecessor's first
+    pass, link included, and names it in resumed_from -> follow resumed_from while it names an attempt; the attempt
+    without one, or resumed from a legacy checkpoint (_resume_legacy: seals its own), is it. Cycle or missing file ->
     None (refused)."""
     name, seen = working, set()
     while name not in seen and sealed_run_file(run.path(name)):
         seen.add(name)
         previous = load_organization_attempt(run.path(name)).resumed_from
-        if previous is None:
+        if previous is None or not _ATTEMPT_REPORT.fullmatch(previous):
             return name
         name = previous
     return None
+
+
+_ATTEMPT_REPORT = re.compile(r'organization\.\d+\.json')  # an organizer attempt's report (run_layout name grammar)
+
+
+def legacy_organization_first_pass(document):
+    """Legacy organization checkpoint (unversioned / 1.0 `organization.json`) -> the first pass a layout 1.1 attempt
+    continues: its organizer groups. Dropped: links and material_delivery (the attempt seals its own preparation and
+    names its own pair), every other key (recomputed from the base execution) and the follow-up part (rerun). Refused
+    -> re-organize: the `initial_*` generation (pre-1.0 re-organization report), a first pass not finished, no groups."""
+    prior = sorted(LegacyOrganizationReport.PRIOR_ONLY & document.keys())
+    if prior:
+        raise ValueError(f'Legacy organization checkpoint of the {prior} generation cannot be resumed; re-organize with '
+                         'organize_execution(run, client)')
+    if document.get('status') in (None, 'running') or not isinstance(document.get('groups'), list):
+        raise ValueError('Legacy organization checkpoint has no finished first pass to resume; re-organize with '
+                         'organize_execution(run, client)')
+    return {'groups': deepcopy(document['groups'])}
+
+
+def _resume_legacy(run, client):
+    """Converted legacy run, no attempt yet: new attempt r continues the legacy checkpoint the legacy pair rule reads
+    (stage_artifacts.legacy_checkpoint) through legacy_organization_first_pass, after checking its groups were
+    organized from the base execution's material: its source execution, if recorded, is the base; its preparation
+    equals the recompute on every field Agent 2 reads (records, collections, groups, context; the organizer prompt in
+    model_inputs is code of its day, not material). r seals the recompute as its own first-pass preparation and names
+    the checkpoint in resumed_from; the checkpoint is never written. Pair switch as resume_organization."""
+    try:
+        name, document, source, prepared = legacy_checkpoint(run.path(run.manifest.files.converted_from))
+    except ValueError as exc:
+        raise ValueError(f'{run.directory}: no legacy organization checkpoint to resume ({exc}); re-organize with '
+                         'organize_execution(run, client)') from exc
+    first_pass = legacy_organization_first_pass(document)
+    execution, base = _base_execution(run)
+    preparation = prepare_execution(execution)
+    try:
+        if not (prepared and Path(prepared).is_file() and (
+                source is None or Path(source).resolve() == run.path(base).resolve())):
+            raise ValueError('no first-pass preparation of the base execution recorded')
+        verify_saved_preparation(json.loads(Path(prepared).read_text(encoding='utf-8')), preparation)
+    except ValueError as exc:
+        raise ValueError(f'{name}: its groups were not organized from the base execution\'s material ({exc}); '
+                         're-organize with organize_execution(run, client)') from exc
+    validate_organization_run(execution, dict(source_run_id=document.get('source_run_id'), **first_pass))
+    store = _RunAttempt(run, base)
+    report = _first_pass_report(execution, preparation, store.write_preparation('.preparation.json', preparation),
+                                store)
+    report['groups'] = first_pass['groups']
+    report['status'] = _first_pass_status(execution, report['groups'])
+    report['resumed_from'] = name
+    store.save(report)  # org.r + attempt start commit (working.organization = org.r)
+    return store.run_attempt(lambda: _complete(
+        execution, _finish_followup(execution, report, client, store), store, preparation))
 
 
 def finish_followup(execution, report, client, output_path):

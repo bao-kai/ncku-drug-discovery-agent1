@@ -6,7 +6,7 @@ from pathlib import Path
 from evidence_models import EvidencePreparation, resolve_json_pointer
 from evidence_selection import group_selection_scope
 from execution_coverage import collection_contract_recorded
-from execution_organization import material_delivery_metadata, prepare_execution
+from execution_organization import material_delivery_metadata, prepare_execution, verify_saved_preparation
 from run_records import same_json
 from stage_artifacts import RunManifest, load_linked_run
 from local_material import basic_record_inventory, plan_status
@@ -16,33 +16,6 @@ from local_material import basic_record_inventory, plan_status
 _DELIVERY_METADATA = ('producer', 'source_run_id', 'preparation_file', 'execution_file', 'source_records_pointer',
                       'source_context_pointer', 'source_collections_pointer', 'source_record_count', 'scope')
 # query_context keys Agent 2 reads (directly or via inventory / group scope / Plan status / identities).
-_CONTEXT_INPUTS = ('manifest', 'execution_calls', 'native_target_scopes', 'executed_filters', 'assessed_filters',
-                   'execution_coverage', 'uniprot_targets', 'human_confirmed_context', 'research_clarification',
-                   'native_record_identities', 'selection_audits')
-
-
-def _verify_saved_copy(saved, recomputed):
-    """Saved preparation (raw JSON, the cited copy) must equal the recompute on every field Agent 2 reads or cites.
-
-    Raw, not the parsed model: Pydantic coercion (int -> datetime, "2" -> 2, true -> 1) and dropped extra keys
-    would hide a saved-file difference that references then cite.
-    Omitted context key accepted only where the recompute lacks it or is empty (legacy shape, nothing hidden).
-    Group context_snapshot_ids excluded: never an Agent 2 input; legacy organizers stored follow-up context there.
-    """
-    fresh = json.loads(recomputed.model_dump_json())
-    def groups(p):
-        return [{k: v for k, v in g.items() if k != 'context_snapshot_ids'} for g in p['groups']]
-    for field, view in [('source_run_id', None), ('research_question', None), ('source_records', None),
-                        ('source_collections', None), ('groups', groups)]:
-        if field not in saved or not same_json(*(view(p) if view else p[field] for p in (saved, fresh))):
-            raise ValueError(f'Agent 2 preparation {field} differs from source execution')
-    copied, expected = saved.get('query_context', {}), fresh['query_context']
-    for key in _CONTEXT_INPUTS:
-        same = (key in expected and same_json(copied[key], expected[key])) if key in copied else not expected.get(key)
-        if not same:
-            raise ValueError(f'Agent 2 preparation query_context {key} differs from source execution')
-
-
 class Agent2MaterialReader:
     """The full ledger stays local. A selection is not a scientific qualification.
 
@@ -79,7 +52,7 @@ class Agent2MaterialReader:
         # Recomputed, not read: same function the Organizer writes with. A saved-copy edit cannot reach Agent 2.
         self.preparation = prepare_execution(self.execution)
         try:
-            _verify_saved_copy(saved, self.preparation)
+            verify_saved_preparation(saved, self.preparation)
         except ValueError as strict:
             # Execution written before the Plan collection contract: its copy may be the then-writer's output. One exact
             # legacy recompute, verified and served as is; any other difference keeps the current error.
@@ -87,7 +60,7 @@ class Agent2MaterialReader:
                 raise
             try:
                 legacy = prepare_execution(self.execution, pre_contract=True)
-                _verify_saved_copy(saved, legacy)
+                verify_saved_preparation(saved, legacy)
             except ValueError:
                 raise strict from None
             self.preparation = legacy

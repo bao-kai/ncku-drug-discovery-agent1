@@ -16,18 +16,21 @@ a comparison of spellings. A RunDirectory is built only by create / open: direct
 -> no caller value reaches the identity gate.
 Single writer per run assumed (no lock). Every write goes through run_records.write_text (temp + os.replace: replaces
 the directory entry, never writes through a link).
+Legacy run (unversioned / 1.0 summary): converted on a writer's first touch (open, decision Q3 a); reading never converts.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 from pathlib import Path
 
 from run_records import write_text
-from stage_artifacts import (MANIFEST, RunManifest, check_manifest, load_manifest, run_file_name, save_manifest,
-                             sealed_run_file)
+from stage_artifacts import (MANIFEST, RunManifest, check_linked_manifest, check_manifest, is_run_manifest,
+                             legacy_manifest, load_manifest, run_file_name, save_manifest, sealed_run_file)
 
 _ATTEMPT = re.compile(r'organization\.(\d+)(?:\.|$)', re.IGNORECASE)  # organization.<r>.json and its derived family
+LEGACY_SUMMARY = 'summary.legacy.json'  # files.converted_from: the legacy summary's bytes as they were before conversion
 
 
 def _highest_attempt(manifest: RunManifest | None, names=()) -> int:
@@ -64,9 +67,29 @@ class RunDirectory:
 
     @classmethod
     def open(cls, directory) -> RunDirectory:
-        """Existing layout 1.1 run; a legacy summary fails the manifest's version gate."""
+        """Existing run, for a writer: layout 1.1 as committed; a legacy summary is converted first (_convert_legacy)."""
         directory = Path(directory).resolve()
-        return cls._bind(directory, load_manifest(directory / MANIFEST))
+        raw = (directory / MANIFEST).read_bytes()
+        if is_run_manifest(json.loads(raw.decode('utf-8'))):
+            return cls._bind(directory, load_manifest(directory / MANIFEST))
+        return cls._convert_legacy(directory, raw)
+
+    @classmethod
+    def _convert_legacy(cls, directory, raw) -> RunDirectory:
+        """Legacy run -> layout 1.1 (R2 §6): seal summary.legacy.json = the summary's bytes, then COMMIT the first
+        manifest (stage_artifacts.legacy_manifest) once the 1.1 reader loads it; legacy files stay as written, attempts
+        start at organization.1. A stop before the commit leaves the legacy summary effective; the next touch reuses a
+        byte-equal seal, any other existing summary.legacy.json is refused."""
+        run = cls._bind(directory, None)
+        document = legacy_manifest(directory / MANIFEST, LEGACY_SUMMARY)  # refusals before any write
+        sealed = run.path(LEGACY_SUMMARY)
+        if not os.path.lexists(sealed):
+            run.seal(LEGACY_SUMMARY, raw.decode('utf-8'), newline='')  # no newline translation: the old bytes
+        elif not sealed_run_file(sealed) or sealed.read_bytes() != raw:
+            raise FileExistsError(f'{sealed} exists and is not this legacy summary; conversion refused')
+        check_linked_manifest(directory / MANIFEST, document)  # the converted run loads before it becomes effective
+        run.commit(document)
+        return run
 
     @property
     def directory(self) -> Path:
@@ -97,12 +120,12 @@ class RunDirectory:
         included -> an attempt number is never reused."""
         return 1 + _highest_attempt(self._manifest, (p.name for p in self._directory.iterdir()))
 
-    def seal(self, name, text):
+    def seal(self, name, text, newline=None):
         """Write a complete file once; a taken name is refused (os.replace would overwrite)."""
         path = self.path(name)
         if self._taken(name):
             raise FileExistsError(f'Run file name already taken (on disk or linked by the manifest): {path}')
-        write_text(path, text)
+        write_text(path, text, newline=newline)
 
     def ckpt(self, name, text):
         """Atomic replace of a working (progress) file; any other taken name is refused (invariant W)."""

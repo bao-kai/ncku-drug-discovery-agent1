@@ -1,7 +1,8 @@
 """Layout 1.1 hard-stop property (R2 §7.1): at either side of every atomic write of a flow, the run is a committed state.
 
 Rows (flow, follow-up clock, PMID 456 tool behaviour): interrupt_flows.FLOWS_1_1 through the real run_query,
-organize-evidence --run, resume_organization and execute-plan --run. Per row the uninterrupted last phase is measured
+organize-evidence --run, resume_organization and execute-plan --run; interrupt_flows.FLOWS_CONVERTED: an S0 legacy run
+converted on touch by organize-evidence --run / resume_organization (Q3 a), stops across the conversion writes too. Per row the uninterrupted last phase is measured
 first -- helper write count W and commit list C (RunDirectory.commit spy), never frozen -- then rerun with a hard stop at
 each of the 2W stop points (k, 'temp' | 'replaced') of interrupt_flows.guarded:
 - P1: summary.json is absent or equals the last commit whose replace completed before the stop (elapsed times aside);
@@ -9,8 +10,10 @@ each of the 2W stop points (k, 'temp' | 'replaced') of interrupt_flows.guarded:
 - P3: Agent2MaterialReader loads it, partial iff no preparation is committed (both directions), else the base or the
   follow-up record set;
 - P4: the outcome tokens over the stop points follow the flow's spec (R2 §5): N = no summary, P = partial, else the
-  record set (B, F) + the organizer attempt whose pair the manifest names (organization.<n>.* names): successive
-  attempts with the same record set are told apart, so a pair switch that never happens fails.
+  record set (B, F) + the organizer attempt whose pair the manifest names (organization.<n>.* names; 0 = a converted
+  run's legacy pair): successive attempts with the same record set are told apart, so a pair switch that never happens
+  fails. A legacy summary still effective (stop before the conversion commit) -> L + what the legacy pair rule reads
+  (P, B, F): conversion keeps Agent 2's record set (LB -> B0, LF -> F0, LP -> P).
 Follow-up clock: the last phase continues the setup's ticking clock (interrupt_flows._clock), so in a ticking row the
 setup's and the last attempt's follow-up executions differ; a fixed row's are identical.
 Every run, setup included, writes run files only through run_records.write_text (bypass guard).
@@ -28,10 +31,11 @@ import pytest
 
 from agent2_material import Agent2MaterialReader
 from evidence_models import EvidencePreparation
-from interrupt_flows import EPOCH, Bypass, FLOWS_1_1, HardStop, followup_times, guarded, run_flow, setup_flow
+from interrupt_flows import (EPOCH, Bypass, FLOWS_1_1, FLOWS_CONVERTED, HardStop, followup_times, guarded, run_flow,
+                             setup_flow)
 from natural_language_planner import PlannerRunReport
 from schemas import QueryManifestV2
-from stage_artifacts import load_execution, load_manifest, load_organization_attempt, sealed_run_file
+from stage_artifacts import is_run_manifest, load_execution, load_manifest, load_organization_attempt, sealed_run_file
 
 RECORD_SETS = {(1, '939d0bc7'): 'B', (2, '5b7d6ed5'): 'F'}
 # flow[-pmid] -> outcome tokens over the stop points in order (R2 §5; Q4 b: an organized run switches its pair to the
@@ -41,12 +45,17 @@ SPEC = {
     'initial': 'N+P+(B1)+(F1)+', 'execute-plan': 'N+P+(B1)+(F1)+',
     'a': '(B1)+(F2)+', 'b': '(B1)+(F2)+', 'c': '(F1)+(F2)+', 'd': '(F1)+(F2)+',
     'd-timeout': '(B1)+(B2)+', 'd-not_found': '(B1)+(B2)+',
+    # Converted: legacy summary, conversion commit (legacy pair, same record set), attempt 1 (Q4 b as any organized run).
+    'legacy-a': '(LB)+(B0)+(F1)+', 'legacy-b': '(LB)+(B0)+(F1)+', 'legacy-c': '(LF)+(F0)+(F1)+',
+    'legacy-d': '(LF)+(F0)+(F1)+', 'legacy-d-timeout': '(LB)+(B0)+(B1)+', 'legacy-p': '(LP)+P+(B1)+(F1)+',
 }
 ATTEMPT = re.compile(r'organization\.(\d+)\.')  # R2 name grammar: an attempt's derived files
 ROWS = [('initial', 'fixed', 'success'), ('initial', 'ticking', 'success'), ('a', 'fixed', 'success'),
         ('a', 'ticking', 'success'), ('b', 'fixed', 'success'), ('b', 'ticking', 'success'),
         ('c', 'fixed', 'success'), ('c', 'ticking', 'success'), ('d', 'fixed', 'success'), ('d', 'ticking', 'success'),
-        ('d', 'ticking', 'timeout'), ('d', 'ticking', 'not_found'), ('execute-plan', 'fixed', 'success')]
+        ('d', 'ticking', 'timeout'), ('d', 'ticking', 'not_found'), ('execute-plan', 'fixed', 'success'),
+        ('legacy-a', 'fixed', 'success'), ('legacy-b', 'fixed', 'success'), ('legacy-c', 'fixed', 'success'),
+        ('legacy-d', 'fixed', 'success'), ('legacy-d', 'ticking', 'timeout'), ('legacy-p', 'fixed', 'success')]
 
 
 def _timeless(value):
@@ -57,8 +66,10 @@ def _timeless(value):
 
 
 def _on_disk(run):
+    """summary.json without elapsed times; a legacy summary's absolute links with the run directory as {RUN}."""
     path = run / 'summary.json'
-    return _timeless(json.loads(path.read_text(encoding='utf-8'))) if path.exists() else None
+    text = path.read_text(encoding='utf-8').replace(json.dumps(str(run))[1:-1], '{RUN}') if path.exists() else None
+    return _timeless(json.loads(text)) if text else None
 
 
 def _gated(run):
@@ -86,19 +97,26 @@ def _gated(run):
     return manifest
 
 
+def _record_set(reader):
+    return RECORD_SETS[(len(reader.records), hashlib.sha256(json.dumps(sorted(reader.records)).encode()).hexdigest()[:8])]
+
+
 def _outcome(run):
-    """P2 + P3 -> outcome token N, P or record set + pair attempt (B1, F2, ...)."""
+    """P2 + P3 -> outcome token N, P or record set + pair attempt (B1, F2, B0, ...); L + P / record set while a legacy
+    summary is effective."""
     if not (run / 'summary.json').exists():
         return 'N'
+    if not is_run_manifest(json.loads((run / 'summary.json').read_bytes())):
+        reader = Agent2MaterialReader(run / 'summary.json')
+        return 'L' + ('P' if reader.preparation is None else _record_set(reader))
     manifest = _gated(run)
     reader = Agent2MaterialReader(run / 'summary.json')
     partial = manifest.material is None or manifest.material.preparation is None
     assert (reader.preparation is None) == partial and bool(reader.records) != partial  # P3, both directions
     if partial:
         return 'P'
-    digest = hashlib.sha256(json.dumps(sorted(reader.records)).encode()).hexdigest()[:8]
-    attempt = ATTEMPT.match(manifest.material.preparation).group(1)
-    return RECORD_SETS[(len(reader.records), digest)] + attempt
+    attempt = ATTEMPT.match(manifest.material.preparation)
+    return _record_set(reader) + (attempt.group(1) if attempt else '0')
 
 
 @pytest.mark.parametrize('flow,clock,pmid', ROWS, ids=['-'.join(r) for r in ROWS])
@@ -178,4 +196,4 @@ def test_after_the_stop_no_write_reaches_the_run(tmp_path):
 
 
 def test_every_flow_has_a_row_and_a_spec():
-    assert {r[0] for r in ROWS} == set(FLOWS_1_1) <= set(SPEC)
+    assert {r[0] for r in ROWS} == set(FLOWS_1_1) | set(FLOWS_CONVERTED) <= set(SPEC)

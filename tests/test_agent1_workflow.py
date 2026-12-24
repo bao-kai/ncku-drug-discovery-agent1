@@ -274,10 +274,18 @@ def test_no_commit_after_the_organizer_success_can_turn_it_into_workflow_error(m
     assert outcome(tmp_path/'run') == 3
 
 
-def test_organize_evidence_run_refuses_a_legacy_run_and_names_the_in_place_form(monkeypatch, tmp_path):
+def test_organize_evidence_run_converts_a_legacy_run_then_organizes_attempt_1(monkeypatch, tmp_path):
+    from interrupt_flows import _common_mocks
     run = materialize('error-summary-base', tmp_path)
     before = {p.name: p.read_bytes() for p in run.iterdir()}
-    with pytest.raises(ValueError, match='--execution DIR/execution.json --output DIR/organization.json'):
-        cli(monkeypatch, 'organize-evidence', '--run', run)
-    assert {p.name: p.read_bytes() for p in run.iterdir()} == before
-    assert outcome(run) == 1  # legacy pair rule: the summary's base pair
+    monkeypatch.setattr(sys, 'argv', ['agent.py', 'organize-evidence', '--run', str(run)])
+    with contextlib.ExitStack() as stack:  # NIM client and key mocked here: cli's monkeypatch would outlive them
+        _common_mocks(stack, 'fixed', 'success', 0)
+        agent.main()
+    manifest = sealed_manifest(run)
+    assert (run/'summary.legacy.json').read_bytes() == before.pop('summary.json')
+    assert {n: (run/n).read_bytes() for n in before} == before  # legacy files stay as written
+    assert (manifest.files.converted_from, manifest.files.execution) == ('summary.legacy.json', 'execution.json')
+    assert manifest.stages.organization.attempt == 1
+    assert manifest.material.preparation == 'organization.1.followup.preparation.json'
+    assert outcome(run) == 2

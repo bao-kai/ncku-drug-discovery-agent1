@@ -8,7 +8,8 @@ BaseException raised from it, which no `except Exception` path catches.
 
 Layout 1.1 (`run_flow`): the real run_query / organize-evidence --run / resume_organization / execute-plan --run with
 the same mocks plus planner model (runtime_payload, real planner) and PlanExecutor (saves trial_execution as the base
-execution, run id fixed -> same snapshot ids as the legacy flows). `guarded` hooks run_records.write_text, the one
+execution, run id fixed -> same snapshot ids as the legacy flows). Converted flows (FLOWS_CONVERTED): the setup is an S0
+legacy fixture; organize-evidence --run / resume_organization convert it on touch (decision Q3 a), then run attempt 1. `guarded` hooks run_records.write_text, the one
 atomic-write helper: its Path.replace of its own temp is write k, stop points (k, 'temp') = temp written, not
 replaced, and (k, 'replaced'). Helper temps = the names run_records' own tempfile.mkstemp returned (tracked, never a
 name prefix: a plain write to `~x` + os.replace would otherwise overwrite summary.json unseen). Bypass guard: while
@@ -202,6 +203,14 @@ FLOWS_1_1 = {
     'd': ('after_followup_commit', 'resume'),  # caught error after the follow-up pair commit, then resume
     'execute-plan': (None, 'execute_plan'),  # execute-plan --plan P --run DIR --organize
 }
+# Legacy run converted on touch: flow -> (S0 seed fixture per PMID 456 behaviour, last phase).
+FLOWS_CONVERTED = {
+    'legacy-a': ({'success': 'error-summary-base'}, 'organize_evidence'),  # caught Organizer error, base pair
+    'legacy-b': ({'success': 'error-summary-first-pass'}, 'resume'),  # first pass done, follow-up execution raised
+    'legacy-c': ({'success': 'summary-followup-complete'}, 'organize_evidence'),  # finished run re-organized
+    'legacy-d': ({'success': 'error-summary-followup', 'timeout': 'error-summary-followup-timeout-retry'}, 'resume'),
+    'legacy-p': ({'success': 'preparation-unlinked'}, 'organize_evidence'),  # base execution, no preparation linked
+}
 RUN_ID = trial_execution()['run_id']  # snapshot ids hash the run id: the legacy flows' record digests need it
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
 
@@ -394,8 +403,11 @@ def setup_flow(flow, clock, pmid, root):
     """root/run as the flow's setup leaves it (none for initial / execute-plan; root/plan.json for execute-plan).
     Returns (the setup's RunWrites (bypass list), follow-up clock ticks it used: run_flow's `start`)."""
     from schemas import QueryManifestV2
-    failure, phase = FLOWS_1_1[flow]
     root.mkdir(parents=True, exist_ok=True)
+    if flow in FLOWS_CONVERTED:  # the fixture as a pre-1.1 writer left it; no 1.1 write in the setup
+        run = materialize(FLOWS_CONVERTED[flow][0][pmid], root)
+        return RunWrites(run, None), seed_ticks(run)
+    failure, phase = FLOWS_1_1[flow]
     if phase == 'execute_plan':
         (root / 'plan.json').write_text(QueryManifestV2.model_validate(_payload()).model_dump_json(indent=2),
                                         encoding='utf-8')
@@ -412,10 +424,14 @@ def setup_flow(flow, clock, pmid, root):
 
 
 def run_flow(flow, clock, pmid, setup, root, stop=None, on_commit=None, *, start):
-    """Copies the setup state `setup` to `root`, then runs the flow's last phase under `guarded(root/'run', stop)`,
+    """Copies the setup state `setup` to `root` (a converted flow's fixture materialized at `root`), then runs the flow's last phase under `guarded(root/'run', stop)`,
     follow-up clock from tick `start` (setup_flow's); on_commit(writes, manifest) after each completed
     RunDirectory.commit. Returns the RunWrites."""
-    shutil.copytree(setup, root)
+    if flow in FLOWS_CONVERTED:  # materialized here, not copied: a legacy run's absolute links name its own directory
+        root.mkdir(parents=True)
+        materialize(FLOWS_CONVERTED[flow][0][pmid], root)
+    else:
+        shutil.copytree(setup, root)
     with contextlib.ExitStack() as stack, guarded(root / 'run', stop) as writes:
         payload, _ = _layout_mocks(stack, clock, pmid, start)
         if on_commit is not None:
@@ -427,7 +443,7 @@ def run_flow(flow, clock, pmid, setup, root, stop=None, on_commit=None, *, start
                 return manifest
             stack.enter_context(mock.patch.object(RunDirectory, 'commit', commit))
         try:
-            _phase(FLOWS_1_1[flow][1], root, payload, stack)
+            _phase((FLOWS_1_1.get(flow) or FLOWS_CONVERTED[flow])[1], root, payload, stack)
         except HardStop:
             assert writes.dead, 'HardStop raised by no stop point'
     return writes

@@ -145,7 +145,7 @@ def test_mismatched_run_values_and_delivery_index_cannot_be_analyzed(material_ru
     with pytest.raises(ValueError):Agent2MaterialReader(material_run)
 
 
-# Recompute layer: the field _verify_saved_copy names.
+# Recompute layer: the field verify_saved_preparation names.
 PREPARATION_RECOMPUTE={'raw_value':'source_records','plan':'query_context manifest','score_0_to_false':'source_records',
     'score_0_to_float':'source_records','score_0_to_negative_float':'source_records',
     'tractability_false_to_0':'source_records','forged_clarification':'query_context research_clarification',

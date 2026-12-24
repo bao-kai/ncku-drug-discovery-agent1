@@ -43,19 +43,20 @@ def _unlimited(directory):
     return '\\\\?\\UNC\\' + full[2:] if full.startswith('\\\\') else '\\\\?\\' + full
 
 
-def write_text(path, text, encoding='utf-8'):
+def write_text(path, text, encoding='utf-8', newline=None):
     """Atomic Path.write_text: unique same-dir temp + os.replace -> a stop mid-write leaves the previous file whole.
     Temp created exclusively (mkstemp) per write: a fixed name would clobber a real sibling file and let two writers of
     one path interleave into one temp. Temp opened by extended-length path -> its length never limits the write (a temp
     name longer than the target's would push a path at MAX_PATH over it); the replace names the target as given -> the
     target path fails or succeeds exactly as the plain write's.
-    Removed on an error; a killed process leaves it. Text mode as Path.write_text -> same bytes as the plain write."""
+    Removed on an error; a killed process leaves it. Text mode as Path.write_text -> same bytes as the plain write;
+    newline='' -> no newline translation (exact bytes of a decoded file)."""
     path = Path(path)
     descriptor, name = tempfile.mkstemp(prefix=TEMP_PREFIX, dir=_unlimited(path.parent))
     temporary = Path(name)
     try:
         os.close(descriptor)
-        with temporary.open('w', encoding=encoding) as f:
+        with temporary.open('w', encoding=encoding, newline=newline) as f:
             f.write(text)
             f.flush()
         temporary.replace(path)

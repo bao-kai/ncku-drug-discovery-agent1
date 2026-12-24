@@ -266,11 +266,11 @@ def _stop_at(monkeypatch, stop=None, after=False):
     import stage_artifacts
     from run_records import write_text as real
     names = []
-    def write(path, text, encoding='utf-8'):
+    def write(path, text, encoding='utf-8', newline=None):
         names.append(Path(path).name)
         if len(names) == stop and not after:
             raise HardStop
-        real(path, text, encoding)
+        real(path, text, encoding, newline)
         if len(names) == stop and after:
             raise HardStop
     monkeypatch.setattr(run_layout, 'write_text', write)

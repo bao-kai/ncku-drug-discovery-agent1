@@ -449,7 +449,7 @@ def parse_args() -> argparse.Namespace:
     execute_target.add_argument("--output", help="Bare execution file; --organize writes legacy files beside it")
     execute_plan.add_argument("--organize", action="store_true", help="Organize collected source material with hosted NIM")
     organize = subparsers.add_parser("organize-evidence", help="Organize a saved V2 execution without re-fetching tools")
-    organize.add_argument("--run", help="Layout 1.1 run directory: a new organizer attempt on its base execution")
+    organize.add_argument("--run", help="Run directory: a new organizer attempt on its base execution (a legacy run is converted to layout 1.1 first)")
     organize.add_argument("--execution", help="Bare execution file (with --output): legacy in-place organization files")
     organize.add_argument("--output")
     run_query = subparsers.add_parser("run-query", help="Hosted NIM natural language -> executable Plan -> tools -> organization and one-round follow-up")
@@ -471,16 +471,6 @@ def _organize_with_nim(organize, location):
     console.print(f"Organization: {result['status']}; {len(result['groups'])} groups; {location}")
     if result['status'] not in {'references_validated', 'no_material'}:
         raise SystemExit(1)
-
-
-def _open_run(directory):
-    from run_layout import RunDirectory
-    from stage_artifacts import ArtifactVersionError
-    try:
-        return RunDirectory.open(directory)
-    except ArtifactVersionError as exc:
-        raise ValueError(f'{exc}. A legacy run is re-organized in place with --execution DIR/execution.json --output '
-                         'DIR/organization.json') from exc
 
 
 def main() -> None:
@@ -508,8 +498,10 @@ def main() -> None:
         if args.run is not None:
             if args.execution is not None or args.output is not None:
                 raise ValueError("organize-evidence takes --run DIR, or --execution FILE --output FILE")
-            run = _open_run(args.run)
-            _organize_with_nim(lambda client: organize_execution(run, client), run.directory / 'summary.json')
+            from run_layout import RunDirectory
+            # Opened once the client exists: a legacy run is converted (Q3 a) only when an attempt can follow.
+            _organize_with_nim(lambda client: organize_execution(RunDirectory.open(args.run), client),
+                               Path(args.run) / 'summary.json')
             return
         if args.execution is None or args.output is None:
             raise ValueError("organize-evidence takes --run DIR, or --execution FILE --output FILE")

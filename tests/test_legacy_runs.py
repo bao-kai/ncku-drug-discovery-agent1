@@ -49,8 +49,11 @@ EXPECTED = {
     # workflow_error summary after the follow-up preparation save; finish_followup retry rewrites in place.
     'error-summary-followup': ('F', (FOLLOWUP_EXECUTION, FOLLOWUP_PREPARATION)),  # d-fixed-0-head
     'error-summary-followup-ticking-retry': ('E', (FOLLOWUP_EXECUTION, FOLLOWUP_PREPARATION)),  # d-ticking-1-head
-    # PMID 456 timed out on both attempts: the follow-up pair holds the base record only.
+    # PMID 456 timed out / not found on both attempts: the follow-up pair holds the base record only.
     'error-summary-followup-timeout-retry': ('B', (FOLLOWUP_EXECUTION, FOLLOWUP_PREPARATION)),  # d-ticking-timeout-0-head
+    'error-summary-followup-not-found-retry': ('B', (FOLLOWUP_EXECUTION, FOLLOWUP_PREPARATION)),  # d-ticking-not_found-0-head
+    # workflow_error summary after the first pass, follow-up execution raised before any follow-up file.
+    'error-summary-first-pass': ('B', (EXECUTION, PREPARATION)),  # b-fixed-0-head (= b-ticking-0-head)
     'unversioned-organization-base': ('B', (EXECUTION, PREPARATION)),  # initial-fixed-7-main
     'unversioned-organization-followup-execution-only': ('E', (FOLLOWUP_EXECUTION, PREPARATION)),  # initial-fixed-11-main
     'unversioned-summary-followup-complete': ('F', (FOLLOWUP_EXECUTION, FOLLOWUP_PREPARATION)),  # initial-fixed-17-main

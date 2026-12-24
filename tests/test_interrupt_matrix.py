@@ -1,15 +1,15 @@
-"""Legacy writers still in product after layout 1.1, hard-stopped at any file write: HEAD's Agent 2 reads what
+"""Legacy writers still in product after layout 1.1 (Q2 b), hard-stopped at any file write: HEAD's Agent 2 reads what
 6206aad's read.
 
 Rows `flow-clock[-pmid]`: interrupt_flows.FLOWS x follow-up clock (x PMID tool behaviour, default success) x hard stop
 after write k of the flow's legacy writer, files written by HEAD's writer and as 6206aad's writer wrote them
-(interrupt_flows.as_main_wrote). Each row's setup is the S0 fixture its run_query setup produced (test_legacy_runs).
+(interrupt_flows.as_main_wrote). Each row's setup is the S0 fixture 861c5a1's run_query left for it (test_legacy_runs).
 EXPECTED = 6206aad's Agent2MaterialReader on each state, run in a 6206aad checkout on states its own writer produced
 and on HEAD-written states (identical outcomes): B = base pair, 1 record (ids digest 939d0bc7); F = follow-up pair,
 2 records (5b7d6ed5); P = no preparation (source-only partial); E = rejected. Character k of a row = stop after write
-k. A ticking row reuses its fixed-clock seed: the clock acts only on the legacy writer's follow-up. Rows whose setup has
-no S0 fixture were dropped with the legacy run_query writer: initial-* (that writer), b-* (no seed with a completed
-first pass and no follow-up execution), d-ticking-not_found (no not_found seed).
+k. A ticking row reuses its fixed-clock seed, except d-ticking-timeout and d-ticking-not_found (seeds written with the
+ticking clock); the clock acts on the legacy writer's follow-up. Layout 1.1 writers (run_query, organize-evidence --run, resume_organization,
+execute-plan --run): test_run_interrupts.
 """
 import pytest
 
@@ -19,12 +19,15 @@ OUTCOMES = {'B': '1:939d0bc7', 'F': '2:5b7d6ed5', 'P': 'partial', 'E': 'error'}
 EXPECTED = {
     'a-fixed': 'BBBBBBBBBBBB',
     'a-ticking': 'BBBBBBBBBBBB',
+    'b-fixed': 'BBBBBBB',
+    'b-ticking': 'BBBBBBB',
     'c-fixed': 'FFFFFFFFFFFF',
     'c-ticking': 'FFFFFEEFFFFF',
     'd-fixed': 'FFFFFFF',
     'd-ticking': 'FEEFFFF',
     # Same PMID failure on both attempts: the retry rewrites the follow-up execution with new timestamps only.
     'd-ticking-timeout': 'BBBBB',
+    'd-ticking-not_found': 'BBBBB',
 }
 CELLS = [(row, k) for row, codes in EXPECTED.items() for k in range(len(codes))]
 

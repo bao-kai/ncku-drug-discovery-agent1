@@ -46,6 +46,7 @@ from schemas import (
 )
 from human_entity_context import HumanConfirmedEntityContext, HumanResearchClarification
 from planner_examples import build_few_shot_prompt
+from run_records import write_text
 from operation_rules import (
     evaluate_question_requirements,
     OperationRuleEvaluation, OperationRuleFinding, evaluate_operation_rules, build_metric_catalog_prompt,
@@ -1641,7 +1642,7 @@ class NaturalLanguageResearchPlanner:
                 return
             path = Path(checkpoint_path)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(make_report(status).model_dump_json(indent=2), encoding="utf-8")
+            write_text(path, make_report(status).model_dump_json(indent=2))  # atomic: a stop keeps the last checkpoint
 
         for attempt_number in range(1, max_attempts + 1):
             remaining_total = total_timeout - (perf_counter() - run_started)

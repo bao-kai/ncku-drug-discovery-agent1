@@ -65,13 +65,13 @@ def test_partial_sources_or_organizer_exception_keep_available_delivery(monkeypa
             workflow.run_query(payload['original_question'],object(),path)
         result=json.loads((path/'summary.json').read_text(encoding='utf-8'))
         assert result['status']=='workflow_error'
-        material=result['delivery']['material_delivery']
-        assert Path(material['preparation_file']).is_file() and material['source_record_count']>0
+        # The Organizer attempt committed its base pair before the error; the run manifest names it.
+        preparation=json.loads((path/result['material']['preparation']).read_text(encoding='utf-8'))
+        assert preparation['source_records']
     else:
         result=workflow.run_query(payload['original_question'],object(),path)
-        assert result['status']=='blocked_at_execution'
-    assert Path(result['delivery']['execution_file']).is_file()
-    assert json.loads(Path(result['delivery']['execution_file']).read_text(encoding='utf-8'))['calls']
+        assert result['status']=='blocked_at_execution' and result['material']['preparation'] is None
+    assert json.loads((path/result['material']['execution']).read_text(encoding='utf-8'))['calls']
 
 
 def test_followup_raw_delivery_is_saved_even_when_preparation_cannot_finish(monkeypatch,tmp_path):

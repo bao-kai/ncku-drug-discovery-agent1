@@ -16,6 +16,7 @@ from evidence_selection import study_subjects
 from model_roles import role as nim_role
 from operation_registry import OPERATION_TABLE
 from run_records import digest, error_record, read, redact, save
+from stage_artifacts import RunManifest
 from strict_json import parse_json_object
 
 ROOT = Path(__file__).resolve().parent
@@ -79,12 +80,31 @@ def _gap_failure_context(preparation, group_id, result):
     return dict(limitation='No conflicting native study locator could be resolved from this recorded response.')
 
 
+# Stage files a legacy summary's writer kept under fixed names.
+LEGACY_FILES = dict(planner_report='planner.report.json', plan='plan.json', execution='execution.json',
+                    organization='organization.json', research_clarification='research_clarification.json',
+                    human_confirmed_context='human_confirmed_context.json')
+
+
+def run_files(summary):
+    """Stage -> file name of the run. Layout 1.1: the manifest's working file of a stage (the attempt that failed),
+    else its sealed one, None = not written yet; legacy summary: LEGACY_FILES. The organization's derived family
+    (`.preparation.json`, `.followup.execution.json`, ...) follows its name by with_suffix in both layouts."""
+    if summary.get('schema_version') != RunManifest.CURRENT:
+        return dict(LEGACY_FILES)
+    working, files = summary.get('working') or {}, summary.get('files') or {}
+    return {stage: working.get(stage) or files.get(stage) for stage in LEGACY_FILES}
+
+
 def build_materials(summary, output_dir, exception=None):
     """Read this run's error metadata, not evidence bodies or earlier runs."""
     output_dir = Path(output_dir)
+    names = run_files(summary)
     errors, refs = [], []
     plan = None
     def artifact(name):
+        if name is None:
+            return {}
         path = output_dir / name
         if not path.exists():
             return {}
@@ -95,25 +115,26 @@ def build_materials(summary, output_dir, exception=None):
         errors.append(dict(id=f'F{len(errors)+1}', kind=kind, origin=origin,
                            expected=expected, actual=actual, **context))
 
-    planner = artifact('planner.report.json')
+    planner_name, execution_name, organization_name = names['planner_report'], names['execution'], names['organization']
+    planner = artifact(planner_name)
     attempts = planner.get('attempts') or []
     attempt = attempts[-1] if attempts else {}
-    plan = planner.get('final_plan') or attempt.get('candidate_plan') or artifact('plan.json') or {}
+    plan = planner.get('final_plan') or attempt.get('candidate_plan') or artifact(names['plan']) or {}
     if summary['status'] == 'blocked_at_planner':
         for i, finding in enumerate((attempt.get('operation_rule_evaluation') or {}).get('findings', [])):
             if finding.get('severity') == 'warning':
                 continue
-            observed('research_validation', f'planner.report.json#/attempts/{len(attempts)-1}/operation_rule_evaluation/findings/{i}',
+            observed('research_validation', f'{planner_name}#/attempts/{len(attempts)-1}/operation_rule_evaluation/findings/{i}',
                      finding.get('required_correction'), finding.get('problem'),
                      **_pick(finding, ['step_id','operation','rule_id','missing','input_entity_refs','requirement_excerpt','requirement_status']))
         acceptance = attempt.get('semantic_acceptance') or {}
         if acceptance.get('passed') is False:
             differences = {k: v for k, v in acceptance.items()
                            if v and (k.startswith('missing_') or k in {'forbidden_findings','unrecognized_operations','proposed_operations'})}
-            observed('research_validation', f'planner.report.json#/attempts/{len(attempts)-1}/semantic_acceptance',
+            observed('research_validation', f'{planner_name}#/attempts/{len(attempts)-1}/semantic_acceptance',
                      'Satisfy the recorded acceptance differences without weakening the question.', differences)
         for message in attempt.get('errors', []):
-            observed('unclassified', f'planner.report.json#/attempts/{len(attempts)-1}/errors',
+            observed('unclassified', f'{planner_name}#/attempts/{len(attempts)-1}/errors',
                      'A valid executable Plan under the supplied question and contracts.', message)
         # Generation failures are technical; no prompts, reasoning or raw model answers.
         for path in sorted(output_dir.glob('planner_call_*.result.json')):
@@ -123,23 +144,25 @@ def build_materials(summary, output_dir, exception=None):
                 observed('technical', path.name, 'A completed model response.',
                          _pick(result, ['status','finish_reason','error']))
 
-    execution = artifact('execution.json')
+    execution = artifact(execution_name)
     if execution.get('manifest'):
         plan = execution['manifest']
     for i, issue in enumerate(execution.get('preflight_issues', [])):
         step_id = issue.split(':', 1)[0]
-        observed('research_validation', f'execution.json#/preflight_issues/{i}',
+        observed('research_validation', f'{execution_name}#/preflight_issues/{i}',
                  'Meet executable operation/source/requirement contracts.', issue, step_id=step_id)
     calls = execution.get('calls', [])
     for i, step in enumerate(execution.get('steps', [])):
         if step.get('status') not in {'error','blocked'}:
             continue
         failed_calls = [c for c in calls if c.get('step_id') == step['step_id'] and c.get('status') == 'error']
-        observed('technical' if failed_calls else 'unclassified', f'execution.json#/steps/{i}',
+        observed('technical' if failed_calls else 'unclassified', f'{execution_name}#/steps/{i}',
                  'Step completes using the declared inputs; unresolved upstream failures remain unresolved.',
                  _pick(step, ['status','error']), **_pick(step, ['step_id','operation']))
 
-    organization = artifact('organization.json')
+    organization = artifact(organization_name)
+    def family(suffix):  # organization.json -> organization.preparation.json; organization.2.json -> organization.2...
+        return organization_name and Path(organization_name).with_suffix(suffix).name
     organization_entries = [(f'groups/{i}', g) for i,g in enumerate(organization.get('groups', []))]
     organization_entries += [(f'followup/failed_supplements/{i}', g) for i,g in enumerate(
         organization.get('followup', {}).get('failed_supplements', []))]
@@ -151,10 +174,10 @@ def build_materials(summary, output_dir, exception=None):
     conflict_contexts = {}
     if failed_group_ids:
         # Use saved group provenance, never infer affected steps from biomedical prose.
-        followup = artifact('organization.followup.execution.json')
+        followup = artifact(family('.followup.execution.json'))
         calls = calls + [c for c in followup.get('calls', [])
                          if c.get('call_id') not in {x.get('call_id') for x in calls}]
-        preparation_names = ['organization.preparation.json','organization.followup.preparation.json']
+        preparation_names = [family('.preparation.json'), family('.followup.preparation.json')]
         preparation_names += [Path(g['prepared_input_file']).name for _,g in organization_entries
                               if g.get('prepared_input_file')]
         for name in preparation_names:
@@ -183,18 +206,18 @@ def build_materials(summary, output_dir, exception=None):
         result, verification = group.get('result', {}), group.get('verification', {})
         if result.get('status') != 'references_validated':
             observed('technical' if result.get('status') in {'api_error','incomplete_response','supplement_error'} else 'research_validation',
-                     f'organization.json#/{location}/result', 'A complete response satisfying reference checks.',
+                     f'{organization_name}#/{location}/result', 'A complete response satisfying reference checks.',
                      _pick(result, ['status','finish_reason','error']), group_id=group.get('group_id'))
             if group.get('group_id') in conflict_contexts:
                 errors[-1]['locator_context'] = conflict_contexts[group['group_id']]
         if verification.get('status') == 'failed':
             failed = [c for c in verification.get('automated_checks', []) if c.get('status') == 'failed']
             kind = 'technical' if result.get('status') in {'api_error','incomplete_response','supplement_error'} else 'research_validation'
-            observed(kind, f'organization.json#/{location}/verification',
+            observed(kind, f'{organization_name}#/{location}/verification',
                      'Recorded source/reference verification checks pass.', failed, group_id=group.get('group_id'))
     for i, request in enumerate(organization.get('followup', {}).get('requests', [])):
         if request.get('status') == 'error':
-            observed('technical', f'organization.json#/followup/requests/{i}', 'Follow-up request completes.',
+            observed('technical', f'{organization_name}#/followup/requests/{i}', 'Follow-up request completes.',
                      _pick(request, ['status','error','tool','arguments','step_id']))
     if exception is not None:
         record = error_record(exception)
@@ -248,8 +271,8 @@ def build_materials(summary, output_dir, exception=None):
             'No related step/contract is inferred when the existing error lacks an identifier.',
             'Tool parameters cover failed calls, or the last call before a local step failure, and calls linked to failed organization groups; the full call ledger remains local.',
             'Technical or unclassified failures do not prove operation/rule defects.'])
-    for filename, key in [('research_clarification.json','research_clarification'),('human_confirmed_context.json','human_confirmed_context')]:
-        context = artifact(filename)
+    for key in ('research_clarification', 'human_confirmed_context'):
+        context = artifact(names[key])
         if context:
             material['question'][key] = context
     return redact(material, max_string_length=None), refs
@@ -284,12 +307,13 @@ def _extract(directory):
     except ValueError as exc:
         return dict(status='invalid_proposal',error=error_record(exc))
     save(directory/'proposal.json',proposal)
-    return dict(status='pending_human_review',proposal_file=str((directory/'proposal.json').resolve()),
+    return dict(status='pending_human_review',proposal_file=f'{directory.name}/proposal.json',
                 adopted=False, citation_review='pending_human_review')
 
 
 def diagnose_failure(summary, output_dir, exception=None):
-    """One attempt per failed run; a failed diagnosis never invokes this again."""
+    """One attempt per failed run; a failed diagnosis never invokes this again. Writes the run's `diagnosis/`
+    directory (created once, never reused); paths returned relative to the run directory -> the run can be moved."""
     directory=Path(output_dir)/'diagnosis'
     directory.mkdir(exist_ok=False)
     material, sources=build_materials(summary,output_dir,exception)
@@ -309,4 +333,4 @@ def diagnose_failure(summary, output_dir, exception=None):
     supervise(directory,LIMIT)
     result=_extract(directory)
     save(directory/'result.json',result)
-    return dict(**result,output_dir=str(directory.resolve()))
+    return dict(**result,output_dir=directory.name)

@@ -5,7 +5,8 @@ import pytest
 from agent2_material import _DELIVERY_METADATA, Agent2MaterialReader
 from evidence_models import EvidencePreparation, resolve_json_pointer
 from execution_organization import material_delivery_metadata, prepare_execution, native_material_delivery
-from stage_artifacts import save_organization, save_summary
+from legacy_summary import write_legacy_summary
+from stage_artifacts import save_organization
 from test_execution_organization import execution
 from test_run_layout import manifest_run
 
@@ -33,7 +34,7 @@ def persist_material_run(e,tmp_path,saved=None):
                       material_delivery=delivery,target_selection_results=[],target_identity_inventory=[],
                       assessed_filters=[],plan_material_status=[],material_requirements={})
     org=tmp_path/'organization.json';save_organization(organization,org)
-    summary=tmp_path/'summary.json';save_summary(dict(schema_version='1.0',run_id=e['run_id'],
+    summary=tmp_path/'summary.json';write_legacy_summary(dict(schema_version='1.0',run_id=e['run_id'],
         question=e['manifest']['original_question'],status='incomplete',output_dir=str(tmp_path),elapsed_seconds=0.0,
         stages={},delivery=dict(execution_file=str(raw),analysis_step_ids=[],scope='Source inventory and references',
                                 organization_file=str(org),material_delivery=delivery)),summary)

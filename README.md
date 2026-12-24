@@ -36,11 +36,10 @@ The original ChEMBL drug-properties worker remains available and unchanged in
 scope. Outputs are for research use and are not clinical recommendations.
 
 Plan-retrieved material is delivered independently of Organizer selections.
-`summary.delivery.material_delivery` identifies the complete saved native-record
-ledger and its source/Plan context; `execution_file` retains all raw responses,
-including failures and identity calls. Follow-up points to the newer complete
-ledger while original files and results remain saved. Model-selected claims do
-not remove material from this handoff. These file references do not send the
+The material pair Agent 2 reads is an execution file (all raw responses, failures and identity calls included) plus its preparation (the complete saved native-record ledger and its source/Plan context): in a layout 1.1 run `summary.json` names it as `material.execution` / `material.preparation` (preparation `null` = source-only partial); in a legacy run `summary.delivery.material_delivery` (else the organization report's `material_delivery`) gives `execution_file` / `preparation_file`.
+Follow-up points to the newer complete ledger while original files and results remain saved; in layout 1.1 each organizer attempt writes its own `organization.<r>.*` files.
+Model-selected claims do not remove material from this handoff.
+These file references do not send the
 whole ledger as one model context. The older Agent 2 CLI still uses its separate
 input. A new Python prototype reads scoped `run-query` material and performs
 structured analysis through an injectable model, with Python-bound source
@@ -82,6 +81,17 @@ python agent.py run-query --question "List targets associated with asthma." --ou
 This command calls NVIDIA NIM and the sources selected by the Plan. The local
 output directory receives the Plan, retrieval and organization records. To
 run the offline regression suite, follow [Tests](#tests).
+
+`--output-dir` must be new or empty: it becomes a run directory (layout 1.1).
+Files are written once; `summary.json` (the run manifest, Agent 2's entry point)
+is replaced atomically and names the effective files, so a stopped run keeps its
+last committed state. Re-organize a run as a new organizer attempt with
+`python agent.py organize-evidence --run outputs/asthma`; execute a saved Plan
+into a new run with `python agent.py execute-plan --plan PLAN.json --run DIR [--organize]`
+(without `--organize` the run ends with status `completed`).
+Runs written before layout 1.1 and bare files keep the in-place forms
+`organize-evidence --execution DIR/execution.json --output DIR/organization.json`
+and `execute-plan --plan PLAN.json --output FILE [--organize]`.
 Replay fixtures live in `tests/fixtures/`.
 
 Organizer uses NVIDIA-hosted `nvidia/nemotron-3.5-lightning-30b-a3b` with

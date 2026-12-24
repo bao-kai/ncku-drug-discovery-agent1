@@ -427,6 +427,32 @@ def test_layout_1_1_caught_error_commits_the_attempt_pair_and_resume_continues_i
         bridge.resume_organization(RunDirectory.open(run.directory), object())
 
 
+def test_layout_1_1_a_second_interrupted_resume_resumes(monkeypatch, tmp_path):
+    """Attempt 3 resumes attempt 2 and fails in its follow-up too: it carries attempt 2's first-pass preparation link,
+    so resuming attempt 3 (attempt 4) accepts that link via resumed_from, not attempt 3's own family name."""
+    from run_layout import RunDirectory
+    from test_execution_organization import layout_run
+    _followup_mocks(monkeypatch)
+    run = layout_run(trial_execution(), tmp_path / 'run')
+    bridge.organize_execution(run, object())
+    real = bridge.execute_followups
+    def failing(*args, **kwargs):
+        raise RuntimeError('follow-up execution failed')
+    monkeypatch.setattr(bridge, 'execute_followups', failing)
+    with pytest.raises(RuntimeError):
+        bridge.organize_execution(run, object())
+    with pytest.raises(RuntimeError):
+        bridge.resume_organization(RunDirectory.open(run.directory), object())
+    assert RunDirectory.open(run.directory).manifest.working.organization == 'organization.3.json'
+    monkeypatch.setattr(bridge, 'execute_followups', real)
+    report = bridge.resume_organization(RunDirectory.open(run.directory), object())
+    assert (report['resumed_from'], report['prepared_input_file']) == ('organization.3.json',
+                                                                       'organization.2.preparation.json')
+    assert report['followup']['status'] == 'one_round_finished'
+    assert RunDirectory.open(run.directory).manifest.files.organization == 'organization.4.json'
+    assert _records(run) == 2
+
+
 def test_layout_1_1_resume_refuses_an_unfinished_first_pass(monkeypatch, tmp_path):
     from run_layout import RunDirectory
     from test_execution_organization import layout_run

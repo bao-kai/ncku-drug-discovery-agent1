@@ -9,11 +9,13 @@ BaseException raised from it, which no `except Exception` path catches.
 Layout 1.1 (`run_flow`): the real run_query / organize-evidence --run / resume_organization / execute-plan --run with
 the same mocks plus planner model (runtime_payload, real planner) and PlanExecutor (saves trial_execution as the base
 execution, run id fixed -> same snapshot ids as the legacy flows). `guarded` hooks run_records.write_text, the one
-atomic-write helper: its Path.replace of a `~` temp is write k, stop points (k, 'temp') = temp written, not replaced,
-and (k, 'replaced'). Bypass guard: while guarded, the write primitives every Python file write reaches (builtins /
-io open for writing, os.open with a write flag, os rename / replace / remove / unlink / mkdir / rmdir / link / symlink /
-truncate; Path methods and tempfile call them by module attribute) are patched; a call inside the run directory not on a
-helper temp -> Bypass (a BaseException, recorded). Scoped patches, not sys.addaudithook: an audit hook cannot be
+atomic-write helper: its Path.replace of its own temp is write k, stop points (k, 'temp') = temp written, not
+replaced, and (k, 'replaced'). Helper temps = the names run_records' own tempfile.mkstemp returned (tracked, never a
+name prefix: a plain write to `~x` + os.replace would otherwise overwrite summary.json unseen). Bypass guard: while
+guarded, the write primitives every Python file write reaches (builtins / io open for writing, os.open with a write
+flag, os rename / replace / remove / unlink / mkdir / rmdir / link / symlink / truncate; Path methods and tempfile call
+them by module attribute) are patched; a call inside the run directory not on a tracked helper temp (nor the helper's
+mkstemp creating one) -> Bypass (a BaseException, recorded). Scoped patches, not sys.addaudithook: an audit hook cannot be
 removed and slowed the rest of the suite by ~13 s of 59 s. Not seen: a primitive bound before the patch (`from os import
 replace`; none in product) and C-level writes. After the stop the process is dead: any further write or removal there
 raises HardStop, so the temp of a 'temp' stop stays, as after a kill.
@@ -27,6 +29,7 @@ import sys
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import builtins
@@ -39,7 +42,7 @@ import evidence_organizer
 import execution_organization as bridge
 import model_roles
 from run_layout import RunDirectory
-from run_records import TEMP_PREFIX
+import run_records
 from stage_artifacts import save_execution
 from test_automatic_followup import organizer, publication, trial_execution
 from test_executable_inventory import runtime_payload
@@ -67,15 +70,38 @@ class HardStop(BaseException):
     """Process killed."""
 
 
-def _clock(kind):
-    ticks = iter(range(10 ** 6))
+EPOCH = datetime(2027, 1, 1, tzinfo=timezone.utc)
 
+
+def _clock(kind, start=0):
+    """Follow-up clock: 'fixed' -> EPOCH; 'ticking' -> EPOCH + n s at call n, counted from `start`. A later attempt
+    continues the earlier attempt's clock (Clock.ticks = next n): restarting it made both attempts' follow-up
+    executions byte-identical, so a ticking row tested nothing a fixed row does not. Every rerun of one attempt (reference,
+    each stop) starts at the same offset -> the same bytes."""
     class Clock(datetime):
+        ticks = start
+
         @classmethod
         def now(cls, tz=None):
-            step = 0 if kind == 'fixed' else next(ticks)
-            return datetime(2027, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=step)
+            if kind == 'fixed':
+                return EPOCH
+            Clock.ticks += 1
+            return EPOCH + timedelta(seconds=Clock.ticks - 1)
     return Clock
+
+
+def followup_times(run):
+    """started_at and finished_at of every follow-up call in the run's follow-up executions (all attempts, both
+    layouts)."""
+    return [c[key] for path in sorted(Path(run).glob('*.followup.execution.json'))
+            for c in json.loads(path.read_bytes())['calls'] if c.get('followup_round')
+            for key in ('started_at', 'finished_at')]
+
+
+def seed_ticks(run):
+    """Ticks a seed's writer used: 1 s past its latest follow-up timestamp (0 without one); the legacy writer continues
+    from there, as 861c5a1's single-process flow (setup and writer under one clock) did."""
+    return max((int((datetime.fromisoformat(t) - EPOCH).total_seconds()) + 1 for t in followup_times(run)), default=0)
 
 
 def _after_each_write(stack, callback):
@@ -96,14 +122,16 @@ def _after_each_write(stack, callback):
     stack.enter_context(mock.patch.object(Path, 'replace', replace))
 
 
-def _common_mocks(stack, clock, pmid):
-    """Organizer, PMID 456 tool, follow-up clock, NIM client: every flow, both layouts."""
+def _common_mocks(stack, clock, pmid, start):
+    """Organizer, PMID 456 tool, follow-up clock from tick `start`, NIM client: every flow, both layouts. Returns the
+    clock."""
     enter = stack.enter_context
     enter(mock.patch.object(evidence_organizer, 'stream_nim_completion', organizer))
     enter(mock.patch.dict(followup.TOOLS, {'get_publication_by_pmid': PMID[pmid]}))
-    enter(mock.patch.object(followup, 'datetime', _clock(clock)))
+    enter(mock.patch.object(followup, 'datetime', ticking := _clock(clock, start)))
     enter(mock.patch.object(model_roles, 'nim_client', lambda roles, key: contextlib.nullcontext(object())))
     enter(mock.patch.dict(os.environ, {'NVIDIA_API_KEY': 'test-key'}))
+    return ticking
 
 
 def generate(flow, clock, stop, root, pmid='success'):
@@ -118,7 +146,7 @@ def generate(flow, clock, stop, root, pmid='success'):
         return 0
     writes = []
     with contextlib.ExitStack() as stack:
-        _common_mocks(stack, clock, pmid)
+        _common_mocks(stack, clock, pmid, seed_ticks(run))
 
         def written(path):
             writes.append(path)
@@ -192,33 +220,47 @@ def _plain(path):
     return os.path.normcase(os.path.abspath(text))
 
 
-def _temp(path):
-    return not isinstance(path, int) and os.path.basename(_plain(path)).startswith(TEMP_PREFIX)
-
-
 def _opened(file, mode='r', *args, **kwargs):
-    return ([file], _temp(file)) if any(c in mode for c in 'wax+') else ([], True)
+    return ([file], file) if any(c in mode for c in 'wax+') else ([], None)
 
 
-# (module, primitive) -> its arguments -> (paths it writes or removes, whether it is the helper's temp work)
+# (module, primitive) -> its arguments -> (paths it writes or removes, the path that must be a tracked helper temp for
+# the call to be helper work, or None: never helper work)
 _PRIMITIVES = {
     (builtins, 'open'): _opened,
     (io, 'open'): _opened,
-    (os, 'open'): lambda path, flags, *a, **k: ([path], _temp(path)) if flags & _WRITE_FLAGS else ([], True),
-    **{(os, name): (lambda src, dst, *a, **k: ([src, dst], _temp(src))) for name in ('rename', 'replace')},
-    **{(os, name): (lambda path, *a, **k: ([path], _temp(path))) for name in ('remove', 'unlink')},
-    **{(os, name): (lambda path, *a, **k: ([path], False)) for name in ('mkdir', 'rmdir', 'truncate')},
-    **{(os, name): (lambda src, dst, *a, **k: ([dst], False)) for name in ('link', 'symlink')},
+    (os, 'open'): lambda path, flags, *a, **k: ([path], path) if flags & _WRITE_FLAGS else ([], None),
+    **{(os, name): (lambda src, dst, *a, **k: ([src, dst], src)) for name in ('rename', 'replace')},
+    **{(os, name): (lambda path, *a, **k: ([path], path)) for name in ('remove', 'unlink')},
+    **{(os, name): (lambda path, *a, **k: ([path], None)) for name in ('mkdir', 'rmdir', 'truncate')},
+    **{(os, name): (lambda src, dst, *a, **k: ([dst], None)) for name in ('link', 'symlink')},
 }
 
 
 class RunWrites:
-    """Helper writes into one run directory (`names`: target names in order) and bypass writes (`bypass`)."""
+    """Helper writes into one run directory (`names`: target names in order), bypass writes (`bypass`) and the helper
+    temps alive now (`temps`, plain paths)."""
 
     def __init__(self, directory, stop):
         directory = Path(directory)
         self.roots = {_plain(directory), _plain(os.path.realpath(directory))}
         self.stop, self.names, self.bypass, self.dead = stop, [], [], False
+        self.temps, self.creating = set(), False
+
+    def helper(self, path):
+        return path is not None and not isinstance(path, int) and (self.creating or _plain(path) in self.temps)
+
+    def mkstemp(self, real):
+        """run_records' tempfile.mkstemp: its exclusive create is helper work; the name it returns is a helper temp."""
+        def mkstemp(*args, **kwargs):
+            self.creating = True
+            try:
+                descriptor, name = real(*args, **kwargs)
+            finally:
+                self.creating = False
+            self.temps.add(_plain(name))
+            return descriptor, name
+        return mkstemp
 
     def inside(self, path):
         if isinstance(path, int):
@@ -226,12 +268,12 @@ class RunWrites:
         path = _plain(path)
         return any(path.startswith(root + os.sep) for root in self.roots)
 
-    def check(self, event, paths, helper):
+    def check(self, event, paths, temp):
         if not any(self.inside(p) for p in paths):
             return
         if self.dead:
             raise HardStop
-        if not helper:
+        if not self.helper(temp):
             self.bypass.append((event, [os.path.basename(_plain(p)) for p in paths]))
             raise Bypass(f'{event} {paths}: run file written outside run_records.write_text')
 
@@ -241,12 +283,13 @@ class RunWrites:
 
     def hook(self, real):
         def replace(path, target):
-            if self.dead or not (path.name.startswith(TEMP_PREFIX) and self.inside(target)):
-                return real(path, target)  # dead: the os.replace guard stops it
+            if self.dead or not (self.helper(path) and self.inside(target)):
+                return real(path, target)  # dead or not a helper temp: the os.replace guard stops it
             self.names.append(Path(target).name)
             if self.stop == (len(self.names), 'temp'):
                 self._die()
             result = real(path, target)
+            self.temps.discard(_plain(path))
             if self.stop == (len(self.names), 'replaced'):
                 self._die()
             return result
@@ -254,9 +297,9 @@ class RunWrites:
 
     def guard(self, event, real, written):
         def call(*args, **kwargs):
-            paths, helper = written(*args, **kwargs)
+            paths, temp = written(*args, **kwargs)
             if paths:
-                self.check(event, paths, helper)
+                self.check(event, paths, temp)
             return real(*args, **kwargs)
         return call
 
@@ -270,6 +313,8 @@ def guarded(directory, stop=None):
             real = getattr(module, name)
             stack.enter_context(mock.patch.object(module, name, writes.guard(f'{module.__name__}.{name}', real, written)))
         stack.enter_context(mock.patch.object(Path, 'replace', writes.hook(Path.replace)))
+        stack.enter_context(mock.patch.object(run_records, 'tempfile', SimpleNamespace(
+            mkstemp=writes.mkstemp(run_records.tempfile.mkstemp))))  # run_records' own temps only
         yield writes
 
 
@@ -292,16 +337,17 @@ class _Executor:
         return deepcopy(document)
 
 
-def _layout_mocks(stack, clock, pmid):
+def _layout_mocks(stack, clock, pmid, start):
+    """Returns (planner payload, follow-up clock)."""
     payload = _payload()
-    _common_mocks(stack, clock, pmid)
+    ticking = _common_mocks(stack, clock, pmid, start)
     enter = stack.enter_context
     enter(mock.patch.object(workflow, 'stream_nim_completion', lambda *a: {
         'status': 'response_received', 'finish_reason': 'stop', 'response_text': json.dumps(payload)}))
     enter(mock.patch.object(workflow, 'uuid4', lambda: RUN_ID))
     enter(mock.patch.object(workflow, 'PlanExecutor', _Executor))
     enter(mock.patch.object(workflow, 'diagnose_failure', lambda *a: {'status': 'not_called', 'adopted': False}))
-    return payload
+    return payload, ticking
 
 
 def _raising(message):
@@ -346,7 +392,7 @@ def _phase(phase, root, payload, stack):
 
 def setup_flow(flow, clock, pmid, root):
     """root/run as the flow's setup leaves it (none for initial / execute-plan; root/plan.json for execute-plan).
-    Returns the setup's RunWrites (bypass list)."""
+    Returns (the setup's RunWrites (bypass list), follow-up clock ticks it used: run_flow's `start`)."""
     from schemas import QueryManifestV2
     failure, phase = FLOWS_1_1[flow]
     root.mkdir(parents=True, exist_ok=True)
@@ -354,23 +400,24 @@ def setup_flow(flow, clock, pmid, root):
         (root / 'plan.json').write_text(QueryManifestV2.model_validate(_payload()).model_dump_json(indent=2),
                                         encoding='utf-8')
     with contextlib.ExitStack() as stack, guarded(root / 'run') as writes:
-        payload = _layout_mocks(stack, clock, pmid)
+        payload, ticking = _layout_mocks(stack, clock, pmid, 0)
         if phase in ('run_query', 'execute_plan'):
-            return writes
+            return writes, ticking.ticks
         _setup_failure(stack, failure)
         try:
             workflow.run_query(payload['original_question'], object(), root / 'run')
         except RuntimeError:
             assert failure is not None  # the caught error committed workflow_error
-    return writes
+    return writes, ticking.ticks
 
 
-def run_flow(flow, clock, pmid, setup, root, stop=None, on_commit=None):
-    """Copies the setup state `setup` to `root`, then runs the flow's last phase under `guarded(root/'run', stop)`;
-    on_commit(writes, manifest) after each completed RunDirectory.commit. Returns the RunWrites."""
+def run_flow(flow, clock, pmid, setup, root, stop=None, on_commit=None, *, start):
+    """Copies the setup state `setup` to `root`, then runs the flow's last phase under `guarded(root/'run', stop)`,
+    follow-up clock from tick `start` (setup_flow's); on_commit(writes, manifest) after each completed
+    RunDirectory.commit. Returns the RunWrites."""
     shutil.copytree(setup, root)
     with contextlib.ExitStack() as stack, guarded(root / 'run', stop) as writes:
-        payload = _layout_mocks(stack, clock, pmid)
+        payload, _ = _layout_mocks(stack, clock, pmid, start)
         if on_commit is not None:
             real = RunDirectory.commit
 

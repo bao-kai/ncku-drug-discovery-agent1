@@ -8,12 +8,14 @@ EXPECTED = 6206aad's Agent2MaterialReader on each state, run in a 6206aad checko
 and on HEAD-written states (identical outcomes): B = base pair, 1 record (ids digest 939d0bc7); F = follow-up pair,
 2 records (5b7d6ed5); P = no preparation (source-only partial); E = rejected. Character k of a row = stop after write
 k. A ticking row reuses its fixed-clock seed, except d-ticking-timeout and d-ticking-not_found (seeds written with the
-ticking clock); the clock acts on the legacy writer's follow-up. Layout 1.1 writers (run_query, organize-evidence --run, resume_organization,
+ticking clock); the clock acts on the legacy writer's follow-up, continuing from 1 s past the seed's latest follow-up
+timestamp (interrupt_flows.seed_ticks), as 861c5a1's one-process setup + writer did. Layout 1.1 writers (run_query, organize-evidence --run, resume_organization,
 execute-plan --run): test_run_interrupts.
 """
 import pytest
 
-from interrupt_flows import as_main_wrote, generate, outcome
+from interrupt_flows import FLOWS, as_main_wrote, followup_times, generate, outcome
+from test_legacy_runs import materialize
 
 OUTCOMES = {'B': '1:939d0bc7', 'F': '2:5b7d6ed5', 'P': 'partial', 'E': 'error'}
 EXPECTED = {
@@ -37,6 +39,11 @@ def test_each_row_covers_every_write_of_its_last_phase(tmp_path):
         flow, clock, *pmid = row.split('-')
         (tmp_path / row).mkdir()
         assert generate(flow, clock, None, tmp_path / row, *pmid) == len(codes) - 1, row
+        if clock == 'ticking':  # the writer continues its seed's clock: its follow-up call is later than the seed's
+            (tmp_path / f'{row}-seed').mkdir()
+            seed = materialize(FLOWS[flow][0][pmid[0] if pmid else 'success'], tmp_path / f'{row}-seed')
+            written = followup_times(tmp_path / row / 'run')
+            assert written and max(followup_times(seed), default='') < min(written), row
 
 
 @pytest.mark.parametrize('row,k', CELLS, ids=[f'{row}-{k}' for row, k in CELLS])

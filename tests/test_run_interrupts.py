@@ -6,8 +6,13 @@ first -- helper write count W and commit list C (RunDirectory.commit spy), never
 each of the 2W stop points (k, 'temp' | 'replaced') of interrupt_flows.guarded:
 - P1: summary.json is absent or equals the last commit whose replace completed before the stop (elapsed times aside);
 - P2: every file the manifest makes effective is sealed, loads through its gate and binds to the run;
-- P3: Agent2MaterialReader loads it, partial iff no preparation is committed, else the base or the follow-up record set;
-- P4: the outcome classes over the stop points follow the flow's spec (R2 §5): N = no summary, P = partial, B, F.
+- P3: Agent2MaterialReader loads it, partial iff no preparation is committed (both directions), else the base or the
+  follow-up record set;
+- P4: the outcome tokens over the stop points follow the flow's spec (R2 §5): N = no summary, P = partial, else the
+  record set (B, F) + the organizer attempt whose pair the manifest names (organization.<n>.* names): successive
+  attempts with the same record set are told apart, so a pair switch that never happens fails.
+Follow-up clock: the last phase continues the setup's ticking clock (interrupt_flows._clock), so in a ticking row the
+setup's and the last attempt's follow-up executions differ; a fixed row's are identical.
 Every run, setup included, writes run files only through run_records.write_text (bypass guard).
 Record sets: sorted snapshot-id digests (sha256 of the JSON list, first 8 hex) of test_automatic_followup.trial_execution's
 base call (B, 1 record) and of base + the PMID 456 follow-up record (F, 2 records); kept as literals, never derived by
@@ -23,17 +28,21 @@ import pytest
 
 from agent2_material import Agent2MaterialReader
 from evidence_models import EvidencePreparation
-from interrupt_flows import Bypass, FLOWS_1_1, HardStop, guarded, run_flow, setup_flow
+from interrupt_flows import EPOCH, Bypass, FLOWS_1_1, HardStop, followup_times, guarded, run_flow, setup_flow
+from natural_language_planner import PlannerRunReport
 from schemas import QueryManifestV2
 from stage_artifacts import load_execution, load_manifest, load_organization_attempt, sealed_run_file
 
 RECORD_SETS = {(1, '939d0bc7'): 'B', (2, '5b7d6ed5'): 'F'}
-# flow[-pmid] -> outcome classes over the stop points in order (R2 §5; Q4 b: an organized run switches its pair only
-# when the attempt ends). PMID 456 timeout / not_found on both attempts: the follow-up pair holds the base record only.
+# flow[-pmid] -> outcome tokens over the stop points in order (R2 §5; Q4 b: an organized run switches its pair to the
+# attempt's own files only when the attempt ends). Setup of a / b / c / d leaves attempt 1, the last phase is attempt 2.
+# PMID 456 timeout / not_found on both attempts: the follow-up pair holds the base record only.
 SPEC = {
-    'initial': 'N+P+B+F+', 'execute-plan': 'N+P+B+F+',
-    'a': 'B+F+', 'b': 'B+F+', 'c': 'F+', 'd': 'F+', 'd-timeout': 'B+', 'd-not_found': 'B+',
+    'initial': 'N+P+(B1)+(F1)+', 'execute-plan': 'N+P+(B1)+(F1)+',
+    'a': '(B1)+(F2)+', 'b': '(B1)+(F2)+', 'c': '(F1)+(F2)+', 'd': '(F1)+(F2)+',
+    'd-timeout': '(B1)+(B2)+', 'd-not_found': '(B1)+(B2)+',
 }
+ATTEMPT = re.compile(r'organization\.(\d+)\.')  # R2 name grammar: an attempt's derived files
 ROWS = [('initial', 'fixed', 'success'), ('initial', 'ticking', 'success'), ('a', 'fixed', 'success'),
         ('a', 'ticking', 'success'), ('b', 'fixed', 'success'), ('b', 'ticking', 'success'),
         ('c', 'fixed', 'success'), ('c', 'ticking', 'success'), ('d', 'fixed', 'success'), ('d', 'ticking', 'success'),
@@ -70,40 +79,47 @@ def _gated(run):
     if files.plan:
         assert QueryManifestV2.model_validate_json((run / files.plan).read_bytes()).original_question == question
     if files.planner_report:
-        assert json.loads((run / files.planner_report).read_bytes())['status'] in {'passed', 'failed'}
+        report = PlannerRunReport.model_validate_json((run / files.planner_report).read_bytes())
+        assert (report.question.strip(), report.status) in {(question, 'passed'), (question, 'failed')}
     if files.answer:
         assert (run / files.answer).read_text(encoding='utf-8').strip()
     return manifest
 
 
 def _outcome(run):
-    """P2 + P3 -> outcome class N, P, B or F."""
+    """P2 + P3 -> outcome token N, P or record set + pair attempt (B1, F2, ...)."""
     if not (run / 'summary.json').exists():
         return 'N'
     manifest = _gated(run)
     reader = Agent2MaterialReader(run / 'summary.json')
-    if manifest.material is None or manifest.material.preparation is None:
-        assert reader.preparation is None
+    partial = manifest.material is None or manifest.material.preparation is None
+    assert (reader.preparation is None) == partial and bool(reader.records) != partial  # P3, both directions
+    if partial:
         return 'P'
     digest = hashlib.sha256(json.dumps(sorted(reader.records)).encode()).hexdigest()[:8]
-    return RECORD_SETS[(len(reader.records), digest)]
+    attempt = ATTEMPT.match(manifest.material.preparation).group(1)
+    return RECORD_SETS[(len(reader.records), digest)] + attempt
 
 
 @pytest.mark.parametrize('flow,clock,pmid', ROWS, ids=['-'.join(r) for r in ROWS])
 def test_hard_stop_at_any_write_leaves_a_committed_run(tmp_path, flow, clock, pmid):
     setup = tmp_path / 'setup'
-    assert setup_flow(flow, clock, pmid, setup).bypass == []
+    setup_writes, ticks = setup_flow(flow, clock, pmid, setup)
+    assert setup_writes.bypass == []
     commits = []  # (write count when the commit's replace completed, manifest)
-    reference = run_flow(flow, clock, pmid, setup, tmp_path / 'reference',
+    reference = run_flow(flow, clock, pmid, setup, tmp_path / 'reference', start=ticks,
                          on_commit=lambda writes, m: commits.append((len(writes.names), _timeless(m.document()))))
     names, before = reference.names, _on_disk(setup / 'run') if (setup / 'run').exists() else None
     assert reference.bypass == [] and commits and not reference.dead
+    times = followup_times(tmp_path / 'reference' / 'run')
+    assert times and (len(set(times)) == len(times) if clock == 'ticking'
+                      else set(times) == {EPOCH.isoformat()})  # each attempt's follow-up at its own ticks
     assert all(names[at - 1] == 'summary.json' for at, _ in commits)  # a commit's last write is the manifest
     classes = []
     for k in range(1, len(names) + 1):
         for side in ('temp', 'replaced'):
             run = tmp_path / f'{k}-{side}'
-            writes = run_flow(flow, clock, pmid, setup, run, (k, side))
+            writes = run_flow(flow, clock, pmid, setup, run, (k, side), start=ticks)
             assert writes.dead and writes.names == names[:k] and writes.bypass == [], (k, side)
             done = [m for at, m in commits if at < k or (side == 'replaced' and at == k)]
             assert _on_disk(run / 'run') == (done[-1] if done else before), (k, side, names[k - 1])  # P1
@@ -113,11 +129,16 @@ def test_hard_stop_at_any_write_leaves_a_committed_run(tmp_path, flow, clock, pm
 
 
 def test_bypass_guard_refuses_every_write_outside_the_helper(tmp_path):
-    """Each write kind inside a guarded run directory outside run_records.write_text is refused and recorded."""
+    """Each write kind inside a guarded run directory outside run_records.write_text is refused and recorded; a file
+named like a helper temp (`~`) but not created by the helper is no exception."""
     run = tmp_path / 'run'
     run.mkdir()
     (run / 'kept.json').write_text('{}', encoding='utf-8')
+    (run / '~kept').write_text('{}', encoding='utf-8')
     attempts = {
+        'write-tilde': lambda: (run / '~foo').write_text('{}', encoding='utf-8'),
+        'replace-tilde': lambda: os.replace(run / '~kept', run / 'summary.json'),
+        'Path.replace-tilde': lambda: (run / '~kept').replace(run / 'summary.json'),
         'write_text': lambda: (run / 'a.json').write_text('{}', encoding='utf-8'),
         'open-append': lambda: open(run / 'kept.json', 'a').close(),
         'os.open': lambda: os.close(os.open(run / 'b.json', os.O_WRONLY | os.O_CREAT)),
@@ -131,7 +152,8 @@ def test_bypass_guard_refuses_every_write_outside_the_helper(tmp_path):
                 attempt()
             assert len(writes.bypass) == list(attempts).index(label) + 1, label
         (tmp_path / 'outside.json').write_text('{}', encoding='utf-8')  # outside the run: not guarded
-    assert sorted(p.name for p in run.iterdir()) == ['kept.json'] and (run / 'kept.json').read_text() == '{}'
+    assert sorted(p.name for p in run.iterdir()) == ['kept.json', '~kept'] and (run / 'kept.json').read_text() == '{}'
+    assert writes.names == []
 
 
 def test_after_the_stop_no_write_reaches_the_run(tmp_path):

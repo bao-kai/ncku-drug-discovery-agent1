@@ -2,7 +2,9 @@
 
 ## Extraction absence notes (2026-12-23)
 
-`Extraction` has a batch-level `absent: list[str]` (each note non-empty; default empty) beside `accounts` / `irrelevant` / `unprocessed` / `findings`. The extract instruction: every finding quotes the text it reports; what the supplied units do not contain for the question goes in `absent` as short notes, never as a finding without quotes; `absent` describes only this batch and is not evidence. Findings keep `quotes` min_length 1 and exact-substring verification; a quote-less finding still fails the batch.
+`Extraction` has a batch-level `absent: list[str]` (each note non-empty; default empty) beside `accounts` / `irrelevant` / `unprocessed` / `findings`. The extract instruction: every finding quotes the text it reports; what the supplied units do not contain for the question goes in `absent` as short notes, never as a finding without quotes; `absent` describes only this batch and is not evidence. Findings keep `quotes` min_length 1 and substring verification; a quote-less finding still fails the batch.
+
+Quote verification (`agent2_evidence.quote_positions`, 2026-12-24): the prompt asks for exact substrings, but a quote matches when its words appear in the unit in order with identical characters and each whitespace run in the quote matches any non-empty whitespace run in the source (leading/trailing whitespace ignored). Every match, overlapping included, becomes a span whose `quote` is the source slice `text[start:end]`, never the model's text. Basis: live Q6 batch 1, one quote copied a source `\n` as `\n\n`.
 
 `absent` is batch-level because an absence belongs to no unit (`accounts` maps a unit to its read account). Python stores the notes on that extract call's row (`calls[i].absent` in `report.json` and `model_calls.json`) for audit only. They never become findings, spans, card content, claims or citations, and synthesis never receives them: one batch's absence is not the material's, and synthesis already sees every node plus the unprocessed records. The output estimate (`_output_example`) does not include notes.
 

@@ -54,6 +54,28 @@ def test_irrelevant_cannot_be_used_for_an_extracted_finding():
     with pytest.raises(ValueError,match='irrelevant'):validate_extraction(response,[dict(unit_id='T1',record_id='R1',field_path='/abstractText',start=0,text='Text')])
 
 
+def _quote_spans(quote,text):
+    response=Extraction(accounts={'T1':'Read'},findings=[dict(result='Claim',quotes={'T1':quote})])
+    return validate_extraction(response,[dict(unit_id='T1',record_id='R1',field_path='/abstractText',start=100,text=text)])[0]['spans']
+
+
+def test_a_quote_differing_only_in_whitespace_runs_stores_the_source_text():
+    # Live Q6 batch 1 (unit T60_0): source had one line break where the quote had two.
+    text='Exclusion:\n- prior RVO\n- glaucoma'
+    spans=_quote_spans(' Exclusion:\n\n- prior  RVO ',text)
+    assert spans==[dict(record_id='R1',field_path='/abstractText',start=100,end=122,quote='Exclusion:\n- prior RVO')]
+    assert text[spans[0]['start']-100:spans[0]['end']-100]==spans[0]['quote']
+
+
+@pytest.mark.parametrize('quote',['Exclusion:- prior RVO','Exclusion:\n- prior RV0','Exclusion:\n- RVO prior','  \n'])
+def test_a_quote_differing_beyond_whitespace_runs_is_still_rejected(quote):
+    with pytest.raises(ValueError,match='not a substring|empty quote'):_quote_spans(quote,'Exclusion:\n- prior RVO')
+
+
+def test_overlapping_whitespace_tolerant_matches_are_all_kept():
+    assert [(s['start'],s['end'],s['quote']) for s in _quote_spans('a a','a a\na')]==[(100,103,'a a'),(102,105,'a\na')]
+
+
 def test_joint_claims_cover_inputs_without_turning_unused_into_citations():
     data=research(subjects=[dict(id='G1',kind='gene'),dict(id='G2',kind='gene')],
         evidence=[dict(link_id='L0',applies_to=[0],role='support'),dict(link_id='L1',applies_to=[1],role='contradict')],

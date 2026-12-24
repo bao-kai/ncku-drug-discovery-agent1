@@ -1,4 +1,5 @@
 """Python native cards, textual positions and strict stage contracts for one Agent2."""
+import re
 from copy import deepcopy
 from typing import Annotated,ClassVar,Literal
 from pydantic import BaseModel,ConfigDict,Field,StrictInt,field_validator
@@ -236,6 +237,21 @@ def native_card(record_id,material,reference):
     return card,texts
 
 
+def quote_positions(text,quote):
+    """Every (start, end) in text matching quote with each whitespace run equal to any non-empty run.
+
+    Models copy line breaks unreliably (live Q6 batch 1: source `\\n`, quote `\\n\\n`); words, punctuation and their
+    order must still match exactly. The caller stores text[start:end], so a span quote is always source bytes.
+    Overlapping matches kept: ambiguity is preserved, never resolved by guessing.
+    """
+    words=quote.split()
+    if not words:return []
+    pattern=re.compile(r'\s+'.join(map(re.escape,words)));found=[];offset=0
+    while (match:=pattern.search(text,offset)):
+        found.append((match.start(),match.end()));offset=match.start()+1
+    return found
+
+
 def validate_extraction(response,units):
     by_id={u['unit_id']:u for u in units}
     groups=[response.accounts,response.irrelevant,response.unprocessed]
@@ -250,14 +266,11 @@ def validate_extraction(response,units):
         for key,quote in finding.quotes.items():
             if key not in by_id or not quote:raise ValueError('Unknown text reference or empty quote')
             if key not in response.accounts:raise ValueError('A finding cannot cite an irrelevant or unprocessed unit')
-            unit=by_id[key];offset=0;matches=[]
-            while True:
-                position=unit['text'].find(quote,offset)
-                if position<0:break
+            unit=by_id[key];matches=[]
+            for start,end in quote_positions(unit['text'],quote):
                 matches.append(dict(record_id=unit['record_id'],field_path=unit['field_path'],
-                    start=unit['start']+position,end=unit['start']+position+len(quote),quote=quote))
-                offset=position+1
-            if not matches:raise ValueError('Quote is not an exact substring of its original text unit')
+                    start=unit['start']+start,end=unit['start']+end,quote=unit['text'][start:end]))
+            if not matches:raise ValueError('Quote is not a substring of its original text unit (whitespace runs aside)')
             spans.extend(matches)  # Preserve ambiguity, never guess which identical phrase was intended.
         row=finding.model_dump(exclude={'quotes'});row['spans']=spans;result.append(row)
         if len({s['record_id'] for s in spans})!=1:

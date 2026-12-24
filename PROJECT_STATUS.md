@@ -47,6 +47,12 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-24 Agent 2 quote matching ignores whitespace-run differences
+
+- Failure: live hosted probe 3 (Q6 batch 1, dispositions wire): structure valid (60/60 dispositions, 4 findings, 5 absence notes), 10 of 11 quotes exact; one failed "Quote is not an exact substring" because the source had `\n` where the quote had `\n\n` (unit T60_0).
+- `validate_extraction` now locates quotes with `agent2_evidence.quote_positions`: the quote's words (split on whitespace) must appear in order with exactly the same characters, each whitespace run matching any non-empty whitespace run; leading/trailing whitespace ignored. The stored span `quote` is the source slice `text[start:end]`, never the model's text, so the later `original[start:end] == quote` check in `agent2_workflow` holds. Changed, dropped or reordered characters and a joined word (`a b` vs `ab`) still fail; overlapping matches are all kept. Prompt and contract unchanged (it still asks for exact substrings): saved dirs stay compatible, previously valid quotes give the same spans.
+- Evidence: offline tests in `tests/test_agent2_phases123.py`. No live call. Docs: [Agent 2](docs/AGENT2_COMPLETE_EVIDENCE.md).
+
 ## 2026-12-24 Agent 2 hosted extraction dispositions wire
 
 - Failure: live hosted probe (Q6 batch 1, 60 units, `main` 93c18d0): valid JSON, all keys real unit IDs, but `validate_extraction` failed "dispositions must cover exactly this batch once": every unit in `accounts` and 11 again in `irrelevant`. Three disjoint maps cannot be made disjoint and complete by the hosted grammar.

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import operation_registry
+import query_opentargets as ot
 from execution_coverage import EditedCopyError, native_pages
 from execution_organization import prepare_execution
 
@@ -69,4 +70,19 @@ def test_edited_legacy_copy_is_still_detected(monkeypatch):
     step = next(s for s in report['steps'] if s['step_id'] == 'ev')
     step['result']['evidence_collections'][0]['pages'][0]['rows_used'] = 1
     with pytest.raises(EditedCopyError):
+        native_pages(report)
+
+
+@pytest.mark.parametrize('marker', [
+    lambda c: c.update(source_url=ot.ENDPOINT),
+    lambda c: c.update(data_release=ot.DATA_RELEASE),
+    lambda c: c.update(api_contract='opentargets/platform-api v26.09'),
+    lambda c: c['raw_response'].update(meta={'dataVersion': {'year': '26', 'month': '12', 'revision': ''},
+                                             'dataNamespace': ot.DATA_NAMESPACE}),
+    lambda c: c['arguments'].update(query=ot.PAIR_EVIDENCE_QUERY),
+], ids=['endpoint', 'release', 'unknown-contract', 'meta', 'query'])
+def test_legacy_call_carrying_a_later_contract_marker_is_refused(monkeypatch, marker):
+    report = load(monkeypatch, 'complete_two_datasources_indirect')
+    marker(next(c for c in report['calls'] if c['call_id'] == 'ev:call_4'))
+    with pytest.raises(EditedCopyError, match='no single verifiable contract'):
         native_pages(report)

@@ -12,6 +12,7 @@ from test_run_layout import manifest_run
 import test_chembl_query_execution as cq
 import test_pair_evidence as pe
 from test_pair_evidence import CHILD, DISEASE, TARGET
+from test_pair_evidence_legacy_runs import LEGACY_URL
 
 EVA = {'datasource_ids': ['eva']}  # one collection: omitted datasources = every 26.12 datasource
 
@@ -506,5 +507,75 @@ def test_missing_mapping_does_not_require_a_mechanism_call(monkeypatch):
 def test_relation_request_must_match_the_plan(monkeypatch):
     report = pe.run(monkeypatch, pe.pair_plan(None, EVA), pe.server(pe.evidence(1, 'eva'), calls=[]))
     ev_result(report)['evidence_collections'][0]['relation_request'] = 'direct_and_indirect'
+    with pytest.raises(EditedCopyError):
+        native_pages(report)
+
+
+# --- S3 review: the replay is bound to the run, its contract and its ledger ------------------------------------------
+
+def test_replay_binds_the_pair_to_upstream_resolution_not_the_saved_collection(monkeypatch):
+    # Run B queried the descendant CHILD, so its rows are direct there. Its evidence step + calls pasted into run A,
+    # whose upstream resolution still binds DISEASE, would deliver CHILD rows as DISEASE's direct evidence.
+    report = saved(pe.run(monkeypatch, pe.pair_plan(None, EVA), pe.server(pe.evidence(1, 'eva'), calls=[])))
+    other = saved(pe.run(monkeypatch, pe.pair_plan(None, EVA, disease=CHILD),
+                         pe.server(pe.evidence(2, 'eva', disease=CHILD, prefix='child'), calls=[])))
+    assert [r.record_id for r in prepare_execution(other).source_records if r.record_id.startswith('child')]
+    report['steps'] = [pe.step(other) if s['step_id'] == 'ev' else s for s in report['steps']]
+    report['calls'] = [c for c in report['calls'] if c['step_id'] != 'ev'] + ev_calls(other)
+    with pytest.raises(EditedCopyError, match='differs from its saved call'):
+        prepare_execution(report)
+
+
+def _with_meta(report, **change):
+    meta = ev_calls(report)[0]['raw_response']['meta']
+    ev_calls(report)[0]['raw_response']['meta'] = {**meta, **change}
+
+
+@pytest.mark.parametrize('edit', [
+    lambda r: ev_calls(r)[0]['arguments'].update(query=ev_calls(r)[0]['arguments']['query'] + ' '),
+    lambda r: ev_calls(r)[0].update(source_url=LEGACY_URL),
+    lambda r: ev_calls(r)[0].update(data_release='26.09'),
+    lambda r: ev_calls(r)[0].pop('data_release'),
+    lambda r: _with_meta(r, dataNamespace='platform2609'),
+    lambda r: _with_meta(r, dataVersion={'year': '26', 'month': '09', 'revision': ''}),
+    lambda r: ev_calls(r)[0]['raw_response'].pop('meta'),
+    lambda r: ev_calls(r)[1].update(api_contract=None, data_release=None, source_url=LEGACY_URL),  # mixed
+], ids=['query', 'endpoint', 'release', 'no-release', 'meta-namespace', 'meta-version', 'no-meta', 'mixed'])
+def test_replay_checks_every_marker_of_the_claimed_contract(monkeypatch, edit):
+    report = saved(pe.run(monkeypatch, pe.pair_plan({'scope': 'complete'}, EVA),
+                          pe.server(pe.evidence(3, 'eva'), calls=[]), page_size=2))
+    assert native_pages(report)
+    edit(report)
+    with pytest.raises(EditedCopyError):
+        native_pages(report)
+
+
+@pytest.mark.parametrize('edit', [
+    lambda r: ev_result(r).update(evidence_collections=[]),
+    lambda r: ev_result(r).pop('evidence_collections'),
+    lambda r: ev_result(r).update(evidence_collections=[], pair_evidence=[]),
+], ids=['cleared', 'removed', 'cleared-with-index'])
+def test_every_pair_evidence_call_needs_a_verified_collection(monkeypatch, edit):
+    report = saved(pe.run(monkeypatch, pe.pair_plan(None, EVA), pe.server(pe.evidence(2, 'eva'), calls=[])))
+    edit(report)
+    with pytest.raises(EditedCopyError, match='without a verified evidence collection'):
+        prepare_execution(report)
+
+
+@pytest.mark.parametrize('edit', [
+    lambda r: _first_page(r)['pages'][0].update(row_offsets=[False, True]),
+    lambda r: _first_page(r)['pages'][0].update(page_index=False),
+    lambda r: _first_page(r).update(complete_native_collection=1),
+    lambda r: ev_calls(r)[0]['arguments']['variables'].update(pageIndex=False),
+    lambda r: ev_calls(r)[0]['arguments']['variables'].update(pageSize=float(r['calls'][-1]['arguments']['variables']
+                                                                              ['pageSize'])),
+], ids=['row-offsets', 'page-index', 'complete-flag', 'request-page-index', 'request-page-size'])
+def test_replay_compares_json_types_strictly(monkeypatch, edit):
+    rows = pe.evidence(1, 'eva') + pe.evidence(1, 'eva', disease=CHILD, prefix='child')
+    report = saved(pe.run(monkeypatch, pe.pair_plan({'scope': 'complete'}, {'datasource_ids': ['eva'],
+                                                                             'relation': 'direct_and_indirect'}),
+                          pe.server(rows, calls=[])))
+    assert _first_page(report)['pages'][0]['row_offsets'] == [0, 1]
+    edit(report)
     with pytest.raises(EditedCopyError):
         native_pages(report)

@@ -26,6 +26,8 @@ DISEASE, TARGET, CHILD = 'MONDO_PD', 'ENSG_T', 'MONDO_CHILD'
 FIRST = ot.EVIDENCE_DATASOURCES[0]
 FIXTURES = Path(__file__).parent / 'fixtures' / 'opentargets_2612'
 # Error text of migration probe 14 (AD/APP, every datasource): ClickHouse max_query_size on the source.
+# Pinned-release meta as the live 26.12 server sends it (probe 13): every evidences page of the fake server carries it.
+META = json.loads((FIXTURES / 'meta.json').read_text(encoding='utf-8'))['response']['data']['meta']
 CODE_62 = ('Open Targets GraphQL error (HTTP 200): bad response: Code: 62. DB::Exception: Max query size exceeded '
            '(can be increased with the `max_query_size` setting)')
 
@@ -63,7 +65,7 @@ def server(rows, *, calls, fail_on=None, count_change_on=None, short_on=None, mu
             page = page[:-1]
         if mutate and index == mutate[0]:
             page = mutate[1](page)
-        return {'disease': {'id': variables['efoId'], 'name': 'PDAC', 'evidences': {
+        return {'meta': META, 'disease': {'id': variables['efoId'], 'name': 'PDAC', 'evidences': {
             'count': len(selected) + (1 if index == count_change_on else 0), 'rows': page}}}
     return graphql
 
@@ -457,3 +459,33 @@ def test_recorded_unknown_datasource_response_is_an_ordinary_source_error(monkey
     with pytest.raises(ot.OpenTargetsError, match='does not contain the value "ot_crispr_validation"') as error:
         ot._graphql(ot.PAIR_EVIDENCE_QUERY, {})
     assert not isinstance(error.value, ot.OpenTargetsQuerySizeError)
+
+
+@pytest.mark.parametrize('rows, excluded', [
+    ([], {}),                                                                    # empty source
+    (evidence(3, 'eva', disease=CHILD, prefix='c'), {'indirect': 3}),           # every row of a descendant
+], ids=['empty-source', 'all-descendant'])
+def test_direct_collection_without_a_direct_row_is_empty_result_and_met(monkeypatch, rows, excluded):
+    report = run(monkeypatch, pair_plan(None, {'datasource_ids': ['eva']}), server(rows, calls=[]), page_size=2)
+    (collection,) = step(report)['result']['evidence_collections']
+    assert (collection['complete_native_collection'], collection['returned_count']) == (True, 0)
+    entries = coverage(report)
+    assert {(e['state'], e['returned_count'], e['total_count']) for e in entries} == {('empty_result', 0, len(rows))}
+    assert [e['excluded_relation_counts'] for e in entries] == [excluded] * len(entries)
+    row = ledger_row(report)
+    assert (row['state'], row['collection_state'], row['completion']) == ('empty_result', 'complete', 'met')
+
+
+def test_excluded_last_row_neither_truncates_nor_escapes_counting(monkeypatch):
+    # Limit 2, server order direct child | direct child: both direct rows kept, every row fetched; the last (child)
+    # row is no requested-relation row past the limit.
+    d, c = evidence(2, 'eva', prefix='d'), evidence(2, 'eva', disease=CHILD, prefix='c')
+    report = run(monkeypatch, pair_plan({'scope': 'bounded', 'limit': 2}, {'datasource_ids': ['eva']}),
+                 server([d[0], c[0], d[1], c[1]], calls=[]))
+    (collection,) = step(report)['result']['evidence_collections']
+    assert (collection['returned_count'], collection['pagination_state'], collection['complete_native_collection'],
+            collection['truncated'], collection['excluded_relation_counts']) == (2, 'complete', True, False,
+                                                                                 {'indirect': 2})
+    assert [p['row_offsets'] for p in collection['pages']] == [[0], [0]]  # page size = limit 2
+    assert [e['state'] for e in coverage(report)] == ['collected', 'collected']
+    assert ledger_row(report)['collection_state'] == 'complete'

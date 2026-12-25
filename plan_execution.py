@@ -383,8 +383,9 @@ class PlanExecutor:
         `native(raw)` checks the requested entity and returns the page's `{count, rows}`; `row_id(row)` = native row
         identity; `keep(row, ref, offset)` indexes one collection row (rows past a bounded limit stay raw-only).
         `select(row)` (optional): False = the row is examined but not a collection row (pair evidence: relation
-        filter); a bounded limit counts kept rows only. With `select`, each page also records `row_offsets` = offsets
-        of its kept rows (not a prefix once a row is excluded).
+        filter), run on every fetched row, also past a bounded limit; the limit counts kept rows only and only a
+        selected row past it is a limit hit (an excluded last row never truncates a fully fetched collection). With
+        `select`, each page also records `row_offsets` = offsets of its kept rows (not a prefix once a row is excluded).
         Fail closed, never guess: invalid count/rows, page larger than the size, count changed between pages, rows
         past the count, repeated row identity, empty page or (complete) short page before the count ->
         PaginationError. bounded: a short page ends the collection as `source_short_page`, never complete.
@@ -423,9 +424,11 @@ class PlanExecutor:
                 if key in seen:
                     raise PaginationError(f'Repeated row {key} across {name} pages')
                 seen.add(key)
+                if select is not None and not select(row):
+                    continue  # excluded rows: counted by select on every fetched page, never a limit hit
                 if limit is not None and collection['returned_count'] >= limit:
-                    limit_hit = True  # bounded: rows past the limit stay only in the raw page
-                elif select is None or select(row):
+                    limit_hit = True  # bounded: a collection row past the limit stays only in the raw page
+                else:
                     keep(row, ref, offset)
                     collection['returned_count'] += 1
                     page_record['rows_used'] += 1
@@ -449,10 +452,7 @@ class PlanExecutor:
         the step: partial_result keeps fetched pages, the failed collection (`failed`; a failed call in
         `failed_call_id`; a source size failure in `failure_reason`) and unqueried datasources (`not_queried`).
         """
-        _, diseases, targets = self._bound_inputs(s, entities, upstream)
-        if len(diseases) != 1 or len(targets) != 1:
-            raise ValueError('Pair evidence requires exactly one verified disease and one verified target; '
-                             'no discovered candidates or Cartesian product')
+        disease, target = self._evidence_pair(s, entities, upstream)
         rows, collections = [], []
         result = {'pair_evidence': rows, 'evidence_collections': collections, 'molecular_level': 'gene',
                   'limitations': [
@@ -470,11 +470,20 @@ class PlanExecutor:
                       'for ' + ot.API_CONTRACT + '; unselected native fields are absent from the raw response, not empty.',
                       'Target records are gene-level (Ensembl gene); they never satisfy an isoform or variant request.']}
         try:
-            self._evidence_pages(s, diseases[0]['id'], targets[0], rows, collections)
+            self._evidence_pages(s, disease, target, rows, collections)
         except Exception as exc:
             # Every failure here follows a source call (_call records it first): states stay with the step.
             raise PartialStepError(exc, result) from exc
         return result
+
+    def _evidence_pair(self, s, entities, upstream):
+        """(disease id, target id) of the step's one upstream-verified pair; execution_coverage binds its replay of a
+        saved 26.12 step to this, never to the saved collection's ids."""
+        _, diseases, targets = self._bound_inputs(s, entities, upstream)
+        if len(diseases) != 1 or len(targets) != 1:
+            raise ValueError('Pair evidence requires exactly one verified disease and one verified target; '
+                             'no discovered candidates or Cartesian product')
+        return diseases[0]['id'], targets[0]
 
     def _evidence_pages(self, s, disease, target, rows, collections):
         """Every evidence collection of one pair, one per datasource in request order (omitted = every

@@ -32,9 +32,6 @@ _META_FIELDS = {'__type': {'name': '__type', 'args': [{'name': 'name', 'defaultV
 # Query constants still written for the legacy 26.09 schema, with their exact errors on 26.12. An entry is removed by
 # the change that ports the query; a new or changed error fails here.
 LEGACY_SHAPED = {
-    'BASELINE_EXPRESSION_QUERY': {
-        '.target.baselineExpression.rows.specificity_score: unknown field on BaselineExpression',
-        '.target.baselineExpression.rows.distribution_score: unknown field on BaselineExpression'},
     'PAIR_EVIDENCE_QUERY': {
         '.disease.evidences: unknown argument enableIndirect',
         '.disease.evidences: unknown argument size',
@@ -465,3 +462,13 @@ def test_release_mismatch_or_unnamed_release_fails_closed(monkeypatch, payload):
     _serve(monkeypatch, payload)
     with pytest.raises(ot.OpenTargetsError, match='data release mismatch'):
         ot._graphql(ot.DISEASE_IDENTITY_QUERY, {'efoId': 'MONDO_0004975'})
+
+
+def test_legacy_chat_drug_tool_fails_closed_on_a_longer_collection(monkeypatch):
+    # Probe 10: count 15 with the 26.12 default page of 10 rows; the tool never answers from the truncated list.
+    payload = _probe('drugs')['response']
+    sent = []
+    _serve(monkeypatch, payload, sent)
+    with pytest.raises(ot.OpenTargetsError, match='native count 15 exceeds the 10 rows'):
+        ot.get_known_drugs_associated_with_target('ENSG00000133703', 'MONDO_0005233')
+    assert sent[0][1]['variables'] == {'ensemblId': 'ENSG00000133703', 'pageIndex': 0, 'pageSize': 500}

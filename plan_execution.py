@@ -331,22 +331,31 @@ class PlanExecutor:
                 'source_ref': ref, 'pointer': f'/disease/associatedTargets/rows/{index}'}
 
     def _discover_pages(self, s, disease, rows, collections):
-        """Page associatedTargets to the step's collection scope.
+        """Page associatedTargets to the step's collection scope (bounded: first `limit` native rows)."""
+        def native(raw):
+            record = raw.get('disease')
+            if not record or record.get('id') != disease['id']:
+                raise PaginationError('Disease identity mismatch')
+            return record.get('associatedTargets')
+        self._paged_collection(
+            s, collections, {'disease_id': disease['id']}, ot.DISEASE_TARGET_ASSOCIATION_QUERY, {'efoId': disease['id']},
+            'associatedTargets', native, lambda row: row['target']['id'],
+            lambda row, ref, offset: rows.append(self._association_row(disease, row, ref, offset)))
 
-        bounded: first `limit` native rows; complete: every page until the native count. A page index is a page
-        number, so the page size stays fixed. Changed count, repeated target, short/oversized page -> error;
-        pages already fetched stay in the partial result and the call ledger (never reported complete).
-        """
+    def _paged_collection(self, s, collections, identity, query, variables, name, native, row_id, keep):
+        """One native collection fetched by the shared pager to the step's collection contract; appended to
+        `collections` before the first call, so a failure keeps it (state `failed`, never complete) beside its
+        fetched pages in the partial result and the call ledger."""
         contract = effective_collection(s)[0]
         limit = contract['applied_limit'] if contract['applied_scope'] == 'bounded' else None
         size = min(contract['page_size'], limit) if limit is not None else contract['page_size']
-        collection = {'source_ref': None, 'source_refs': [], 'pages': [], 'disease_id': disease['id'], 'total_count': None,
+        collection = {'source_ref': None, 'source_refs': [], 'pages': [], **identity, 'total_count': None,
                       'returned_count': 0, 'truncated': None, 'requested_scope': contract['requested_scope'],
                       'applied_scope': contract['applied_scope'], 'applied_limit': limit, 'page_size': size,
                       'complete_native_collection': False, 'pagination_state': 'running'}
         collections.append(collection)
         try:
-            self._page_associations(s, disease, collection, limit, size, rows)
+            self._page_native(s, collection, query, variables, name, native, row_id, keep)
         except Exception:
             # Any failure (network, source error, contradicting pages): fetched pages stay, never complete.
             collection.update(pagination_state='failed', complete_native_collection=False, truncated=True)
@@ -355,48 +364,54 @@ class PlanExecutor:
         collection.update(truncated=not complete, complete_native_collection=complete,
                           pagination_state='complete' if complete else
                           collection['pagination_state'] if collection['pagination_state'] != 'running' else 'limit_reached')
+        return collection
 
-    def _page_associations(self, s, disease, collection, limit, size, rows):
-        seen = set()
+    def _page_native(self, s, collection, query, variables, name, native, row_id, keep):
+        """Shared Open Targets page-number pager (26.12 `page: {index, size}`, index = page NUMBER, fixed size).
+
+        `native(raw)` checks the requested entity and returns the page's `{count, rows}`; `row_id(row)` = native row
+        identity; `keep(row, ref, offset)` indexes one collection row (rows past a bounded limit stay raw-only).
+        Fail closed, never guess: invalid count/rows, page larger than the size, count changed between pages, rows
+        past the count, repeated row identity, empty page or (complete) short page before the count ->
+        PaginationError. bounded: a short page ends the collection as `source_short_page`, never complete.
+        Each page records `rows_used` = its rows that belong to the collection (execution_coverage.paged_collections).
+        """
+        limit, size, seen = collection['applied_limit'], collection['page_size'], set()
         while True:
-            index = len(collection['source_refs'])
-            raw, ref = self._graphql(s, ot.DISEASE_TARGET_ASSOCIATION_QUERY,
-                                     {'efoId': disease['id'], 'pageSize': size, 'pageIndex': index})
+            index = len(collection['pages'])
+            raw, ref = self._graphql(s, query, {**variables, 'pageIndex': index, 'pageSize': size})
             collection['source_refs'].append(ref)
             collection['source_ref'] = collection['source_ref'] or ref
             page_record = {'call_id': ref, 'page_index': index, 'rows_used': 0}
             collection['pages'].append(page_record)
-            record = raw.get('disease')
-            if not record or record['id'] != disease['id']:
-                raise PaginationError('Disease identity mismatch')
-            assoc = record['associatedTargets']
-            count, page = assoc['count'], assoc['rows']
-            if isinstance(count, bool) or not isinstance(count, int) or count < 0 or not isinstance(page, list) or len(page) > size:
-                raise PaginationError('Invalid associatedTargets page')
+            data = native(raw)
+            count, page = (data or {}).get('count'), (data or {}).get('rows')
+            if (isinstance(count, bool) or not isinstance(count, int) or count < 0 or not isinstance(page, list)
+                    or len(page) > size or not all(isinstance(row, dict) for row in page)):
+                raise PaginationError(f'Invalid {name} page')
             if collection['total_count'] is not None and collection['total_count'] != count:
-                raise PaginationError(f'associatedTargets count changed during pagination: '
-                                      f'{collection["total_count"]} -> {count}')
+                raise PaginationError(f'{name} count changed during pagination: {collection["total_count"]} -> {count}')
             collection['total_count'] = count
             if collection['returned_count'] + len(page) > count:
-                raise PaginationError('associatedTargets rows exceed the native count')
+                raise PaginationError(f'{name} rows exceed the native count')
             wanted = count if limit is None else min(limit, count)
             if not page and collection['returned_count'] < wanted:
-                raise PaginationError('associatedTargets page returned no rows before the native count')
+                raise PaginationError(f'{name} page returned no rows before the native count')
             for offset, row in enumerate(page):
                 if collection['returned_count'] >= wanted:
                     break  # bounded: rows past the limit stay only in the raw page
-                tid = row['target']['id']
-                if tid in seen:
-                    raise PaginationError(f'Repeated target {tid} across associatedTargets pages')
-                seen.add(tid)
-                rows.append(self._association_row(disease, row, ref, offset))
+                key = row_id(row)
+                if key in seen:
+                    raise PaginationError(f'Repeated row {key} across {name} pages')
+                seen.add(key)
+                keep(row, ref, offset)
                 collection['returned_count'] += 1
                 page_record['rows_used'] += 1
             if collection['returned_count'] >= wanted:
                 break
             if len(page) < size:
                 if limit is None:
-                    raise PaginationError('associatedTargets short page before the native count')
+                    raise PaginationError(f'{name} short page before the native count')
                 collection['pagination_state'] = 'source_short_page'  # bounded: fewer rows than the count claims
                 break
 
@@ -544,38 +559,34 @@ class PlanExecutor:
         _, _, targets = self._bound_inputs(s, entities, upstream)
         if not targets:
             raise ValueError('Missing verified upstream target IDs')
-        collections=[]; expression_material=[]
-        for target in targets:
-            total=None; fetched=0; refs=[]; fingerprints=set()
-            while total is None or fetched<total:
-                raw,ref=self._graphql(s,ot.BASELINE_EXPRESSION_QUERY,
-                    {'ensemblId':target,'rowOffset':fetched,'pageSize':500})
-                native=raw.get('target')
-                if not native or native.get('id')!=target:
-                    raise ValueError('Baseline expression target identity mismatch')
-                data=native['baselineExpression']; count=data['count']; rows=data['rows']
-                if isinstance(count,bool) or not isinstance(count,int) or count<0 or not isinstance(rows,list) or len(rows)>500:
-                    raise ValueError('Invalid baseline expression collection')
-                if total is not None and total!=count:
-                    raise ValueError('Baseline expression count changed during pagination')
-                total=count
-                if any(not isinstance(r,dict) or r.get('targetId')!=target for r in rows):
-                    raise ValueError('Baseline expression row target mismatch')
-                expression_material.extend(dict(record=deepcopy(row),source_ref=ref,
-                    pointer=f'/target/baselineExpression/rows/{i}') for i,row in enumerate(rows))
-                signature=json.dumps(rows,sort_keys=True)
-                if (not rows and fetched<total) or (rows and signature in fingerprints):
-                    raise ValueError('Baseline expression pagination made no progress')
-                fingerprints.add(signature); fetched+=len(rows); refs.append(ref)
-                if fetched>total:
-                    raise ValueError('Baseline expression rows exceed native count')
-            collections.append(dict(target_id=target,total_count=total,returned_count=fetched,
-                source_refs=refs,complete_native_collection=fetched==total))
-        return dict(expression_collections=collections,
-            expression_ranking=rank_expression_material(expression_material,s.ranking.direction) if s.ranking else None,
-            interpretation_status='native_baseline_expression_only',
-            limitations=['RNA/protein and different datasource/datatype/unit are separate; no cross-assay ranking.',
-                         'No high-abundance threshold or safety inference. Specificity is not abundance.'])
+        collections, expression_material = [], []
+        result = dict(expression_collections=collections, expression_ranking=None,
+                      interpretation_status='native_baseline_expression_only',
+                      limitations=['RNA/protein and different datasource/datatype/unit are separate; no cross-assay ranking.',
+                                   'No high-abundance threshold or safety inference. Specificity is not abundance.'])
+        try:
+            for target in targets:
+                def native(raw, target=target):
+                    record = raw.get('target')
+                    if not record or record.get('id') != target:
+                        raise PaginationError('Baseline expression target identity mismatch')
+                    data = record.get('baselineExpression')
+                    if any(not isinstance(r, dict) or r.get('targetId') != target for r in (data or {}).get('rows') or []):
+                        raise PaginationError('Baseline expression row target mismatch')
+                    return data
+                # No native row id: the whole native row is its identity (an identical repeat = a repeated page).
+                self._paged_collection(
+                    s, collections, {'target_id': target}, ot.BASELINE_EXPRESSION_QUERY, {'ensemblId': target},
+                    'baselineExpression', native, lambda row: json.dumps(row, sort_keys=True),
+                    lambda row, ref, offset: expression_material.append(dict(
+                        record=deepcopy(row), source_ref=ref, pointer=f'/target/baselineExpression/rows/{offset}')))
+        except Exception as exc:
+            if not any(c['source_refs'] for c in collections):
+                raise  # nothing fetched: an ordinary step error
+            raise PartialStepError(exc, result) from exc  # no ranking over a partial collection
+        result['expression_ranking'] = (rank_expression_material(expression_material, s.ranking.direction)
+                                        if s.ranking else None)
+        return result
 
     def _target_material(self, s, entities, upstream):
         _, _, targets = self._bound_inputs(s, entities, upstream)
@@ -585,26 +596,30 @@ class PlanExecutor:
                 return dict(target_material=[],chembl_material=None,selection_empty=True,
                             limitations=['No candidates passed the explicit filter in the retrieved collection.'])
             raise ValueError('Missing verified upstream targets')
-        results = []
-        for target in (targets if 'open_targets' in s.sources else []):
-            query = ot.KNOWN_DRUGS_QUERY if s.operation == 'retrieve_target_drugs' else ot.TRACTABILITY_QUERY
-            raw, ref = self._graphql(s, query, {'ensemblId': target})
-            record = raw.get('target')
-            if not record or record['id'] != target:
-                raise ValueError('Target identity mismatch')
-            if s.operation == 'retrieve_target_drugs':
-                collection = record['drugAndClinicalCandidates']
-                results.append({'target_id': target, 'source_ref': ref,
-                                'pointer': '/target/drugAndClinicalCandidates',
-                                'records': collection['rows'], 'total_count': collection['count'],
-                                'truncated': collection['count'] > len(collection['rows'])})
-            else:
+        results, drug_collections = [], []
+        drugs = s.operation == 'retrieve_target_drugs'
+        result = {'target_material': results, **({'drug_collections': drug_collections} if drugs else {}),
+                  'chembl_material': None,
+                  'limitations': ['Source attributes are not disease efficacy or approval.'] + (
+                      ['Open Targets drugAndClinicalCandidates: every native page per target, sorted max clinical stage '
+                       'desc, clinical report count desc, drug name asc; one target_material packet per page call.']
+                      if drugs else [])}
+        try:
+            for target in (targets if 'open_targets' in s.sources else []):
+                if drugs:
+                    self._drug_pages(s, target, results, drug_collections)
+                    continue
+                raw, ref = self._graphql(s, ot.TRACTABILITY_QUERY, {'ensemblId': target})
+                record = raw.get('target')
+                if not record or record['id'] != target:
+                    raise ValueError('Target identity mismatch')
                 results.append({'target_id': target, 'source_ref': ref,
                                 'pointer': '/target/tractability', 'records': record['tractability']})
-        chembl_material = self._chembl_drugs(s, targets) if 'chembl' in s.sources else None
-        result = {'target_material': results, 'chembl_material': chembl_material,
-                  'limitations': ['Source attributes are not disease efficacy or approval.',
-                                  'Open Targets drugAndClinicalCandidates has no pagination argument; native response retained.']}
+        except Exception as exc:
+            if not any(c['source_refs'] for c in drug_collections):
+                raise  # no drug page fetched: an ordinary step error
+            raise PartialStepError(exc, result) from exc
+        chembl_material = result['chembl_material'] = self._chembl_drugs(s, targets) if 'chembl' in s.sources else None
         if chembl_material is not None and getattr(s, 'chembl_query', None):
             try:
                 self._chembl_on_demand(s, chembl_material)
@@ -612,6 +627,34 @@ class PlanExecutor:
                 # Raised only after mechanisms were fetched: fetched material and per-kind states stay with the step.
                 raise PartialStepError(exc, result) from exc
         return result
+
+    def _drug_pages(self, s, target, packets, collections):
+        """drugAndClinicalCandidates of one target to the native count (shared pager). One target_material packet per
+        page call, the empty page included (records = that call's rows at `pointer/rows/i`); `truncated` is the
+        collection's (not complete), never page count vs page rows. A failure still leaves the fetched pages' packets."""
+        kept, before = {}, len(collections)
+
+        def native(raw):
+            record = raw.get('target')
+            if not record or record.get('id') != target:
+                raise PaginationError('Target identity mismatch')
+            return record.get('drugAndClinicalCandidates')
+
+        def row_id(row):
+            if not isinstance(row.get('id'), str) or not row['id']:
+                raise PaginationError('drugAndClinicalCandidates row without native id')
+            return row['id']
+        try:
+            self._paged_collection(s, collections, {'target_id': target}, ot.KNOWN_DRUGS_QUERY, {'ensemblId': target},
+                                   'drugAndClinicalCandidates', native, row_id,
+                                   lambda row, ref, offset: kept.setdefault(ref, []).append(row))
+        finally:
+            for collection in collections[before:]:
+                packets.extend({'target_id': target, 'source_ref': page['call_id'],
+                                'pointer': '/target/drugAndClinicalCandidates', 'records': kept.get(page['call_id'], []),
+                                'total_count': collection['total_count'],
+                                'truncated': not collection['complete_native_collection']}
+                               for page in collection['pages'])
 
     def _chembl_on_demand(self, s, material):
         """First native page of each Plan-requested ChEMBL kind (chembl_query.records), IDs only from returned records.

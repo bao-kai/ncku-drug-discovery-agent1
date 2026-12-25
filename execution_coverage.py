@@ -37,6 +37,8 @@ def paged_collections(execution, pre_contract=False):
     Truncation of a page call is the collection's, never page count vs page rows: a complete collection fetched in
     N pages has `count > len(rows)` on every page. rows_used None = every row of the page belongs to the collection.
     pre_contract -> {}: the pre-contract writer took truncation and coverage per call (legacy recompute only).
+    Saved 26.09 baseline collections have no `pages` (rows_used None: every row) and saved 26.09 drug calls no
+    collection at all (one call = the whole native list): both stay per call, as written.
     """
     if pre_contract:
         return {}
@@ -45,7 +47,7 @@ def paged_collections(execution, pre_contract=False):
         for result in (step.get('result'), step.get('partial_result')):
             result = result or {}
             for collection in (result.get('collections', []) + result.get('expression_collections', [])
-                               + result.get('evidence_collections', [])):
+                               + result.get('drug_collections', []) + result.get('evidence_collections', [])):
                 if 'complete_native_collection' not in collection:
                     continue
                 used = {p['call_id']: p['rows_used'] for p in collection.get('pages', [])}
@@ -365,8 +367,10 @@ def coverage_index(execution, records, groups, pre_contract=False):
                     row.execution_origin['json_pointer'], [row], 1)
         elif 'drugAndClinicalCandidates' in target:
             data = target['drugAndClinicalCandidates']
+            page = paged.get(call['call_id'])
             add(call, 'target:' + target['id'], 'target_drugs', '/target/drugAndClinicalCandidates',
-                rows, data['count'], data['count'] > len(data['rows']))
+                rows, data['count'], not page[0]['complete_native_collection'] if page else
+                data['count'] > len(data['rows']))
         elif 'tractability' in target:
             add(call, 'target:' + target['id'], 'tractability', '/target/tractability',
                 rows, len(target['tractability']))

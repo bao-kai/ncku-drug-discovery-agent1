@@ -44,7 +44,7 @@ def pager(total=5, *, fail_on=None, count_change_on=None, pages=None):
 
 
 def run(monkeypatch, payload, graphql):
-    monkeypatch.setattr(operation_registry, 'ASSOCIATION_PAGE_SIZE', 2)
+    monkeypatch.setattr(operation_registry, 'OPEN_TARGETS_PAGE_SIZE', 2)
     monkeypatch.setattr(execution.ot, '_graphql', graphql)
     return execution.PlanExecutor().run(QueryManifestV2.model_validate(payload))
 

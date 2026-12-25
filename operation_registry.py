@@ -514,9 +514,10 @@ METRIC_REQUIREMENTS: dict[str, str] = {
 # source None = analysis step over upstream rows (no source call).
 
 CollectionScope = Literal["bounded", "complete", "exact"]
-# Open Targets associatedTargets page size. Reported API-wide ceiling 3000 (third-party probe, unverified);
-# 500 stays well below it and matches the baselineExpression page the executor already uses.
-ASSOCIATION_PAGE_SIZE = 500
+# Page size of the shared Open Targets page-number pager (plan_execution.PlanExecutor._page_native): associatedTargets,
+# baselineExpression, drugAndClinicalCandidates. 500 passed the 26.12 query-complexity limit for each of the three
+# (migration probe 12, 2026-12-25; the limit itself is server config, not in the API source).
+OPEN_TARGETS_PAGE_SIZE = 500
 # ClinicalTrials.gov / Europe PMC search tools request one native page of 20 (query_clinicaltrials, query_europepmc).
 TEXT_SEARCH_PAGE_SIZE = 20
 # Existing first-round discovery policy (top 10 candidates per disease).
@@ -576,13 +577,15 @@ def _collection_capability(operation: str, source: str | None) -> CollectionCapa
     if handler == "discover_targets":
         return CollectionCapability(
             scopes=["bounded", "complete"], default_scope="bounded", default_limit=DISCOVERY_DEFAULT_LIMIT,
-            page_size=ASSOCIATION_PAGE_SIZE, fields=list(_ASSOCIATION_FIELDS),
+            page_size=OPEN_TARGETS_PAGE_SIZE, fields=list(_ASSOCIATION_FIELDS),
             limitation="Native associatedTargets order; complete = every page, checked against the native count.")
     if handler == "normal_tissue_expression":
         return CollectionCapability(
-            scopes=["complete"], default_scope="complete", page_size=500, fields=list(_EXPRESSION_FIELDS),
+            scopes=["complete"], default_scope="complete", page_size=OPEN_TARGETS_PAGE_SIZE,
+            fields=list(_EXPRESSION_FIELDS),
             default_fields=["/median", "/datasourceId", "/datatypeId", "/unit", "/tissueBiosample"],
-            limitation="Every native baselineExpression page per target.")
+            limitation="Every native baselineExpression page per target; complete = every page, checked against the "
+                       "native count.")
     if handler == "target_material":
         if operation == "retrieve_tractability":
             return CollectionCapability(scopes=["complete"], default_scope="complete",
@@ -591,8 +594,12 @@ def _collection_capability(operation: str, source: str | None) -> CollectionCapa
             return CollectionCapability(scopes=["bounded"], default_scope="bounded", default_limit=20, max_limit=20,
                                         limitation="One ChEMBL mapping page and one mechanism page of up to 20.")
         return CollectionCapability(
-            scopes=["bounded"], default_scope="bounded",
-            limitation="drugAndClinicalCandidates exposes no page argument; native rows + count, truncation reported.")
+            # Executor fetches every page (no bounded limit applies: default_limit None). Scope stays "bounded" because
+            # the runtime contract is rendered into the pinned planner prompt; the flip to "complete" waits for an
+            # authorized live planner check.
+            scopes=["bounded"], default_scope="bounded", page_size=OPEN_TARGETS_PAGE_SIZE,
+            limitation="Every native drugAndClinicalCandidates page per target (no row limit), sorted max clinical stage "
+                       "desc, clinical report count desc, drug name asc; checked against the native count.")
     if handler == "text_search":
         fields = _PUBLICATION_FIELDS if source == "europe_pmc" else _TRIAL_FIELDS
         default = (["/abstractText"] if source == "europe_pmc" else

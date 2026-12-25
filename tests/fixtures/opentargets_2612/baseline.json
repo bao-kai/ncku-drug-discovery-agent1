@@ -1,0 +1,152 @@
+{
+ "endpoint": "https://api.platform.opentargets.org/graphql",
+ "requested_at": "2026-12-25T08:22:27.738518+00:00",
+ "elapsed_s": 0.484,
+ "request": {
+  "query": "query TargetBaselineExpression($ensemblId: String!, $pageIndex: Int!, $pageSize: Int!) {\n  meta { name apiVersion { year month revision } dataVersion { year month revision } dataNamespace }\n  target(ensemblId: $ensemblId) { id approvedSymbol\n    p0: baselineExpression(page: {index: $pageIndex, size: $pageSize}) { count rows { targetId targetFromSourceId datatypeId datasourceId unit min q1 median q3 max qualityControls specificityScore distributionScore tissueBiosampleFromSource celltypeBiosampleFromSource tissueBiosample { biosampleId biosampleName } tissueBiosampleParent { biosampleId biosampleName } celltypeBiosample { biosampleId biosampleName } celltypeBiosampleParent { biosampleId biosampleName } } }\n    p1: baselineExpression(page: {index: 1, size: 2}) { count rows { datasourceId datatypeId tissueBiosampleFromSource celltypeBiosampleFromSource median } }\n    both: baselineExpression(page: {index: 0, size: 4}) { count rows { datasourceId datatypeId tissueBiosampleFromSource celltypeBiosampleFromSource median } }\n  }\n}\n",
+  "variables": {
+   "ensemblId": "ENSG00000142192",
+   "pageIndex": 0,
+   "pageSize": 2
+  }
+ },
+ "http_status": 200,
+ "response_headers": {
+  "Server": "nginx/1.31.11",
+  "Date": "Fri, 25 Dec 2026 08:22:28 GMT",
+  "Content-Type": "application/json"
+ },
+ "response": {
+  "data": {
+   "meta": {
+    "name": "Open Targets platform API 26.12.0",
+    "apiVersion": {
+     "year": "26",
+     "month": "12",
+     "revision": "0"
+    },
+    "dataVersion": {
+     "year": "26",
+     "month": "12",
+     "revision": ""
+    },
+    "dataNamespace": "platform2612"
+   },
+   "target": {
+    "id": "ENSG00000142192",
+    "approvedSymbol": "APP",
+    "p1": {
+     "count": 1474,
+     "rows": [
+      {
+       "datasourceId": "tabula_sapiens",
+       "datatypeId": "scrna-seq",
+       "tissueBiosampleFromSource": "endocrine pancreas",
+       "celltypeBiosampleFromSource": "endothelial cell",
+       "median": 576.70361328125
+      },
+      {
+       "datasourceId": "tabula_sapiens",
+       "datatypeId": "scrna-seq",
+       "tissueBiosampleFromSource": "endocrine pancreas",
+       "celltypeBiosampleFromSource": "B cell",
+       "median": 59.0272331237793
+      }
+     ]
+    },
+    "both": {
+     "count": 1474,
+     "rows": [
+      {
+       "datasourceId": "PRIDE",
+       "datatypeId": "mass-spectrometry proteomics",
+       "tissueBiosampleFromSource": "Pituitary gland",
+       "celltypeBiosampleFromSource": null,
+       "median": 350073.9978735087
+      },
+      {
+       "datasourceId": "gtex",
+       "datatypeId": "bulk rna-seq",
+       "tissueBiosampleFromSource": "Pituitary",
+       "celltypeBiosampleFromSource": null,
+       "median": 185.89
+      },
+      {
+       "datasourceId": "tabula_sapiens",
+       "datatypeId": "scrna-seq",
+       "tissueBiosampleFromSource": "endocrine pancreas",
+       "celltypeBiosampleFromSource": "endothelial cell",
+       "median": 576.70361328125
+      },
+      {
+       "datasourceId": "tabula_sapiens",
+       "datatypeId": "scrna-seq",
+       "tissueBiosampleFromSource": "endocrine pancreas",
+       "celltypeBiosampleFromSource": "B cell",
+       "median": 59.0272331237793
+      }
+     ]
+    },
+    "p0": {
+     "count": 1474,
+     "rows": [
+      {
+       "targetId": "ENSG00000142192",
+       "targetFromSourceId": "P05067",
+       "datatypeId": "mass-spectrometry proteomics",
+       "datasourceId": "PRIDE",
+       "unit": "PPB (iBAQ)",
+       "min": 350073.9978735087,
+       "q1": 350073.9978735087,
+       "median": 350073.9978735087,
+       "q3": 507349.4953388412,
+       "max": 507349.4953388412,
+       "qualityControls": [],
+       "specificityScore": null,
+       "distributionScore": 0.6901408450704225,
+       "tissueBiosampleFromSource": "Pituitary gland",
+       "celltypeBiosampleFromSource": null,
+       "celltypeBiosample": null,
+       "celltypeBiosampleParent": null,
+       "tissueBiosample": {
+        "biosampleId": "UBERON_0000007",
+        "biosampleName": "pituitary gland"
+       },
+       "tissueBiosampleParent": {
+        "biosampleId": "UBERON_0000955",
+        "biosampleName": "brain"
+       }
+      },
+      {
+       "targetId": "ENSG00000142192",
+       "targetFromSourceId": null,
+       "datatypeId": "bulk rna-seq",
+       "datasourceId": "gtex",
+       "unit": "TPM",
+       "min": 66.5087,
+       "q1": 146.188,
+       "median": 185.89,
+       "q3": 235.442,
+       "max": 725.817,
+       "qualityControls": [],
+       "specificityScore": 0.0,
+       "distributionScore": 1.0,
+       "tissueBiosampleFromSource": "Pituitary",
+       "celltypeBiosampleFromSource": null,
+       "celltypeBiosample": null,
+       "celltypeBiosampleParent": null,
+       "tissueBiosample": {
+        "biosampleId": "UBERON_0000007",
+        "biosampleName": "pituitary gland"
+       },
+       "tissueBiosampleParent": {
+        "biosampleId": "UBERON_0000955",
+        "biosampleName": "brain"
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

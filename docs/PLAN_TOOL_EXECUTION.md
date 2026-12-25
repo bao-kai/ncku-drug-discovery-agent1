@@ -85,10 +85,10 @@ A step may declare `collection={"required","scope","limit","required_fields"}` (
 `operation_registry.collection_capability` states what each (operation, source) binding supports; `effective_collection` saves requested vs applied scope/limit per step as `collection_contract`.
 An unsupported scope or a limit the binding cannot apply (including a smaller limit on a fixed window) runs at the binding capability and stays `requirement_state` != `supported` (never silently downgraded to met).
 
-- Discovery pager (`PlanExecutor._discover_pages`): fixed page size (`ASSOCIATION_PAGE_SIZE` 500, or the bounded limit when smaller), `pageIndex` = page number.
-  A changed native count, repeated target, empty or short page before the count, oversized page, rows exceeding the native total, or any call failure (network included) marks the collection `pagination_state="failed"`; fetched pages stay in `partial_result` and the call ledger, the step is `error`.
+- Shared Open Targets pager (`PlanExecutor._paged_collection` / `_page_native`) for associatedTargets, baselineExpression and drugAndClinicalCandidates: fixed page size (`OPEN_TARGETS_PAGE_SIZE` 500, or the bounded limit when smaller), `pageIndex` = page number (26.12; saved 26.09 baseline calls keep their recorded `rowOffset`). Collections: `collections` (associations), `expression_collections`, `drug_collections` (one `target_material` packet per drug page call, `truncated` = the collection's).
+  A changed native count, repeated row identity (association target id, drug row `id`, whole baseline row), empty or short page before the count, oversized page, rows exceeding the native total, or any call failure (network included) marks the collection `pagination_state="failed"`; fetched pages stay in `partial_result` and the call ledger, the step is `error`.
   `pages[]` records each page call and how many of its rows belong to the collection; rows past a bounded limit are dropped from organization records.
-- Truncation of a page call is the collection's (`execution_coverage.paged_collections`), never page count vs page rows; the same holds for multi-page baselineExpression.
+- Truncation of a page call is the collection's (`execution_coverage.paged_collections`), never page count vs page rows; the same holds for baseline and drug pages. Saved 26.09 drug calls (one call = whole list) and baseline collections without `pages` are read per call as written.
 - Analysis steps (`filter_targets`, `rank_targets`, `stratify_target_evidence_layers`) save `input_population`: `complete_native_collection` only when every upstream discovery collection of their diseases reached the native count, else `retrieved_subset` / `exact_pairs`. `filter_assessment` widens its scope statement only for a complete population.
 - Completion ledger (`local_material.plan_status`, saved as `plan_material_status`): one row per (step, source), plus one `source=None` row per analysis step, with `collection_contract`, `collection_state` (complete / limit_reached / truncated / partial_failed / exact / retrieved_subset / not_recorded / not_collected), `field_states` per required pointer (absent / null / empty / false / zero kept apart, false and zero count as present), `entity_scopes` and `completion` met/not_met with `completion_reasons`.
   An execution saved before collection contracts is `collection_contract_not_recorded`, never met.
@@ -159,10 +159,11 @@ An unsupported scope or a limit the binding cannot apply (including a smaller li
   (safety/toxicity/adverse event, or negative/failure/ineffective/terminated), and
   uses native relevance ordering. This is a bounded candidate search, not a
   comprehensive systematic-review search or semantic evidence classification.
-- Open Targets drugAndClinicalCandidates exposes no page argument in the live
-  schema. Native rows and count are retained, with truncation reported when counts
-  differ; the 20-record policy for the two new search sources is not claimed for
-  this nonpaginated field. Drug records from other indications are not suppressed.
+- Open Targets drugAndClinicalCandidates (26.12: paged, default page 10) is paged
+  to the native count with explicit sort max clinical stage desc, clinical report
+  count desc, drug name asc. The registered scope stays `bounded` (no row limit)
+  because the runtime contract is part of the pinned planner prompt. Drug records
+  from other indications are not suppressed.
 - ChEMBL mapping uses native Open Targets UniProt accessions, then ChEMBL protein
   components (up to 20 mapping records), then one page of up to 20 mechanism records
   across the mapped targets. Mapping and mechanism truncation are separate. Complexes

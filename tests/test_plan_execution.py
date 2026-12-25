@@ -28,7 +28,7 @@ def fake_graphql(query, variables):
                                 'score': .8, 'datasourceScores': [{'id': 'somatic', 'score': .8}]}]}}}
     if 'drugAndClinicalCandidates' in query:
         return {'target': {'id': variables['ensemblId'], 'drugAndClinicalCandidates':
-                          {'count': 1, 'rows': [{'drug': {'id': 'CHEMBL1'},
+                          {'count': 1, 'rows': [{'id': 'row-CHEMBL1', 'drug': {'id': 'CHEMBL1'},
                                                'diseases': [{'disease': {'id': 'OTHER'}}]}]}}}
     if 'tractability' in query:
         return {'target': {'id': variables['ensemblId'], 'tractability':
@@ -48,7 +48,7 @@ def test_dependency_ids_raw_provenance_and_indication_scope(monkeypatch, tmp_pat
     assert report['status'] == 'completed', report['preflight_issues']
     assert len(report['calls']) == 4
     assert report['calls'][1]['arguments']['variables'] == {'efoId': 'MONDO_PD', 'pageSize': 10, 'pageIndex': 0}
-    assert report['calls'][2]['arguments']['variables'] == {'ensemblId': 'ENSG_K'}
+    assert report['calls'][2]['arguments']['variables'] == {'ensemblId': 'ENSG_K', 'pageIndex': 0, 'pageSize': 500}
     material = report['steps'][2]['result']['target_material'][0]
     assert material['records'][0]['diseases'][0]['disease']['id'] == 'OTHER'
     call = next(c for c in report['calls'] if c['call_id'] == material['source_ref'])

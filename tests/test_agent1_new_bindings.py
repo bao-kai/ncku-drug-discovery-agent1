@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+import operation_registry
 import plan_execution as execution
 from schemas import QueryManifestV2
 from target_evidence_inventory import filter_inventory,target_inventory
@@ -292,30 +293,111 @@ def test_baseline_native_replay_preserves_units_unknowns_and_separate_groups(mon
     assert all(c['material_kind']=='normal_tissue_expression' for c in prep.query_context['execution_coverage'])
 
 
-def test_baseline_wrong_target_or_nonprogress_page_is_not_completed(monkeypatch):
-    target='T'
-    p=payload([entity('x','target',id=target)],
-        [step('resolve','resolve_target',['x'],['open_targets']),
-         step('expr','retrieve_normal_tissue_expression',['x'],['open_targets'],['resolve'])])
-    for row_target in ['WRONG','T']:
-        def gql(query,variables):
-            return {'target':dict(id='T',approvedSymbol='target',baselineExpression=dict(count=501,rows=[dict(targetId=row_target,unit=None)]))}
-        monkeypatch.setattr(execution.ot,'_graphql',gql)
-        result=execution.PlanExecutor().run(p)
-        assert result['status']=='incomplete'
-        assert 'mismatch' in result['steps'][-1]['error'] or 'no progress' in result['steps'][-1]['error']
+FIXTURES=Path(__file__).parent/'fixtures'/'opentargets_2612'
 
 
-def test_baseline_uses_row_offset_not_page_number(monkeypatch):
-    offsets=[]
+def _fixture(name):
+    return json.loads((FIXTURES/f'{name}.json').read_text(encoding='utf-8'))
+
+
+def _paged_server(entity_key,field,rows,count=None,edit=None,calls=None):
+    """26.12 page-number server: page i of size n = rows[i*n:(i+1)*n]; `edit(index,page)` breaks one page."""
     def gql(query,variables):
-        if 'baselineExpression' not in query:return {'target':dict(id='T',approvedSymbol='target')}
-        offset=variables['rowOffset'];offsets.append(offset)
-        rows=[dict(targetId='T',unit='native',tissueBiosampleFromSource=str(i)) for i in range(offset,min(offset+500,1001))]
-        return {'target':dict(id='T',baselineExpression=dict(count=1001,rows=rows))}
-    monkeypatch.setattr(execution.ot,'_graphql',gql)
-    p=payload([entity('x','target',id='T')],[step('resolve','resolve_target',['x'],['open_targets']),
+        if field not in query:return {'target':dict(id='T',approvedSymbol='target')}
+        index,size=variables['pageIndex'],variables['pageSize']
+        if calls is not None:calls.append((index,size))
+        page=dict(count=len(rows) if count is None else count,rows=deepcopy(rows[index*size:(index+1)*size]))
+        if edit:edit(index,page)
+        return {'target':{'id':'T',field:page}}
+    return gql
+
+
+def _baseline_rows():
+    # Probe 09 (APP, 26.12): count 1474; the native row shape (camelCase scores) repeated over distinct tissues.
+    probe=_fixture('baseline')['response']['data']['target']
+    assert probe['p0']['count']==1474 and 'specificityScore' in probe['p0']['rows'][0]
+    return [dict(deepcopy(probe['p0']['rows'][0]),targetId='T',tissueBiosampleFromSource=f'tissue {i}') for i in range(1474)]
+
+
+def _expression_plan():
+    return payload([entity('x','target',id='T')],[step('resolve','resolve_target',['x'],['open_targets']),
          step('expr','retrieve_normal_tissue_expression',['x'],['open_targets'],['resolve'])])
-    result=execution.PlanExecutor().run(p)
-    assert result['status']=='completed' and offsets==[0,500,1000]
-    assert result['steps'][-1]['result']['expression_collections'][0]['returned_count']==1001
+
+
+def test_baseline_pages_by_page_number_to_the_native_count(monkeypatch):
+    calls=[]
+    monkeypatch.setattr(execution.ot,'_graphql',_paged_server('T','baselineExpression',_baseline_rows(),calls=calls))
+    result=execution.PlanExecutor().run(_expression_plan())
+    assert result['status']=='completed' and calls==[(0,500),(1,500),(2,500)]
+    collection=result['steps'][-1]['result']['expression_collections'][0]
+    assert (collection['returned_count'],collection['total_count'],collection['pagination_state'])==(1474,1474,'complete')
+    assert [p['rows_used'] for p in collection['pages']]==[500,500,474] and collection['complete_native_collection']
+    prep=prepare_execution(result)
+    assert len(prep.source_records)==1474 and all('specificityScore' in r.raw_record for r in prep.source_records)
+    assert not any(c['truncated'] for c in prep.source_collections) and not prep.collection_review_flags
+
+
+@pytest.mark.parametrize('edit,error',[
+    (lambda i,page:page.update(rows=page['rows'][:-1]) if i==0 else None,'short page before the native count'),
+    (lambda i,page:page.update(count=1475) if i==1 else None,'count changed during pagination: 1474 -> 1475'),
+    (lambda i,page:page['rows'][0].update(targetId='WRONG') if i==1 else None,'row target mismatch'),
+    (lambda i,page:page.update(rows=_baseline_rows()[:500]) if i==1 else None,'Repeated row'),
+    (lambda i,page:page.update(rows=[]) if i==2 else None,'no rows before the native count'),
+])
+def test_baseline_short_or_inconsistent_page_fails_closed_with_fetched_pages(monkeypatch,edit,error):
+    monkeypatch.setattr(execution.ot,'_graphql',_paged_server('T','baselineExpression',_baseline_rows(),edit=edit))
+    result=execution.PlanExecutor().run(_expression_plan())
+    expr=result['steps'][-1]
+    assert result['status']=='incomplete' and expr['status']=='error' and error in expr['error']
+    collection,=expr['partial_result']['expression_collections']
+    assert collection['pagination_state']=='failed' and collection['truncated'] and not collection['complete_native_collection']
+    assert expr['partial_result']['expression_ranking'] is None
+
+
+def _drug_rows():
+    # Probe 10 (KRAS, 26.12): count 15, default page 10 rows. Rows 11-15 are not in the probe: same shape, own ids.
+    probe=_fixture('drugs')['response']['data']['target']['drugAndClinicalCandidates']
+    assert probe['count']==15 and len(probe['rows'])==10
+    rows=[dict(deepcopy(r),id=f'row-{i}') for i,r in enumerate(probe['rows'])]
+    return rows+[dict(deepcopy(rows[-1]),id=f'row-{i}',drug=dict(rows[-1]['drug'],id=f'CHEMBL_X{i}')) for i in range(10,15)]
+
+
+def _drug_plan():
+    return payload([entity('x','target',id='T')],[step('resolve','resolve_target',['x'],['open_targets']),
+         step('drugs','retrieve_target_drugs',['x'],['open_targets'],['resolve'])])
+
+
+def test_drugs_page_to_the_native_count_one_packet_per_page(monkeypatch):
+    calls=[]
+    monkeypatch.setattr(operation_registry,'OPEN_TARGETS_PAGE_SIZE',10)
+    monkeypatch.setattr(execution.ot,'_graphql',_paged_server('T','drugAndClinicalCandidates',_drug_rows(),calls=calls))
+    result=execution.PlanExecutor().run(_drug_plan())
+    assert result['status']=='completed' and calls==[(0,10),(1,10)]
+    out=result['steps'][-1]['result']
+    collection,=out['drug_collections']
+    assert (collection['returned_count'],collection['total_count'],collection['pagination_state'])==(15,15,'complete')
+    assert [len(p['records']) for p in out['target_material']]==[10,5]
+    assert [p['source_ref'] for p in out['target_material']]==collection['source_refs']
+    assert not any(p['truncated'] for p in out['target_material'])
+    prep=prepare_execution(result)
+    assert len(prep.source_records)==15 and not any(c['truncated'] for c in prep.source_collections) and not prep.collection_review_flags
+    coverage=[c for c in prep.query_context['execution_coverage'] if c['material_kind']=='target_drugs']
+    assert [(c['returned_count'],c['total_count'],c['state']) for c in coverage]==[(10,15,'collected'),(5,15,'collected')]
+    row,=target_inventory([dict(targets=[dict(disease_id='D',target_id='T')]),out])
+    assert row['known_drug_count']==15 and row['known_drug_count_is_lower_bound'] is False
+
+
+@pytest.mark.parametrize('edit,error',[
+    (lambda i,page:page.update(count=16) if i==1 else None,'count changed during pagination: 15 -> 16'),
+    (lambda i,page:page.update(rows=page['rows'][:-1]) if i==0 else None,'short page before the native count'),
+    (lambda i,page:page['rows'][0].pop('id') if i==1 else None,'row without native id'),
+])
+def test_drugs_short_or_inconsistent_page_fails_closed_never_truncates_silently(monkeypatch,edit,error):
+    monkeypatch.setattr(operation_registry,'OPEN_TARGETS_PAGE_SIZE',10)
+    monkeypatch.setattr(execution.ot,'_graphql',_paged_server('T','drugAndClinicalCandidates',_drug_rows(),edit=edit))
+    result=execution.PlanExecutor().run(_drug_plan())
+    step_record=result['steps'][-1]
+    assert step_record['status']=='error' and error in step_record['error']
+    out=step_record['partial_result']
+    assert out['drug_collections'][0]['pagination_state']=='failed'
+    assert out['target_material'] and all(p['truncated'] for p in out['target_material'])

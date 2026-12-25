@@ -60,15 +60,18 @@ TRACTABILITY_QUERY = "query($ensemblId:String!){%s target(ensemblId:$ensemblId){
     META_SELECTION)
 PROTEIN_IDS_QUERY = "query($id:String!){%s target(ensemblId:$id){id proteinIds{id source}}}" % META_SELECTION
 
-# Written for the legacy 26.09 schema (snake_case scores, index = row offset): invalid on ENDPOINT, where the call
-# fails visibly with a GraphQL error.
+# Paged collections (associatedTargets, baselineExpression, drugAndClinicalCandidates) take `page: {index, size}` with
+# index = page NUMBER on 26.12 (server binds index*size; probes 04, 09, 10). The legacy baselineExpression index was a
+# row offset -- saved 26.09 calls keep their own `rowOffset` variables. Variables: $pageIndex, $pageSize
+# (plan_execution.PlanExecutor._page_native). Rows of a 26.12 baseline page carry camelCase specificityScore /
+# distributionScore; saved 26.09 rows keep snake_case.
 BASELINE_EXPRESSION_QUERY = """
-query TargetBaselineExpression($ensemblId:String!, $rowOffset:Int!, $pageSize:Int!) {
+query TargetBaselineExpression($ensemblId:String!, $pageIndex:Int!, $pageSize:Int!) {
   %s
   target(ensemblId:$ensemblId) { id approvedSymbol
-    baselineExpression(page:{index:$rowOffset,size:$pageSize}) { count rows {
+    baselineExpression(page:{index:$pageIndex,size:$pageSize}) { count rows {
       targetId targetFromSourceId datatypeId datasourceId unit
-      min q1 median q3 max qualityControls specificity_score distribution_score
+      min q1 median q3 max qualityControls specificityScore distributionScore
       tissueBiosampleFromSource celltypeBiosampleFromSource
       tissueBiosample { biosampleId biosampleName }
       tissueBiosampleParent { biosampleId biosampleName }
@@ -138,14 +141,21 @@ query DiseaseTargetPair($efoId: String!, $ensemblId: String!) {
 }
 """ % META_SELECTION
 
+# 26.12 pages this field (default page 10, probe 10: KRAS count 15, 10 rows) -> paged to the native count. Explicit
+# sort: the server default [MAX_CLINICAL_STAGE desc, CLINICAL_REPORT_COUNT desc] leaves ties unordered across pages;
+# DRUG_NAME asc breaks them. Row `id` = native row identity (repeated-row check across pages).
+LEGACY_TOOL_DRUG_PAGE_SIZE = 500  # page size the 26.12 complexity limit was probed with for this field (probe 12)
+KNOWN_DRUGS_SORT = ("[{key: MAX_CLINICAL_STAGE, direction: DESCENDING}, {key: CLINICAL_REPORT_COUNT, "
+                    "direction: DESCENDING}, {key: DRUG_NAME, direction: ASCENDING}]")
 KNOWN_DRUGS_QUERY = """
-query KnownDrugs($ensemblId: String!) {
+query KnownDrugs($ensemblId: String!, $pageIndex: Int!, $pageSize: Int!) {
   %s
   target(ensemblId: $ensemblId) {
     id
-    drugAndClinicalCandidates {
+    drugAndClinicalCandidates(sort: %s, page: {index: $pageIndex, size: $pageSize}) {
       count
       rows {
+        id
         drug {
           id name drugType maximumClinicalStage
           mechanismsOfAction { rows { actionType mechanismOfAction } }
@@ -156,7 +166,7 @@ query KnownDrugs($ensemblId: String!) {
     }
   }
 }
-""" % META_SELECTION
+""" % (META_SELECTION, KNOWN_DRUGS_SORT)
 
 # disease.evidences for one verified pair, written for the legacy 26.09 schema: invalid on ENDPOINT (enableIndirect,
 # size, cursor, pubMedCentralIds, warningMessage gone; enum datasourceIds), where the call fails visibly. Arguments and every
@@ -730,11 +740,15 @@ def get_disease_target_evidence(
 def get_known_drugs_associated_with_target(
     ensembl_id: str, efo_id: str
 ) -> list[dict[str, Any]]:
-    data = _graphql(KNOWN_DRUGS_QUERY, {"ensemblId": ensembl_id})
-    rows = (
-        ((data.get("target") or {}).get("drugAndClinicalCandidates") or {}).get("rows")
-        or []
-    )
+    # Legacy chat path (migration decision D3 pending): one page of LEGACY_TOOL_DRUG_PAGE_SIZE; a longer collection
+    # fails closed instead of answering from a truncated list (the 26.12 default page is 10).
+    data = _graphql(KNOWN_DRUGS_QUERY, {"ensemblId": ensembl_id, "pageIndex": 0, "pageSize": LEGACY_TOOL_DRUG_PAGE_SIZE})
+    collection = (data.get("target") or {}).get("drugAndClinicalCandidates") or {}
+    rows = collection.get("rows") or []
+    if collection.get("count", 0) > len(rows):
+        raise OpenTargetsError(
+            f"drugAndClinicalCandidates for {ensembl_id}: native count {collection.get('count')} exceeds the "
+            f"{len(rows)} rows of one page; not answered from a truncated list.")
 
     def format_row(row: dict[str, Any], matched: bool) -> dict[str, Any]:
         drug = row["drug"]

@@ -151,14 +151,14 @@ EXPECTED = {
         "efoId": "EFO_1", "ensemblId": "ENSG1", "enableIndirect": False, "datasourceIds": None, "size": 25,
         "cursor": None}),
     ("retrieve_target_drugs", "open_targets"): ("open_targets", "graphql", "drugAndClinicalCandidates",
-                                                {"ensemblId": "ENSG1"}),
+                                                {"ensemblId": "ENSG1", "pageIndex": 0, "pageSize": 500}),
     ("retrieve_target_drugs", "chembl"): ("chembl", "get_targets_by_accession", None, {
         "path": "target.json", "params": {"target_components__accession__in": "P00001", "limit": 20,
                                           "format": "json"}}),
     ("retrieve_tractability", "open_targets"): ("open_targets", "graphql", "tractability{label modality value}",
                                                 {"ensemblId": "ENSG1"}),
     ("retrieve_normal_tissue_expression", "open_targets"): ("open_targets", "graphql", "expression",
-                                                            {"ensemblId": "ENSG1", "rowOffset": 0, "pageSize": 500}),
+                                                            {"ensemblId": "ENSG1", "pageIndex": 0, "pageSize": 500}),
     **{(op, "clinicaltrials_gov"): ("clinicaltrials_gov", "search_clinical_trials", None, _CTGOV)
        for op in ["retrieve_clinical_trials", "retrieve_clinical_stage", "retrieve_trial_status_and_stop_reasons",
                   "retrieve_safety_evidence"]},

@@ -1,0 +1,998 @@
+{
+ "endpoint": "https://api.platform.opentargets.org/graphql",
+ "requested_at": "2026-12-25T08:22:30.290133+00:00",
+ "elapsed_s": 0.407,
+ "request": {
+  "query": "query KnownDrugs($ensemblId: String!) {\n  meta { name apiVersion { year month revision } dataVersion { year month revision } dataNamespace }\n  target(ensemblId: $ensemblId) {\n    id\n    drugAndClinicalCandidates {\n      count\n      rows {\n        drug { id name drugType maximumClinicalStage mechanismsOfAction { rows { actionType mechanismOfAction } } }\n        maxClinicalStage\n        diseases { disease { id name } }\n      }\n    }\n    p0: drugAndClinicalCandidates(page: {index: 0, size: 2}) { count rows { id drug { id } maxClinicalStage clinicalReportCount } }\n    p1: drugAndClinicalCandidates(page: {index: 1, size: 2}) { count rows { id drug { id } maxClinicalStage clinicalReportCount } }\n    both: drugAndClinicalCandidates(page: {index: 0, size: 4}) { count rows { id drug { id } maxClinicalStage clinicalReportCount } }\n    tractability { label modality value }\n    proteinIds { id source }\n  }\n}\n",
+  "variables": {
+   "ensemblId": "ENSG00000133703"
+  }
+ },
+ "http_status": 200,
+ "response_headers": {
+  "Server": "nginx/1.31.11",
+  "Date": "Fri, 25 Dec 2026 08:22:30 GMT",
+  "Content-Type": "application/json"
+ },
+ "response": {
+  "data": {
+   "meta": {
+    "name": "Open Targets platform API 26.12.0",
+    "apiVersion": {
+     "year": "26",
+     "month": "12",
+     "revision": "0"
+    },
+    "dataVersion": {
+     "year": "26",
+     "month": "12",
+     "revision": ""
+    },
+    "dataNamespace": "platform2612"
+   },
+   "target": {
+    "id": "ENSG00000133703",
+    "tractability": [
+     {
+      "label": "Advanced Clinical",
+      "modality": "AB",
+      "value": false
+     },
+     {
+      "label": "Approved Drug",
+      "modality": "AB",
+      "value": false
+     },
+     {
+      "label": "GO CC high conf",
+      "modality": "AB",
+      "value": true
+     },
+     {
+      "label": "GO CC med conf",
+      "modality": "AB",
+      "value": false
+     },
+     {
+      "label": "Human Protein Atlas loc",
+      "modality": "AB",
+      "value": false
+     },
+     {
+      "label": "Phase 1 Clinical",
+      "modality": "AB",
+      "value": false
+     },
+     {
+      "label": "UniProt SigP or TMHMM",
+      "modality": "AB",
+      "value": false
+     },
+     {
+      "label": "UniProt loc high conf",
+      "modality": "AB",
+      "value": true
+     },
+     {
+      "label": "UniProt loc med conf",
+      "modality": "AB",
+      "value": false
+     },
+     {
+      "label": "Advanced Clinical",
+      "modality": "OC",
+      "value": false
+     },
+     {
+      "label": "Approved Drug",
+      "modality": "OC",
+      "value": false
+     },
+     {
+      "label": "Phase 1 Clinical",
+      "modality": "OC",
+      "value": false
+     },
+     {
+      "label": "Advanced Clinical",
+      "modality": "PR",
+      "value": false
+     },
+     {
+      "label": "Approved Drug",
+      "modality": "PR",
+      "value": false
+     },
+     {
+      "label": "Database Ubiquitination",
+      "modality": "PR",
+      "value": true
+     },
+     {
+      "label": "Half-life Data",
+      "modality": "PR",
+      "value": true
+     },
+     {
+      "label": "Literature",
+      "modality": "PR",
+      "value": true
+     },
+     {
+      "label": "Phase 1 Clinical",
+      "modality": "PR",
+      "value": false
+     },
+     {
+      "label": "Small Molecule Binder",
+      "modality": "PR",
+      "value": true
+     },
+     {
+      "label": "UniProt Ubiquitination",
+      "modality": "PR",
+      "value": true
+     },
+     {
+      "label": "Advanced Clinical",
+      "modality": "SM",
+      "value": false
+     },
+     {
+      "label": "Approved Drug",
+      "modality": "SM",
+      "value": true
+     },
+     {
+      "label": "Druggable Family",
+      "modality": "SM",
+      "value": false
+     },
+     {
+      "label": "High-Quality Ligand",
+      "modality": "SM",
+      "value": true
+     },
+     {
+      "label": "High-Quality Pocket",
+      "modality": "SM",
+      "value": false
+     },
+     {
+      "label": "Med-Quality Pocket",
+      "modality": "SM",
+      "value": false
+     },
+     {
+      "label": "Phase 1 Clinical",
+      "modality": "SM",
+      "value": false
+     },
+     {
+      "label": "Structure with Ligand",
+      "modality": "SM",
+      "value": true
+     }
+    ],
+    "proteinIds": [
+     {
+      "id": "P01116",
+      "source": "uniprot_swissprot"
+     },
+     {
+      "id": "A0A8I5KQ21",
+      "source": "uniprot_trembl"
+     },
+     {
+      "id": "A0A8I5KQU3",
+      "source": "uniprot_trembl"
+     },
+     {
+      "id": "A0A8I5KR86",
+      "source": "uniprot_trembl"
+     },
+     {
+      "id": "A0A8I5KUB5",
+      "source": "uniprot_trembl"
+     },
+     {
+      "id": "A0A8I5KXN3",
+      "source": "uniprot_trembl"
+     },
+     {
+      "id": "A0A8I5KYH6",
+      "source": "uniprot_trembl"
+     },
+     {
+      "id": "A0ABF7PHA5",
+      "source": "uniprot_trembl"
+     },
+     {
+      "id": "G3V4K2",
+      "source": "uniprot_trembl"
+     },
+     {
+      "id": "G3V5T7",
+      "source": "uniprot_trembl"
+     },
+     {
+      "id": "L7RSL8",
+      "source": "uniprot_trembl"
+     },
+     {
+      "id": "ENSP00000256078",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000308495",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000451856",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000452512",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000508568",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000508921",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000509223",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000509238",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000509798",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000510254",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000510431",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000510479",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000510511",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000564214",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000610481",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000652769",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000652770",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000652771",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000652772",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000693813",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000754677",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000754678",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000754679",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000772706",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000772707",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000776644",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000776645",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000802803",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "ENSP00000805991",
+      "source": "ensembl_PRO"
+     },
+     {
+      "id": "A8K8Z5",
+      "source": "uniprot_obsolete"
+     },
+     {
+      "id": "B0LPF9",
+      "source": "uniprot_obsolete"
+     },
+     {
+      "id": "P01118",
+      "source": "uniprot_obsolete"
+     },
+     {
+      "id": "Q96D10",
+      "source": "uniprot_obsolete"
+     }
+    ],
+    "p0": {
+     "count": 15,
+     "rows": [
+      {
+       "id": "171485cc25f5a049dd3c2983b75a9f7088080b25a5a42f49f4866b348a0b3f82",
+       "maxClinicalStage": "APPROVAL",
+       "clinicalReportCount": 40,
+       "drug": {
+        "id": "CHEMBL4535757"
+       }
+      },
+      {
+       "id": "437ef35f183e1559871375074be047a9780e7804685e6ff2f3b0f189d8181f23",
+       "maxClinicalStage": "APPROVAL",
+       "clinicalReportCount": 30,
+       "drug": {
+        "id": "CHEMBL4594350"
+       }
+      }
+     ]
+    },
+    "p1": {
+     "count": 15,
+     "rows": [
+      {
+       "id": "092773a5cff3b17aaefb8066dee7f97869fa708b22976956625ec682cd25b45a",
+       "maxClinicalStage": "PHASE_3",
+       "clinicalReportCount": 13,
+       "drug": {
+        "id": "CHEMBL5314518"
+       }
+      },
+      {
+       "id": "8cf319c6437adf09ef079823eea0bf52da4616b4fa12eb3953663531bbb8e01c",
+       "maxClinicalStage": "PHASE_3",
+       "clinicalReportCount": 11,
+       "drug": {
+        "id": "CHEMBL5095066"
+       }
+      }
+     ]
+    },
+    "both": {
+     "count": 15,
+     "rows": [
+      {
+       "id": "171485cc25f5a049dd3c2983b75a9f7088080b25a5a42f49f4866b348a0b3f82",
+       "maxClinicalStage": "APPROVAL",
+       "clinicalReportCount": 40,
+       "drug": {
+        "id": "CHEMBL4535757"
+       }
+      },
+      {
+       "id": "437ef35f183e1559871375074be047a9780e7804685e6ff2f3b0f189d8181f23",
+       "maxClinicalStage": "APPROVAL",
+       "clinicalReportCount": 30,
+       "drug": {
+        "id": "CHEMBL4594350"
+       }
+      },
+      {
+       "id": "092773a5cff3b17aaefb8066dee7f97869fa708b22976956625ec682cd25b45a",
+       "maxClinicalStage": "PHASE_3",
+       "clinicalReportCount": 13,
+       "drug": {
+        "id": "CHEMBL5314518"
+       }
+      },
+      {
+       "id": "8cf319c6437adf09ef079823eea0bf52da4616b4fa12eb3953663531bbb8e01c",
+       "maxClinicalStage": "PHASE_3",
+       "clinicalReportCount": 11,
+       "drug": {
+        "id": "CHEMBL5095066"
+       }
+      }
+     ]
+    },
+    "drugAndClinicalCandidates": {
+     "count": 15,
+     "rows": [
+      {
+       "maxClinicalStage": "APPROVAL",
+       "diseases": [
+        {
+         "disease": {
+          "id": "MONDO_0005233",
+          "name": "non-small cell lung carcinoma"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005233",
+          "name": "non-small cell lung carcinoma"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005233",
+          "name": "non-small cell lung carcinoma"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005070",
+          "name": "neoplasm"
+         }
+        },
+        {
+         "disease": null
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005233",
+          "name": "non-small cell lung carcinoma"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005575",
+          "name": "colorectal cancer"
+         }
+        },
+        {
+         "disease": null
+        },
+        {
+         "disease": {
+          "id": "MONDO_0018874",
+          "name": "acute myeloid leukemia"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005192",
+          "name": "exocrine pancreatic carcinoma"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0021211",
+          "name": "brain neoplasm"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0006047",
+          "name": "pancreatic adenocarcinoma"
+         }
+        }
+       ],
+       "drug": {
+        "id": "CHEMBL4535757",
+        "name": "SOTORASIB",
+        "drugType": "Small molecule",
+        "maximumClinicalStage": "APPROVAL",
+        "mechanismsOfAction": {
+         "rows": [
+          {
+           "actionType": "INHIBITOR",
+           "mechanismOfAction": "GTPase KRas inhibitor"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "maxClinicalStage": "APPROVAL",
+       "diseases": [
+        {
+         "disease": {
+          "id": "MONDO_0005233",
+          "name": "non-small cell lung carcinoma"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005233",
+          "name": "non-small cell lung carcinoma"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005233",
+          "name": "non-small cell lung carcinoma"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005070",
+          "name": "neoplasm"
+         }
+        },
+        {
+         "disease": null
+        },
+        {
+         "disease": null
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005233",
+          "name": "non-small cell lung carcinoma"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005575",
+          "name": "colorectal cancer"
+         }
+        },
+        {
+         "disease": null
+        },
+        {
+         "disease": {
+          "id": "MONDO_0006047",
+          "name": "pancreatic adenocarcinoma"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005070",
+          "name": "neoplasm"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0021040",
+          "name": "pancreatic neoplasm"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0009831",
+          "name": "malignant pancreatic neoplasm"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0007254",
+          "name": "breast cancer"
+         }
+        }
+       ],
+       "drug": {
+        "id": "CHEMBL4594350",
+        "name": "ADAGRASIB",
+        "drugType": "Small molecule",
+        "maximumClinicalStage": "APPROVAL",
+        "mechanismsOfAction": {
+         "rows": [
+          {
+           "actionType": "INHIBITOR",
+           "mechanismOfAction": "GTPase KRas inhibitor"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "maxClinicalStage": "PHASE_3",
+       "diseases": [
+        {
+         "disease": {
+          "id": "MONDO_0005233",
+          "name": "non-small cell lung carcinoma"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0009831",
+          "name": "malignant pancreatic neoplasm"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0021040",
+          "name": "pancreatic neoplasm"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005575",
+          "name": "colorectal cancer"
+         }
+        },
+        {
+         "disease": null
+        },
+        {
+         "disease": {
+          "id": "MONDO_0000956",
+          "name": "small intestine cancer"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005070",
+          "name": "neoplasm"
+         }
+        }
+       ],
+       "drug": {
+        "id": "CHEMBL5314518",
+        "name": "GLECIRASIB",
+        "drugType": "Small molecule",
+        "maximumClinicalStage": "PHASE_3",
+        "mechanismsOfAction": {
+         "rows": [
+          {
+           "actionType": "INHIBITOR",
+           "mechanismOfAction": "KRAS G12C inhibitor"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "maxClinicalStage": "PHASE_3",
+       "diseases": [
+        {
+         "disease": {
+          "id": "MONDO_0005233",
+          "name": "non-small cell lung carcinoma"
+         }
+        },
+        {
+         "disease": null
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005575",
+          "name": "colorectal cancer"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005070",
+          "name": "neoplasm"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005070",
+          "name": "neoplasm"
+         }
+        }
+       ],
+       "drug": {
+        "id": "CHEMBL5095066",
+        "name": "GARSORASIB",
+        "drugType": "Small molecule",
+        "maximumClinicalStage": "PHASE_3",
+        "mechanismsOfAction": {
+         "rows": [
+          {
+           "actionType": "INHIBITOR",
+           "mechanismOfAction": "KRAS G12C inhibitor"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "maxClinicalStage": "PHASE_3",
+       "diseases": [
+        {
+         "disease": {
+          "id": "MONDO_0005233",
+          "name": "non-small cell lung carcinoma"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005070",
+          "name": "neoplasm"
+         }
+        },
+        {
+         "disease": null
+        },
+        {
+         "disease": null
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005575",
+          "name": "colorectal cancer"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005070",
+          "name": "neoplasm"
+         }
+        }
+       ],
+       "drug": {
+        "id": "CHEMBL5095236",
+        "name": "DIVARASIB",
+        "drugType": "Small molecule",
+        "maximumClinicalStage": "PHASE_3",
+        "mechanismsOfAction": {
+         "rows": [
+          {
+           "actionType": "INHIBITOR",
+           "mechanismOfAction": "KRAS G12C inhibitor"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "maxClinicalStage": "PHASE_3",
+       "diseases": [
+        {
+         "disease": {
+          "id": "MONDO_0005233",
+          "name": "non-small cell lung carcinoma"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005233",
+          "name": "non-small cell lung carcinoma"
+         }
+        },
+        {
+         "disease": null
+        },
+        {
+         "disease": null
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005070",
+          "name": "neoplasm"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005108",
+          "name": "viral infectious disease"
+         }
+        }
+       ],
+       "drug": {
+        "id": "CHEMBL5077861",
+        "name": "OPNURASIB",
+        "drugType": "Small molecule",
+        "maximumClinicalStage": "PHASE_3",
+        "mechanismsOfAction": {
+         "rows": [
+          {
+           "actionType": "INHIBITOR",
+           "mechanismOfAction": "GTPase KRas G12C inhibitor"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "maxClinicalStage": "PHASE_3",
+       "diseases": [
+        {
+         "disease": {
+          "id": "MONDO_0005233",
+          "name": "non-small cell lung carcinoma"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005575",
+          "name": "colorectal cancer"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0040679",
+          "name": "urothelial carcinoma"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005070",
+          "name": "neoplasm"
+         }
+        }
+       ],
+       "drug": {
+        "id": "CHEMBL6068410",
+        "name": "OLOMORASIB",
+        "drugType": "Small molecule",
+        "maximumClinicalStage": "PHASE_3",
+        "mechanismsOfAction": {
+         "rows": [
+          {
+           "actionType": "INHIBITOR",
+           "mechanismOfAction": "GTPase KRas G12C inhibitor"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "maxClinicalStage": "PHASE_3",
+       "diseases": [
+        {
+         "disease": {
+          "id": "MONDO_0006047",
+          "name": "pancreatic adenocarcinoma"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005233",
+          "name": "non-small cell lung carcinoma"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005184",
+          "name": "pancreatic ductal adenocarcinoma"
+         }
+        },
+        {
+         "disease": null
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005070",
+          "name": "neoplasm"
+         }
+        }
+       ],
+       "drug": {
+        "id": "CHEMBL6068173",
+        "name": "SETIDEGRASIB",
+        "drugType": "Small molecule",
+        "maximumClinicalStage": "PHASE_3",
+        "mechanismsOfAction": {
+         "rows": [
+          {
+           "actionType": "DEGRADER",
+           "mechanismOfAction": "KRAS G12D degrader"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "maxClinicalStage": "PHASE_2",
+       "diseases": [
+        {
+         "disease": {
+          "id": "MONDO_0005233",
+          "name": "non-small cell lung carcinoma"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005575",
+          "name": "colorectal cancer"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005070",
+          "name": "neoplasm"
+         }
+        }
+       ],
+       "drug": {
+        "id": "CHEMBL5314463",
+        "name": "FULZERASIB",
+        "drugType": "Small molecule",
+        "maximumClinicalStage": "PHASE_2",
+        "mechanismsOfAction": {
+         "rows": [
+          {
+           "actionType": "INHIBITOR",
+           "mechanismOfAction": "KRAS G12C inhibitor"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "maxClinicalStage": "PHASE_2",
+       "diseases": [
+        {
+         "disease": {
+          "id": "MONDO_0008903",
+          "name": "lung cancer"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0005233",
+          "name": "non-small cell lung carcinoma"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0009831",
+          "name": "malignant pancreatic neoplasm"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0021040",
+          "name": "pancreatic neoplasm"
+         }
+        },
+        {
+         "disease": {
+          "id": "MONDO_0044881",
+          "name": "hematopoietic and lymphoid cell neoplasm"
+         }
+        }
+       ],
+       "drug": {
+        "id": "CHEMBL23293",
+        "name": "SALIRASIB",
+        "drugType": "Small molecule",
+        "maximumClinicalStage": "PHASE_2",
+        "mechanismsOfAction": {
+         "rows": [
+          {
+           "actionType": "INHIBITOR",
+           "mechanismOfAction": "RAS inhibitor"
+          }
+         ]
+        }
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

@@ -6,7 +6,6 @@ from collections import defaultdict
 from datetime import datetime
 import json
 from pathlib import Path
-import re
 from time import perf_counter
 from uuid import NAMESPACE_URL, uuid5
 
@@ -674,19 +673,21 @@ def _check_resumed_pair(run, working, report, execution, name):
 def _first_pass_attempt(run, working):
     """Attempt that sealed the first-pass preparation `working` links: a resumed attempt copies its predecessor's first
     pass, link included, and names it in resumed_from -> follow resumed_from while it names an attempt; the attempt
-    without one, or resumed from a legacy checkpoint (_resume_legacy: seals its own), is it. Cycle or missing file ->
-    None (refused)."""
+    without one, or resumed from a legacy checkpoint (_resume_legacy: seals its own; told apart by content, not
+    name), is it. Cycle or missing file -> None (refused)."""
     name, seen = working, set()
     while name not in seen and sealed_run_file(run.path(name)):
         seen.add(name)
         previous = load_organization_attempt(run.path(name)).resumed_from
-        if previous is None or not _ATTEMPT_REPORT.fullmatch(previous):
+        if previous is None:
             return name
+        if not sealed_run_file(run.path(previous)):
+            return None
+        raw = json.loads(run.path(previous).read_bytes().decode('utf-8'))
+        if not (isinstance(raw, dict) and raw.get('schema_version') == OrganizationReport.CURRENT):
+            return name  # a legacy checkpoint by content, whatever its name (organization.9.json included)
         name = previous
     return None
-
-
-_ATTEMPT_REPORT = re.compile(r'organization\.\d+\.json')  # an organizer attempt's report (run_layout name grammar)
 
 
 def legacy_organization_first_pass(document):
@@ -704,13 +705,31 @@ def legacy_organization_first_pass(document):
     return {'groups': deepcopy(document['groups'])}
 
 
+def reverify_first_pass(preparation, groups):
+    """Copied first-pass groups must hold against `preparation` as a fresh organizer pass checks its own: one group per
+    prepared group, in its order (as _organize appends them), result naming its group; each saved verification equal,
+    bar generated_at, to verify_evidence_result over that result now (re-parses the saved response under its saved
+    contract, rebuilds the references from `preparation`, compares them with structured_output). Anything else ->
+    ValueError: a result is never dropped, rewritten or re-verified in place."""
+    expected = [g.group_id for g in preparation.groups]
+    if [g.get('group_id') if isinstance(g, dict) and isinstance(g.get('result'), dict)
+            and g['result'].get('group_id') == g.get('group_id') else None for g in groups] != expected:
+        raise ValueError(f'first-pass groups do not correspond to the prepared groups {expected}')
+    for group in groups:
+        fresh, saved = (dict(v, generated_at=None) for v in (verify_evidence_result(preparation, group['result']),
+                                                             group.get('verification') or {}))
+        if not same_json(fresh, saved):
+            raise ValueError(f'group {group["group_id"]} does not hold against the recomputed preparation')
+
+
 def _resume_legacy(run, client):
     """Converted legacy run, no attempt yet: new attempt r continues the legacy checkpoint the legacy pair rule reads
     (stage_artifacts.legacy_checkpoint) through legacy_organization_first_pass, after checking its groups were
     organized from the base execution's material: its source execution, if recorded, is the base; its preparation
     equals the recompute on every field Agent 2 reads (records, collections, groups, context; the organizer prompt in
-    model_inputs is code of its day, not material). r seals the recompute as its own first-pass preparation and names
-    the checkpoint in resumed_from; the checkpoint is never written. Pair switch as resume_organization."""
+    model_inputs is code of its day, not material), and every copied group holds against that recompute
+    (reverify_first_pass). r seals the recompute as its own first-pass preparation and names the checkpoint in
+    resumed_from; the checkpoint is never written. Pair switch as resume_organization. Any refusal: nothing written."""
     try:
         name, document, source, prepared = legacy_checkpoint(run.path(run.manifest.files.converted_from))
     except ValueError as exc:
@@ -720,14 +739,14 @@ def _resume_legacy(run, client):
     execution, base = _base_execution(run)
     preparation = prepare_execution(execution)
     try:
-        if not (prepared and Path(prepared).is_file() and (
-                source is None or Path(source).resolve() == run.path(base).resolve())):
+        if not (prepared and sealed_run_file(run.path(prepared)) and source in (None, base)):
             raise ValueError('no first-pass preparation of the base execution recorded')
-        verify_saved_preparation(json.loads(Path(prepared).read_text(encoding='utf-8')), preparation)
+        verify_saved_preparation(json.loads(run.path(prepared).read_text(encoding='utf-8')), preparation)
+        reverify_first_pass(preparation, first_pass['groups'])
+        validate_organization_run(execution, dict(source_run_id=document.get('source_run_id'), **first_pass))
     except ValueError as exc:
         raise ValueError(f'{name}: its groups were not organized from the base execution\'s material ({exc}); '
                          're-organize with organize_execution(run, client)') from exc
-    validate_organization_run(execution, dict(source_run_id=document.get('source_run_id'), **first_pass))
     store = _RunAttempt(run, base)
     report = _first_pass_report(execution, preparation, store.write_preparation('.preparation.json', preparation),
                                 store)

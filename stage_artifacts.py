@@ -822,31 +822,27 @@ def legacy_manifest(summary_path, converted_from) -> dict:
     model accepts as recorded (others stay in `converted_from` only: no value invented). original_error / diagnosis
     belong to the legacy attempt -> kept in `converted_from`, not carried. files.execution = base execution
     (delivery.execution_file, anchored, else execution.json); material = the pair the legacy pair rule reads, else
-    {base, null}. Every link must be a run file of this directory -> never an absolute path. Refused: no base
-    execution, base execution of another run, a linked file outside the directory or not a run file name."""
+    {base, null}. Every file conversion reads or names (pair, base, the rule's organization) must be a run file of this
+    directory -> never an absolute path. The base execution must bind to the converted manifest as the 1.1 reader binds
+    its material execution (run id, question, clarification, scope): an organizer error commits {base, ...} as the pair.
+    Refused: no base execution, a base not bound to this run, a file outside the directory or not a run file name."""
     path = Path(summary_path).resolve()
     directory = path.parent
     summary = _load(LegacyRunSummary, path)
     document = summary.document()
     saved = document.get('delivery') or {}
-
-    def name(link):
-        real = Path(link).resolve()
-        if real.parent != directory or not run_file_name(real.name):
-            raise ValueError(f'{path}: legacy file {link} is not a run file of this directory; a 1.1 manifest names '
-                             'only run files, so this run cannot be converted')
-        return real.name
+    name = lambda link: _run_file_of(link, directory, f'{path}: legacy file', 'so this run cannot be converted')
     base = _saved(_anchored(saved.get('execution_file'), directory)) or _saved(directory / 'execution.json')
     if base is None:
         raise ValueError(f'{path}: legacy run has no base execution (delivery.execution_file or execution.json); '
                          'nothing to organize')
-    execution = _load(ExecutionReport, base)
-    if execution.run_id != summary.run_id:
-        raise ValueError(f'{path}: legacy base execution {base} belongs to a different run')
+    execution = _load(ExecutionReport, base).document()
     try:
         linked = _load_legacy_run(path)
     except ValueError:  # the legacy pair rule reads nothing -> source-only partial on the base execution
         linked = None
+    if linked is not None and linked.organization_path:
+        name(linked.organization_path)  # resume reads it (legacy_checkpoint)
     if linked is not None and linked.execution_path:
         material = dict(execution=name(linked.execution_path),
                         preparation=linked.preparation_path and name(linked.preparation_path))
@@ -860,7 +856,7 @@ def legacy_manifest(summary_path, converted_from) -> dict:
                                                ).model_dump(exclude_unset=True)
         except ValidationError:  # absent, or a prior shape (null elapsed, no uniprot_calls)
             continue
-    question = summary.question if summary.question is not None else execution.manifest['original_question']
+    question = summary.question if summary.question is not None else execution['manifest']['original_question']
     manifest = dict(schema_version=RunManifest.CURRENT, run_id=summary.run_id, question=question, status=summary.status,
                     elapsed_seconds=summary.elapsed_seconds or 0,  # unversioned may lack it: unrecorded -> 0
                     stages=stages, files=dict(execution=name(base), converted_from=converted_from),
@@ -870,21 +866,36 @@ def legacy_manifest(summary_path, converted_from) -> dict:
             manifest[key] = document[key]
     if saved.get('analysis_step_ids') is not None and saved.get('scope') is not None:
         manifest['delivery'] = dict(analysis_step_ids=saved['analysis_step_ids'], scope=saved['scope'])
-    return check_manifest(manifest).document()
+    checked = check_manifest(manifest)
+    try:
+        _check_execution_binding(checked, execution, checked.question.strip())
+    except ValueError as exc:
+        raise ValueError(f'{path}: legacy base execution {base} is not bound to this run ({exc}); conversion '
+                         'refused') from exc
+    return checked.document()
+
+
+def _run_file_of(link, directory, what, consequence):
+    """Name of `link` (anchored) as a run file of `directory`; a file elsewhere or not of the run file grammar ->
+    ValueError: a 1.1 manifest and a resume read or name run files only."""
+    real = Path(link).resolve()
+    if real.parent != Path(directory) or not run_file_name(real.name):
+        raise ValueError(f'{what} {link} is not a run file of this directory; a 1.1 run names only run files, '
+                         f'{consequence}')
+    return real.name
 
 
 def legacy_checkpoint(summary_path):
     """Organization checkpoint of a converted legacy run: the one the legacy pair rule reads beside its sealed legacy
-    summary -> (run file name, document, source_execution_file and prepared_input_file anchored as that rule anchors
-    them, each None when not recorded). Refused: unreadable by the rule, no organization, a file outside the run
-    directory."""
+    summary -> (run file name, document, source_execution_file and prepared_input_file run file names, anchored as
+    that rule anchors them, each None when not recorded). Refused: unreadable by the rule, no organization, any of the
+    three outside the run directory."""
     path = Path(summary_path).resolve()
     linked = _load_legacy_run(path)
     if linked.organization is None:
         raise ValueError(f'{path}: the legacy run has no organization checkpoint')
-    real = Path(linked.organization_path).resolve()
-    if real.parent != path.parent or not run_file_name(real.name):
-        raise ValueError(f'{linked.organization_path}: legacy organization checkpoint is not a run file of {path.parent}')
+    name = lambda link, what: link and _run_file_of(link, path.parent, what, 'so it cannot be resumed')
+    checkpoint = name(linked.organization_path, 'legacy organization checkpoint')
     document = linked.organization.document()
-    at = lambda link: _anchored(link, real.parent)
-    return real.name, document, at(document.get('source_execution_file')), at(document.get('prepared_input_file'))
+    at = lambda key: name(_anchored(document.get(key), path.parent), f'legacy organization {key}')
+    return checkpoint, document, at('source_execution_file'), at('prepared_input_file')

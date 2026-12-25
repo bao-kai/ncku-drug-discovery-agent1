@@ -651,8 +651,9 @@ def resume_organization(run, client):
 
 def _check_resumed_pair(run, working, report, execution, name):
     """The working attempt's base pair = (base execution, p's own first-pass preparation), the preparation byte-equal to
-    its recompute bar generated_at. The checkpoint is a working file (ckpt) -> its links are unchecked until here; a
-    wrong link committed as material by a caught error would replace the committed pair Agent 2 reads."""
+    its recompute bar generated_at, and its copied groups hold against it (reverify_first_pass). The checkpoint is a
+    working file (ckpt) -> its links and groups are unchecked until here; a wrong link committed as material by a caught
+    error would replace the committed pair Agent 2 reads."""
     validate_organization_run(execution, report)
     prepared = report.get('prepared_input_file')
     origin = _first_pass_attempt(run, working)
@@ -667,6 +668,10 @@ def _check_resumed_pair(run, working, report, execution, name):
     if saved is None or not same_json(saved, fresh):
         raise ValueError(f'{working}: its preparation link is not the base-execution pair it was organized from; '
                          're-organize with organize_execution(run, client)')
+    try:  # byte-equal preparation != groups organized from it: the copied first pass must hold too (same rule as legacy)
+        reverify_first_pass(preparation, report.get('groups') or [])
+    except ValueError as error:
+        raise ValueError(f'{working}: {error}; re-organize with organize_execution(run, client)') from error
     return preparation
 
 

@@ -517,5 +517,42 @@ def test_layout_1_1_resume_refuses_a_checkpoint_linking_another_preparation(monk
     with pytest.raises(ValueError, match='not the base-execution pair'):
         bridge.resume_organization(RunDirectory.open(run.directory), object())
     assert (run.directory / 'summary.json').read_bytes() == committed
+
+
+def _wrong_group_id(groups):
+    groups[0]['group_id'] = groups[0]['result']['group_id'] = 'not-a-prepared-group'
+
+
+def _altered_verification(groups):
+    groups[0]['verification'] = dict(groups[0].get('verification') or {}, status='altered')
+
+
+@pytest.mark.parametrize('change,message', [
+    (list.clear, 'do not correspond to the prepared groups'),
+    (_wrong_group_id, 'do not correspond to the prepared groups'),
+    (_altered_verification, 'does not hold against the recomputed preparation'),
+], ids=['no-groups', 'wrong-group-id', 'altered-verification'])
+def test_layout_1_1_resume_refuses_copied_groups_that_do_not_hold(monkeypatch, tmp_path, change, message):
+    """The working checkpoint's preparation is byte-equal, but its copied first-pass groups must hold against it too
+    (reverify_first_pass, the legacy resume's rule): refused before any commit, the committed pair stays."""
+    from run_layout import RunDirectory
+    from test_execution_organization import layout_run
+    _followup_mocks(monkeypatch)
+    run = layout_run(trial_execution(), tmp_path / 'run')
+    bridge.organize_execution(run, object())
+    def failing(*args, **kwargs):
+        raise RuntimeError('follow-up execution failed')
+    monkeypatch.setattr(bridge, 'execute_followups', failing)
+    with pytest.raises(RuntimeError):
+        bridge.organize_execution(run, object())
+    attempt = run.directory / 'organization.2.json'
+    document = json.loads(attempt.read_text(encoding='utf-8'))
+    change(document['groups'])
+    attempt.write_text(json.dumps(document), encoding='utf-8')
+    committed = (run.directory / 'summary.json').read_bytes()
+    with pytest.raises(ValueError, match=message):
+        bridge.resume_organization(RunDirectory.open(run.directory), object())
+    assert (run.directory / 'summary.json').read_bytes() == committed
+    assert not (run.directory / 'organization.3.json').exists()
     assert not any(p.name.startswith('organization.3') for p in run.directory.iterdir())
     assert _records(run) == 1

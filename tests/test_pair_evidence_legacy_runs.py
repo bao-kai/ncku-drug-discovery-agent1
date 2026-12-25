@@ -1,0 +1,72 @@
+"""Saved 26.09 pair-evidence runs (cursor contract) still re-verify and organize.
+
+Fixtures tests/fixtures/pair_evidence_2609/<case>.json: execution reports written by the cursor-paged executor
+(f32553b) through tests/test_pair_evidence.py's fake server, calls rewritten to a saved 26.09 call's shape (legacy
+source_url, no data_release / api_contract). Cases 2-3 were written with evidence page size 2: the verifier re-derives
+the page size from the registry, so it is patched to 2 here, as it was at write time.
+"""
+import json
+from pathlib import Path
+
+import pytest
+
+import operation_registry
+from execution_coverage import EditedCopyError, native_pages
+from execution_organization import prepare_execution
+
+FIXTURES = Path(__file__).parent / 'fixtures' / 'pair_evidence_2609'
+LEGACY_URL = 'https://api.platform.opentargets.org/api/v4/graphql'
+PAGE_SIZE = {'bounded_default_direct': None, 'complete_two_datasources_indirect': 2, 'failed_second_page': 2}
+
+
+def load(monkeypatch, case):
+    if PAGE_SIZE[case]:
+        monkeypatch.setattr(operation_registry, 'EVIDENCE_PAGE_SIZE', PAGE_SIZE[case])
+    return json.loads((FIXTURES / f'{case}.json').read_text(encoding='utf-8'))
+
+
+def relations(pages):
+    return {ref: None if page is None else [(r['record_id'], r['relation']) for r in page['records']]
+            for ref, page in pages.items()}
+
+
+@pytest.mark.parametrize('case', sorted(PAGE_SIZE))
+def test_fixture_is_a_saved_legacy_run(monkeypatch, case):
+    report = load(monkeypatch, case)
+    calls = [c for c in report['calls'] if c['source'] == 'open_targets']
+    assert {c['source_url'] for c in calls} == {LEGACY_URL}
+    assert not any('api_contract' in c or 'data_release' in c for c in calls)
+    assert all('cursor' in c['arguments']['variables'] for c in calls if c['step_id'] == 'ev')
+
+
+def test_bounded_default_run_verifies_its_25_direct_rows(monkeypatch):
+    report = load(monkeypatch, 'bounded_default_direct')
+    pages = native_pages(report)
+    assert relations(pages) == {'ev:call_3': [(f'chembl-{i}', 'direct') for i in range(25)]}
+    assert pages['ev:call_3']['truncated'] is True
+    assert len(prepare_execution(report).source_records) == 25
+
+
+def test_complete_cursor_pages_verify_with_relation_labels(monkeypatch):
+    report = load(monkeypatch, 'complete_two_datasources_indirect')
+    assert relations(native_pages(report)) == {
+        'ev:call_3': [('eva-0', 'direct'), ('eva-1', 'direct')],
+        'ev:call_4': [('eva-2', 'direct'), ('eva-child-0', 'indirect')],
+        'ev:call_5': [('eva-nodisease-0', 'undetermined')],
+        'ev:call_6': [('chembl-0', 'direct')]}
+    assert len(prepare_execution(report).source_records) == 6
+
+
+def test_failed_run_keeps_its_fetched_page_only(monkeypatch):
+    report = load(monkeypatch, 'failed_second_page')
+    assert relations(native_pages(report)) == {'ev:call_3': [('chembl-0', 'direct'), ('chembl-1', 'direct')],
+                                               'ev:call_4': None}
+    assert len(prepare_execution(report).source_records) == 2
+
+
+def test_edited_legacy_copy_is_still_detected(monkeypatch):
+    report = load(monkeypatch, 'complete_two_datasources_indirect')
+    step = next(s for s in report['steps'] if s['step_id'] == 'ev')
+    step['result']['evidence_collections'][0]['pages'][0]['rows_used'] = 1
+    with pytest.raises(EditedCopyError):
+        native_pages(report)

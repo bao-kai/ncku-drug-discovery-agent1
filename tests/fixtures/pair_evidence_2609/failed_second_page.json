@@ -1,0 +1,519 @@
+{
+ "schema_version": "1.0",
+ "run_id": "e7bfc86d-aaa0-45bf-8bc9-3fdea235ee10",
+ "started_at": "2026-12-25T09:27:00.084063+00:00",
+ "manifest": {
+  "schema_version": "2.0",
+  "manifest_id": "e67c4c42-2770-4c79-8156-9ca7673f8e21",
+  "original_question": "Underlying Open Targets evidence records for PDAC and KRAS",
+  "research_objective": "規劃辨識並排序胰臟癌相關治療標的。",
+  "entities": [
+   {
+    "entity_ref": "disease_1",
+    "entity_type": "disease",
+    "mention": "PDAC",
+    "search_candidates": [],
+    "entity_id": "MONDO_PD",
+    "canonical_name": null,
+    "resolution_status": "unresolved",
+    "requested_level": null
+   },
+   {
+    "entity_ref": "t1",
+    "entity_type": "target",
+    "mention": "KRAS",
+    "search_candidates": [],
+    "entity_id": "ENSG_T",
+    "canonical_name": null,
+    "resolution_status": "unresolved",
+    "requested_level": null
+   }
+  ],
+  "plan_steps": [
+   {
+    "step_id": "resolve",
+    "operation": "resolve_disease_targets",
+    "operation_status": "approved",
+    "proposed_operation_name": null,
+    "proposal_reason": null,
+    "description": "Resolve IDs",
+    "depends_on": [],
+    "entity_refs": [
+     "disease_1",
+     "t1"
+    ],
+    "sources": [
+     "open_targets"
+    ],
+    "outputs": [
+     "ids"
+    ],
+    "filters": {},
+    "ranking": null,
+    "aggregation": null,
+    "safeguards": [],
+    "collection": null,
+    "evidence_query": null,
+    "chembl_query": null
+   },
+   {
+    "step_id": "ev",
+    "operation": "retrieve_datasource_evidence",
+    "operation_status": "approved",
+    "proposed_operation_name": null,
+    "proposal_reason": null,
+    "description": "Evidence records",
+    "depends_on": [
+     "resolve"
+    ],
+    "entity_refs": [
+     "disease_1",
+     "t1"
+    ],
+    "sources": [
+     "open_targets"
+    ],
+    "outputs": [
+     "evidence"
+    ],
+    "filters": {},
+    "ranking": null,
+    "aggregation": null,
+    "safeguards": [],
+    "collection": {
+     "required": true,
+     "scope": "complete",
+     "limit": null,
+     "required_fields": []
+    },
+    "evidence_query": {
+     "datasource_ids": [
+      "chembl",
+      "eva"
+     ],
+     "relation": "direct"
+    },
+    "chembl_query": null
+   }
+  ],
+  "evidence_requirements": [
+   "疾病與標的關聯證據及來源"
+  ],
+  "completion_criteria": [
+   "每個步驟均定義輸出"
+  ],
+  "global_safeguards": [
+   "provenance_pagination_truncation",
+   "missing_not_negative",
+   "association_does_not_imply_efficacy",
+   "tractability_not_efficacy",
+   "association_score_not_probability"
+  ],
+  "characteristics": {
+   "primary": "single_hop",
+   "secondary": []
+  },
+  "created_before_retrieval": true,
+  "generated_at": "2026-12-25T09:27:00.061109Z"
+ },
+ "status": "incomplete",
+ "preflight_issues": [],
+ "requirement_findings": [
+  {
+   "rule_id": "question_requirement_coverage",
+   "severity": "warning",
+   "step_id": null,
+   "operation": null,
+   "problem": "'Underlying Open Targets evidence records for PDAC and KRAS': Only the listed explicit clauses were checked; other intent and biomedical sufficiency require review.",
+   "required_correction": "",
+   "missing": [],
+   "input_entity_refs": [],
+   "requirement_origin": "original_question",
+   "requirement_excerpt": "Underlying Open Targets evidence records for PDAC and KRAS",
+   "requirement_status": "uncertain",
+   "requirement_predicate": null
+  }
+ ],
+ "steps": [
+  {
+   "step_id": "resolve",
+   "operation": "resolve_disease_targets",
+   "status": "success",
+   "depends_on": [],
+   "output_names": [
+    "ids"
+   ],
+   "collection_contract": [
+    {
+     "source": "open_targets",
+     "declared_in_plan": false,
+     "required": true,
+     "requested_scope": "exact",
+     "requested_limit": null,
+     "applied_scope": "exact",
+     "applied_limit": null,
+     "page_size": null,
+     "required_fields": [],
+     "requirement_state": "supported",
+     "binding_limitation": "Native identity of the named entity; one verified ID."
+    }
+   ],
+   "started_at": "2026-12-25T09:27:00.085067+00:00",
+   "result": {
+    "entities": [
+     {
+      "entity_ref": "disease_1",
+      "entity_type": "disease",
+      "id": "MONDO_PD",
+      "name": "PDAC",
+      "source_ref": "resolve:call_1"
+     },
+     {
+      "entity_ref": "t1",
+      "entity_type": "target",
+      "id": "ENSG_T",
+      "name": "T",
+      "source_ref": "resolve:call_2",
+      "uniprot_identity": {
+       "entity_ref": "t1",
+       "mention": "KRAS",
+       "source_ref": "uniprot:1",
+       "source_status": "not_found",
+       "binding": {
+        "original_mention": "KRAS",
+        "status": "unresolved",
+        "parent_gene": null,
+        "parent_gene_id": null,
+        "scope": "unconfirmed_no_parent_substitution",
+        "source_matches": [],
+        "limitation": "Parent-gene observations are background, never isoform-specific evidence. Missing isoform lists mean not obtained, not nonexistent."
+       },
+       "entries": [],
+       "source_url": "https://rest.uniprot.org/uniprotkb/search",
+       "retrieved_at": "2026-11-24T00:00:00+00:00",
+       "isoform_list_state": "not_obtained"
+      },
+      "evidence_scope": "unconfirmed_no_parent_substitution"
+     }
+    ]
+   },
+   "finished_at": "2026-12-25T09:27:00.085067+00:00"
+  },
+  {
+   "step_id": "ev",
+   "operation": "retrieve_datasource_evidence",
+   "status": "error",
+   "depends_on": [
+    "resolve"
+   ],
+   "output_names": [
+    "evidence"
+   ],
+   "collection_contract": [
+    {
+     "source": "open_targets",
+     "declared_in_plan": true,
+     "required": true,
+     "requested_scope": "complete",
+     "requested_limit": null,
+     "applied_scope": "complete",
+     "applied_limit": null,
+     "page_size": 2,
+     "required_fields": [],
+     "requirement_state": "supported",
+     "binding_limitation": "Native disease.evidences rows of one verified pair, score-descending, cursor-paged per requested datasource (or all); complete = every page, checked against the native count."
+    }
+   ],
+   "started_at": "2026-12-25T09:27:00.085067+00:00",
+   "error": "ConnectionError: network down",
+   "partial_result": {
+    "pair_evidence": [
+     {
+      "disease_id": "MONDO_PD",
+      "target_id": "ENSG_T",
+      "evidence_id": "chembl-0",
+      "datasource_id": "chembl",
+      "datatype_id": "known_drug",
+      "row_disease_id": "MONDO_PD",
+      "relation": "direct",
+      "relation_basis": "row_disease_equals_queried_disease",
+      "native_score": 0.9,
+      "native_resource_score": null,
+      "source_ref": "ev:call_3",
+      "pointer": "/disease/evidences/rows/0"
+     },
+     {
+      "disease_id": "MONDO_PD",
+      "target_id": "ENSG_T",
+      "evidence_id": "chembl-1",
+      "datasource_id": "chembl",
+      "datatype_id": "known_drug",
+      "row_disease_id": "MONDO_PD",
+      "relation": "direct",
+      "relation_basis": "row_disease_equals_queried_disease",
+      "native_score": 0.89,
+      "native_resource_score": null,
+      "source_ref": "ev:call_3",
+      "pointer": "/disease/evidences/rows/1"
+     }
+    ],
+    "evidence_collections": [
+     {
+      "disease_id": "MONDO_PD",
+      "target_id": "ENSG_T",
+      "datasource_id": "chembl",
+      "relation_request": "direct",
+      "enable_indirect": false,
+      "source_ref": "ev:call_3",
+      "source_refs": [
+       "ev:call_3"
+      ],
+      "pages": [
+       {
+        "call_id": "ev:call_3",
+        "page_index": 0,
+        "cursor": null,
+        "rows_used": 2
+       }
+      ],
+      "total_count": 5,
+      "returned_count": 2,
+      "truncated": true,
+      "requested_scope": "complete",
+      "applied_scope": "complete",
+      "applied_limit": null,
+      "page_size": 2,
+      "complete_native_collection": false,
+      "pagination_state": "failed",
+      "failed_call_id": "ev:call_4",
+      "relation_counts": {
+       "direct": 2
+      },
+      "datasource_counts": {
+       "chembl": 2
+      }
+     },
+     {
+      "disease_id": "MONDO_PD",
+      "target_id": "ENSG_T",
+      "datasource_id": "eva",
+      "relation_request": "direct",
+      "enable_indirect": false,
+      "source_ref": null,
+      "source_refs": [],
+      "pages": [],
+      "total_count": null,
+      "returned_count": 0,
+      "truncated": null,
+      "requested_scope": "complete",
+      "applied_scope": "complete",
+      "applied_limit": null,
+      "page_size": 2,
+      "complete_native_collection": false,
+      "pagination_state": "not_queried",
+      "failed_call_id": null,
+      "relation_counts": {},
+      "datasource_counts": {}
+     }
+    ],
+    "schema_release": "opentargets/platform-api v26.9.0",
+    "molecular_level": "gene",
+    "limitations": [
+     "Native disease.evidences rows only; scores are source-specific native values, not recomputed, not probabilities and not efficacy.",
+     "Rows are in the server's score-descending order; bounded = the first rows in that order.",
+     "Indirect rows belong to ontology descendants of the queried disease by the source contract; the descendant set is not re-verified here and indirect rows are never counted as direct.",
+     "Open Targets 26.12 data at https://api.2612.platform.opentargets.org/graphql.",
+     "Fixed field selection pinned to opentargets/platform-api v26.9.0; unselected native fields are absent from the raw response, not empty.",
+     "Target records are gene-level (Ensembl gene); they never satisfy an isoform or variant request."
+    ]
+   },
+   "finished_at": "2026-12-25T09:27:00.085067+00:00"
+  }
+ ],
+ "calls": [
+  {
+   "call_id": "resolve:call_1",
+   "step_id": "resolve",
+   "source": "open_targets",
+   "tool": "graphql",
+   "arguments": {
+    "query": "\nquery DiseaseIdentity($efoId: String!) {\n  meta { name apiVersion { year month revision } dataVersion { year month revision } dataNamespace }\n  disease(efoId: $efoId) { id name }\n}\n",
+    "variables": {
+     "efoId": "MONDO_PD"
+    }
+   },
+   "started_at": "2026-12-25T09:27:00.085067+00:00",
+   "status": "success",
+   "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+   "raw_response": {
+    "disease": {
+     "id": "MONDO_PD",
+     "name": "PDAC"
+    }
+   },
+   "finished_at": "2026-12-25T09:27:00.085067+00:00"
+  },
+  {
+   "call_id": "resolve:call_2",
+   "step_id": "resolve",
+   "source": "open_targets",
+   "tool": "graphql",
+   "arguments": {
+    "query": "\nquery TargetIdentity($ensemblId: String!) {\n  meta { name apiVersion { year month revision } dataVersion { year month revision } dataNamespace }\n  target(ensemblId: $ensemblId) { id approvedSymbol approvedName }\n}\n",
+    "variables": {
+     "ensemblId": "ENSG_T"
+    }
+   },
+   "started_at": "2026-12-25T09:27:00.085067+00:00",
+   "status": "success",
+   "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+   "raw_response": {
+    "target": {
+     "id": "ENSG_T",
+     "approvedSymbol": "T"
+    }
+   },
+   "finished_at": "2026-12-25T09:27:00.085067+00:00"
+  },
+  {
+   "call_id": "ev:call_3",
+   "step_id": "ev",
+   "source": "open_targets",
+   "tool": "graphql",
+   "arguments": {
+    "query": "\nquery DiseaseTargetPairEvidence($efoId: String!, $ensemblId: String!, $enableIndirect: Boolean!,\n                                $datasourceIds: [String!], $size: Int!, $cursor: String) {\n  meta { name apiVersion { year month revision } dataVersion { year month revision } dataNamespace }\n  disease(efoId: $efoId) {\n    id\n    name\n    evidences(ensemblIds: [$ensemblId], enableIndirect: $enableIndirect, datasourceIds: $datasourceIds,\n              size: $size, cursor: $cursor) {\n      count\n      cursor\n      rows { id score datasourceId datatypeId resourceScore disease { id name } target { id approvedSymbol } drug { id name } diseaseFromSource diseaseFromSourceId diseaseFromSourceMappedId targetFromSource targetFromSourceId targetModulation literature pubMedCentralIds urls { niceName url } studyId studyOverview studyStartDate projectId cohortId cohortShortName cohortDescription studySampleSize studyCases studyCasesWithQualifyingVariants confidence clinicalStage clinicalReportId clinicalSignificances trialWhyStopped trialStopReasonCategories allelicRequirements alleleOrigins variantRsId variantAminoacidDescriptions biomarkerName drugFromSource oddsRatio oddsRatioConfidenceIntervalLower oddsRatioConfidenceIntervalUpper beta betaConfidenceIntervalLower betaConfidenceIntervalUpper pValueMantissa pValueExponent statisticalMethod statisticalMethodOverview ancestry ancestryId directionOnTarget directionOnTrait publicationYear publicationFirstAuthor publicationDate evidenceDate releaseVersion releaseDate warningMessage }\n    }\n  }\n}\n",
+    "variables": {
+     "efoId": "MONDO_PD",
+     "ensemblId": "ENSG_T",
+     "enableIndirect": false,
+     "datasourceIds": [
+      "chembl"
+     ],
+     "size": 2,
+     "cursor": null
+    }
+   },
+   "started_at": "2026-12-25T09:27:00.085067+00:00",
+   "status": "success",
+   "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+   "raw_response": {
+    "disease": {
+     "id": "MONDO_PD",
+     "name": "PDAC",
+     "evidences": {
+      "count": 5,
+      "cursor": "2",
+      "rows": [
+       {
+        "id": "chembl-0",
+        "score": 0.9,
+        "datasourceId": "chembl",
+        "datatypeId": "known_drug",
+        "resourceScore": null,
+        "target": {
+         "id": "ENSG_T",
+         "approvedSymbol": "T"
+        },
+        "disease": {
+         "id": "MONDO_PD",
+         "name": "d"
+        }
+       },
+       {
+        "id": "chembl-1",
+        "score": 0.89,
+        "datasourceId": "chembl",
+        "datatypeId": "known_drug",
+        "resourceScore": null,
+        "target": {
+         "id": "ENSG_T",
+         "approvedSymbol": "T"
+        },
+        "disease": {
+         "id": "MONDO_PD",
+         "name": "d"
+        }
+       }
+      ]
+     }
+    }
+   },
+   "finished_at": "2026-12-25T09:27:00.085067+00:00"
+  },
+  {
+   "call_id": "ev:call_4",
+   "step_id": "ev",
+   "source": "open_targets",
+   "tool": "graphql",
+   "arguments": {
+    "query": "\nquery DiseaseTargetPairEvidence($efoId: String!, $ensemblId: String!, $enableIndirect: Boolean!,\n                                $datasourceIds: [String!], $size: Int!, $cursor: String) {\n  meta { name apiVersion { year month revision } dataVersion { year month revision } dataNamespace }\n  disease(efoId: $efoId) {\n    id\n    name\n    evidences(ensemblIds: [$ensemblId], enableIndirect: $enableIndirect, datasourceIds: $datasourceIds,\n              size: $size, cursor: $cursor) {\n      count\n      cursor\n      rows { id score datasourceId datatypeId resourceScore disease { id name } target { id approvedSymbol } drug { id name } diseaseFromSource diseaseFromSourceId diseaseFromSourceMappedId targetFromSource targetFromSourceId targetModulation literature pubMedCentralIds urls { niceName url } studyId studyOverview studyStartDate projectId cohortId cohortShortName cohortDescription studySampleSize studyCases studyCasesWithQualifyingVariants confidence clinicalStage clinicalReportId clinicalSignificances trialWhyStopped trialStopReasonCategories allelicRequirements alleleOrigins variantRsId variantAminoacidDescriptions biomarkerName drugFromSource oddsRatio oddsRatioConfidenceIntervalLower oddsRatioConfidenceIntervalUpper beta betaConfidenceIntervalLower betaConfidenceIntervalUpper pValueMantissa pValueExponent statisticalMethod statisticalMethodOverview ancestry ancestryId directionOnTarget directionOnTrait publicationYear publicationFirstAuthor publicationDate evidenceDate releaseVersion releaseDate warningMessage }\n    }\n  }\n}\n",
+    "variables": {
+     "efoId": "MONDO_PD",
+     "ensemblId": "ENSG_T",
+     "enableIndirect": false,
+     "datasourceIds": [
+      "chembl"
+     ],
+     "size": 2,
+     "cursor": "2"
+    }
+   },
+   "started_at": "2026-12-25T09:27:00.085067+00:00",
+   "status": "error",
+   "source_url": "https://api.platform.opentargets.org/api/v4/graphql",
+   "error": "ConnectionError: network down",
+   "finished_at": "2026-12-25T09:27:00.085067+00:00"
+  }
+ ],
+ "scope": "Tool execution only; research completion and evidence interpretation not evaluated.",
+ "uniprot_targets": [
+  {
+   "entity_ref": "t1",
+   "mention": "KRAS",
+   "source_ref": "uniprot:1",
+   "source_status": "not_found",
+   "binding": {
+    "original_mention": "KRAS",
+    "status": "unresolved",
+    "parent_gene": null,
+    "parent_gene_id": null,
+    "scope": "unconfirmed_no_parent_substitution",
+    "source_matches": [],
+    "limitation": "Parent-gene observations are background, never isoform-specific evidence. Missing isoform lists mean not obtained, not nonexistent."
+   },
+   "entries": [],
+   "source_url": "https://rest.uniprot.org/uniprotkb/search",
+   "retrieved_at": "2026-11-24T00:00:00+00:00",
+   "isoform_list_state": "not_obtained"
+  }
+ ],
+ "uniprot_calls": [
+  {
+   "call_id": "uniprot:1",
+   "source": "uniprot",
+   "tool": "lookup_target",
+   "arguments": {
+    "mention": "KRAS"
+   },
+   "started_at": "2026-12-25T09:27:00.085067+00:00",
+   "status": "not_found",
+   "raw_response": {
+    "status": "not_found",
+    "entries": [],
+    "raw_pages": [
+     {
+      "results": []
+     }
+    ],
+    "source": "uniprot",
+    "source_url": "https://rest.uniprot.org/uniprotkb/search",
+    "retrieved_at": "2026-11-24T00:00:00+00:00",
+    "isoform_list_state": "not_obtained",
+    "error": null
+   },
+   "source_url": "https://rest.uniprot.org/uniprotkb/search",
+   "finished_at": "2026-12-25T09:27:00.085067+00:00"
+  }
+ ],
+ "finished_at": "2026-12-25T09:27:00.085067+00:00"
+}

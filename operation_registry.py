@@ -599,7 +599,8 @@ def _collection_capability(operation: str, source: str | None) -> CollectionCapa
             # authorized live planner check.
             scopes=["bounded"], default_scope="bounded", page_size=OPEN_TARGETS_PAGE_SIZE,
             limitation="Every native drugAndClinicalCandidates page per target (no row limit), sorted max clinical stage "
-                       "desc, clinical report count desc, drug name asc; checked against the native count.")
+                       "desc, clinical report count desc, drug name asc; checked against the native count. No sort key "
+                       "is unique: row order at a tie is the server's (recorded as sort_ties), the row set is checked.")
     if handler == "text_search":
         fields = _PUBLICATION_FIELDS if source == "europe_pmc" else _TRIAL_FIELDS
         default = (["/abstractText"] if source == "europe_pmc" else
@@ -694,3 +695,9 @@ def effective_collection(step) -> list[dict]:
             required_fields=[f for f in fields if f in capability.fields],
             requirement_state=state, binding_limitation=capability.limitation))
     return result
+
+
+def source_collection(step, source: str) -> dict:
+    """effective_collection entry of one source: a multi-source step (retrieve_target_drugs with chembl first) has one
+    contract per source, so a handler never takes the first entry as its own."""
+    return next(c for c in effective_collection(step) if c["source"] == source)

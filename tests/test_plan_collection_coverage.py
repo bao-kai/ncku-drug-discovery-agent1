@@ -26,8 +26,9 @@ def discovery_plan(collection=None, filter_collection=None):
     return p
 
 
-def pager(total=5, *, fail_on=None, count_change_on=None, pages=None):
-    """Fake associatedTargets with page-number semantics; `pages` records every (index, size) request."""
+def pager(total=5, *, fail_on=None, count_change_on=None, pages=None, edit=None):
+    """Fake associatedTargets with page-number semantics; `pages` records every (index, size) request;
+    `edit(index, rows)` returns the rows page `index` serves instead."""
     def graphql(query, variables):
         if 'DiseaseIdentity' in query:
             return {'disease': {'id': variables['efoId'], 'name': 'PDAC'}}
@@ -39,6 +40,7 @@ def pager(total=5, *, fail_on=None, count_change_on=None, pages=None):
         count = total + (1 if index == count_change_on else 0)
         rows = [{'target': {'id': t, 'approvedSymbol': t[-1]}, 'score': 0.9 - i * 0.1, 'datasourceScores': []}
                 for i, t in enumerate(TARGETS[:total])][index * size:(index + 1) * size]
+        rows = edit(index, rows) if edit else rows
         return {'disease': {'id': variables['efoId'], 'name': 'PDAC', 'associatedTargets': {'count': count, 'rows': rows}}}
     return graphql
 
@@ -80,6 +82,26 @@ def test_bounded_limit_drops_page_rows_past_the_limit(monkeypatch):
     assert all(c['truncated'] for c in prepared.source_collections)
     (row,) = [r for r in plan_status(report, prepared) if r['step_id'] == 'step_2']
     assert (row['collection_state'], row['completion']) == ('limit_reached', 'met')
+
+
+def test_bounded_limit_still_checks_rows_past_the_limit(monkeypatch):
+    # Size 2, limit 3, count 5: page 1's second row lies past the limit and is not kept, yet a repeat of page 0's
+    # first target is a contradicting page -> failed, never limit_reached.
+    repeat = lambda index, rows: rows[:1] + [dict(rows[1], target={'id': 'ENSG_A', 'approvedSymbol': 'A'})] if index else rows
+    step = discover_step(run(monkeypatch, discovery_plan({'scope': 'bounded', 'limit': 3}), pager(edit=repeat)))
+    assert step['status'] == 'error' and 'Repeated row ENSG_A' in step['error']
+    assert step['partial_result']['collections'][0]['pagination_state'] == 'failed'
+
+
+def test_bounded_short_page_at_the_limit_is_source_short_page_not_met(monkeypatch):
+    # Page 1 holds one row while the count (5) says more follow: the limit (3) is reached on a short page.
+    report = run(monkeypatch, discovery_plan({'scope': 'bounded', 'limit': 3}),
+                 pager(edit=lambda index, rows: rows[:1] if index else rows))
+    (collection,) = discover_step(report)['result']['collections']
+    assert (collection['pagination_state'], collection['returned_count'], collection['truncated']) == (
+        'source_short_page', 3, True)
+    (row,) = [r for r in plan_status(report, prepare_execution(report)) if r['step_id'] == 'step_2']
+    assert row['completion'] != 'met'
 
 
 @pytest.mark.parametrize('kwargs, error', [

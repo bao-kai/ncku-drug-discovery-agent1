@@ -293,8 +293,13 @@ def validate(query):
                 select(children, child, where)
 
     for name, (var_type, default) in variables.items():
-        # Spec "Values of Correct Type": a variable's default literal is an input value of the variable's own type.
-        if default is not None and name in typed:
+        # Spec: a default is a constant (no variable reference, nested ones included) -> checked before value(), which
+        # would mark the referenced variable used. Spec "Values of Correct Type": a constant default is an input value
+        # of the variable's own type.
+        refs = _variables_in(default) if default is not None else set()
+        if refs:
+            errors.append(f'variable ${name}: default is not constant: ' + ', '.join(f'${r}' for r in sorted(refs)))
+        elif default is not None and name in typed:
             value(f'variable ${name}: default', default, var_type, False)
     select(selection, _SCHEMA['queryType']['name'], '')
     errors.extend(f'variable ${name}: defined but unused' for name in variables if name not in used)
@@ -367,6 +372,11 @@ def test_validator_rejects_legacy_search_variable_type():
     ('query($i: Int = "bad") { search(queryString: "x", page: {index: $i, size: 1}) { total } }',
      'variable $i: default: string literal for Int'),
     ('query($id: String! = null) { target(ensemblId: $id) { id } }', 'variable $id: default: null for String!'),
+    ('query($id: String = $id) { target(ensemblId: $id) { id } }', 'variable $id: default is not constant: $id'),
+    ('query($i: Int!, $p: Page = {index: $i, size: 1}) { search(queryString: "x", page: $p) { total } }',
+     'variable $p: default is not constant: $i'),
+    ('query($i: Int!, $p: [String!] = ["x", $i]) { search(queryString: "x") { total } }',
+     'variable $p: default is not constant: $i'),
 ])
 def test_validator_catches_each_rule(query, error):
     # Failure-only paths of the validator, each broken once, so a pass above is not a validator that accepts all.
@@ -472,3 +482,35 @@ def test_legacy_chat_drug_tool_fails_closed_on_a_longer_collection(monkeypatch):
     with pytest.raises(ot.OpenTargetsError, match='native count 15 exceeds the 10 rows'):
         ot.get_known_drugs_associated_with_target('ENSG00000133703', 'MONDO_0005233')
     assert sent[0][1]['variables'] == {'ensemblId': 'ENSG00000133703', 'pageIndex': 0, 'pageSize': 500}
+
+
+def _drug_page(edit):
+    """Probe 10's 10 rows as one whole collection (count 10, row ids added: the probe selected none), then `edit`."""
+    payload = json.loads(json.dumps(_probe('drugs')['response']))
+    collection = payload['data']['target']['drugAndClinicalCandidates']
+    collection['count'] = 10
+    for i, row in enumerate(collection['rows']):
+        row['id'] = f'row-{i}'
+    edit(payload['data']['target'], collection)
+    return payload
+
+
+def test_legacy_chat_drug_tool_answers_a_consistent_whole_page(monkeypatch):
+    _serve(monkeypatch, _drug_page(lambda target, collection: None))
+    rows = ot.get_known_drugs_associated_with_target('ENSG00000133703', 'MONDO_0005233')
+    assert len(rows) == 10 and {r['drug_name'] for r in rows} >= {'SOTORASIB', 'ADAGRASIB'}
+
+
+@pytest.mark.parametrize('edit, error', [
+    (lambda target, collection: target.update(id='ENSG_OTHER'), "target identity mismatch ('ENSG_OTHER')"),
+    (lambda target, collection: collection.update(count=9), '10 rows exceed the native count 9'),
+    (lambda target, collection: collection['rows'][3].update(id='row-0'), 'repeated row id'),
+    (lambda target, collection: collection['rows'][3].pop('id'), 'row without native id'),
+    (lambda target, collection: collection.update(count='10'), 'invalid page'),
+    (lambda target, collection: target.pop('drugAndClinicalCandidates'), 'invalid page'),
+])
+def test_legacy_chat_drug_tool_rejects_an_inconsistent_page(monkeypatch, edit, error):
+    # Same page checks as the executor pager; before, only count > rows was checked.
+    _serve(monkeypatch, _drug_page(edit))
+    with pytest.raises(ot.OpenTargetsError, match=re.escape(error)):
+        ot.get_known_drugs_associated_with_target('ENSG00000133703', 'MONDO_0005233')

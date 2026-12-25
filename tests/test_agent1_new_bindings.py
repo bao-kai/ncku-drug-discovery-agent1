@@ -387,6 +387,33 @@ def test_drugs_page_to_the_native_count_one_packet_per_page(monkeypatch):
     assert row['known_drug_count']==15 and row['known_drug_count_is_lower_bound'] is False
 
 
+def test_drug_ties_are_recorded_not_claimed_ordered(monkeypatch):
+    # No unique server sort key: rows 9 and 10 (the page boundary) share stage, report count and drug name.
+    rows=_drug_rows()
+    for i,r in enumerate(rows):r.update(clinicalReportCount=100-i,drugName=r['drug']['name'])
+    rows[10]['clinicalReportCount']=rows[9]['clinicalReportCount']
+    assert rows[10]['drugName']==rows[9]['drugName'] and rows[10]['maxClinicalStage']==rows[9]['maxClinicalStage']
+    monkeypatch.setattr(operation_registry,'OPEN_TARGETS_PAGE_SIZE',10)
+    monkeypatch.setattr(execution.ot,'_graphql',_paged_server('T','drugAndClinicalCandidates',rows))
+    collection,=execution.PlanExecutor().run(_drug_plan())['steps'][-1]['result']['drug_collections']
+    assert collection['sort_ties']==1
+    assert 'clinicalReportCount' in execution.ot.KNOWN_DRUGS_QUERY and 'drugName' in execution.ot.KNOWN_DRUGS_QUERY
+
+
+def test_drugs_with_chembl_listed_first_page_by_the_open_targets_contract(monkeypatch):
+    # effective_collection lists chembl's contract (page_size None, limit 20) first; the pager takes the Open Targets one.
+    calls=[]
+    monkeypatch.setattr(operation_registry,'OPEN_TARGETS_PAGE_SIZE',10)
+    monkeypatch.setattr(execution.ot,'_graphql',_paged_server('T','drugAndClinicalCandidates',_drug_rows(),calls=calls))
+    monkeypatch.setattr(execution.PlanExecutor,'_chembl_drugs',lambda self,s,targets:{'records':[]})
+    plan=_drug_plan()
+    plan.plan_steps[-1].sources=['chembl','open_targets']
+    result=execution.PlanExecutor().run(plan)
+    assert result['status']=='completed',result['steps'][-1].get('error')
+    assert calls==[(0,10),(1,10)]
+    assert result['steps'][-1]['result']['drug_collections'][0]['pagination_state']=='complete'
+
+
 @pytest.mark.parametrize('edit,error',[
     (lambda i,page:page.update(count=16) if i==1 else None,'count changed during pagination: 15 -> 16'),
     (lambda i,page:page.update(rows=page['rows'][:-1]) if i==0 else None,'short page before the native count'),

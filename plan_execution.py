@@ -19,7 +19,7 @@ from operation_rules import evaluate_operation_rules, evaluate_question_requirem
 from schemas import QueryManifestV2
 from human_entity_context import HumanConfirmedEntityContext, HumanResearchClarification
 from execution_capabilities import COMPARISON_REQUEST_CONTRACT, comparison_scope, runtime_findings
-from operation_registry import EXACT_PAIR_OPERATIONS, OPERATION_TABLE, PAIR_EVIDENCE_OPERATIONS, effective_collection
+from operation_registry import EXACT_PAIR_OPERATIONS, OPERATION_TABLE, PAIR_EVIDENCE_OPERATIONS, effective_collection, source_collection
 from run_records import error_record
 from selection_audit import filter_audit, ranking_audit
 from stage_artifacts import save_execution
@@ -346,7 +346,7 @@ class PlanExecutor:
         """One native collection fetched by the shared pager to the step's collection contract; appended to
         `collections` before the first call, so a failure keeps it (state `failed`, never complete) beside its
         fetched pages in the partial result and the call ledger."""
-        contract = effective_collection(s)[0]
+        contract = source_collection(s, 'open_targets')
         limit = contract['applied_limit'] if contract['applied_scope'] == 'bounded' else None
         size = min(contract['page_size'], limit) if limit is not None else contract['page_size']
         collection = {'source_ref': None, 'source_refs': [], 'pages': [], **identity, 'total_count': None,
@@ -374,9 +374,11 @@ class PlanExecutor:
         Fail closed, never guess: invalid count/rows, page larger than the size, count changed between pages, rows
         past the count, repeated row identity, empty page or (complete) short page before the count ->
         PaginationError. bounded: a short page ends the collection as `source_short_page`, never complete.
+        Every fetched page is checked whole, also past a bounded limit (identity + repeats of every row, short page vs
+        the count): reaching the limit never turns a contradicting page into `limit_reached`.
         Each page records `rows_used` = its rows that belong to the collection (execution_coverage.paged_collections).
         """
-        limit, size, seen = collection['applied_limit'], collection['page_size'], set()
+        limit, size, seen, fetched = collection['applied_limit'], collection['page_size'], set(), 0
         while True:
             index = len(collection['pages'])
             raw, ref = self._graphql(s, query, {**variables, 'pageIndex': index, 'pageSize': size})
@@ -392,27 +394,27 @@ class PlanExecutor:
             if collection['total_count'] is not None and collection['total_count'] != count:
                 raise PaginationError(f'{name} count changed during pagination: {collection["total_count"]} -> {count}')
             collection['total_count'] = count
-            if collection['returned_count'] + len(page) > count:
+            if fetched + len(page) > count:
                 raise PaginationError(f'{name} rows exceed the native count')
             wanted = count if limit is None else min(limit, count)
             if not page and collection['returned_count'] < wanted:
                 raise PaginationError(f'{name} page returned no rows before the native count')
             for offset, row in enumerate(page):
-                if collection['returned_count'] >= wanted:
-                    break  # bounded: rows past the limit stay only in the raw page
                 key = row_id(row)
                 if key in seen:
                     raise PaginationError(f'Repeated row {key} across {name} pages')
                 seen.add(key)
-                keep(row, ref, offset)
-                collection['returned_count'] += 1
-                page_record['rows_used'] += 1
-            if collection['returned_count'] >= wanted:
-                break
-            if len(page) < size:
+                if collection['returned_count'] < wanted:  # bounded: rows past the limit stay only in the raw page
+                    keep(row, ref, offset)
+                    collection['returned_count'] += 1
+                    page_record['rows_used'] += 1
+            fetched += len(page)
+            if len(page) < size and fetched < count:
                 if limit is None:
                     raise PaginationError(f'{name} short page before the native count')
                 collection['pagination_state'] = 'source_short_page'  # bounded: fewer rows than the count claims
+                break
+            if collection['returned_count'] >= wanted:
                 break
 
     def _pair_evidence(self, s, entities, upstream):
@@ -602,7 +604,8 @@ class PlanExecutor:
                   'chembl_material': None,
                   'limitations': ['Source attributes are not disease efficacy or approval.'] + (
                       ['Open Targets drugAndClinicalCandidates: every native page per target, sorted max clinical stage '
-                       'desc, clinical report count desc, drug name asc; one target_material packet per page call.']
+                       'desc, clinical report count desc, drug name asc; one target_material packet per page call. No '
+                       'sort key is unique: row order at a tie is the server\'s (drug_collections sort_ties).']
                       if drugs else [])}
         try:
             for target in (targets if 'open_targets' in s.sources else []):
@@ -631,7 +634,9 @@ class PlanExecutor:
     def _drug_pages(self, s, target, packets, collections):
         """drugAndClinicalCandidates of one target to the native count (shared pager). One target_material packet per
         page call, the empty page included (records = that call's rows at `pointer/rows/i`); `truncated` is the
-        collection's (not complete), never page count vs page rows. A failure still leaves the fetched pages' packets."""
+        collection's (not complete), never page count vs page rows. A failure still leaves the fetched pages' packets.
+        `sort_ties` = adjacent kept rows with an equal server sort key (stage, report count, drug name; no key is
+        unique, query_opentargets.KNOWN_DRUGS_QUERY): their relative order is the server's; None = not paged to the end."""
         kept, before = {}, len(collections)
 
         def native(raw):
@@ -645,9 +650,12 @@ class PlanExecutor:
                 raise PaginationError('drugAndClinicalCandidates row without native id')
             return row['id']
         try:
-            self._paged_collection(s, collections, {'target_id': target}, ot.KNOWN_DRUGS_QUERY, {'ensemblId': target},
-                                   'drugAndClinicalCandidates', native, row_id,
-                                   lambda row, ref, offset: kept.setdefault(ref, []).append(row))
+            collection = self._paged_collection(
+                s, collections, {'target_id': target, 'sort_ties': None}, ot.KNOWN_DRUGS_QUERY, {'ensemblId': target},
+                'drugAndClinicalCandidates', native, row_id, lambda row, ref, offset: kept.setdefault(ref, []).append(row))
+            rows = [row for page in collection['pages'] for row in kept.get(page['call_id'], [])]
+            key = lambda row: (row.get('maxClinicalStage'), row.get('clinicalReportCount'), row.get('drugName'))
+            collection['sort_ties'] = sum(key(a) == key(b) for a, b in zip(rows, rows[1:]))
         finally:
             for collection in collections[before:]:
                 packets.extend({'target_id': target, 'source_ref': page['call_id'],

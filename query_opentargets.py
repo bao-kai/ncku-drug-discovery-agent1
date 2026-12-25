@@ -142,8 +142,11 @@ query DiseaseTargetPair($efoId: String!, $ensemblId: String!) {
 """ % META_SELECTION
 
 # 26.12 pages this field (default page 10, probe 10: KRAS count 15, 10 rows) -> paged to the native count. Explicit
-# sort: the server default [MAX_CLINICAL_STAGE desc, CLINICAL_REPORT_COUNT desc] leaves ties unordered across pages;
-# DRUG_NAME asc breaks them. Row `id` = native row identity (repeated-row check across pages).
+# sort adds DRUG_NAME asc to the server default [MAX_CLINICAL_STAGE desc, CLINICAL_REPORT_COUNT desc], but no sort key
+# is unique (ClinicalTargetSortField has no id; drugName nullable) -> order at a tie is the server's, not
+# deterministic. Completeness does not depend on it: unique row `id`s + native count (pager) -> a tie reshuffled across
+# a page boundary fails closed as a repeated row, never a silently missing one. Sort-key fields are selected so
+# PlanExecutor._drug_pages records the ties (`sort_ties`).
 LEGACY_TOOL_DRUG_PAGE_SIZE = 500  # page size the 26.12 complexity limit was probed with for this field (probe 12)
 KNOWN_DRUGS_SORT = ("[{key: MAX_CLINICAL_STAGE, direction: DESCENDING}, {key: CLINICAL_REPORT_COUNT, "
                     "direction: DESCENDING}, {key: DRUG_NAME, direction: ASCENDING}]")
@@ -161,6 +164,8 @@ query KnownDrugs($ensemblId: String!, $pageIndex: Int!, $pageSize: Int!) {
           mechanismsOfAction { rows { actionType mechanismOfAction } }
         }
         maxClinicalStage
+        clinicalReportCount
+        drugName
         diseases { disease { id name } }
       }
     }
@@ -742,13 +747,28 @@ def get_known_drugs_associated_with_target(
 ) -> list[dict[str, Any]]:
     # Legacy chat path (migration decision D3 pending): one page of LEGACY_TOOL_DRUG_PAGE_SIZE; a longer collection
     # fails closed instead of answering from a truncated list (the 26.12 default page is 10).
+    # Same page checks as the executor pager (plan_execution.PlanExecutor._page_native), one page = whole collection.
     data = _graphql(KNOWN_DRUGS_QUERY, {"ensemblId": ensembl_id, "pageIndex": 0, "pageSize": LEGACY_TOOL_DRUG_PAGE_SIZE})
-    collection = (data.get("target") or {}).get("drugAndClinicalCandidates") or {}
-    rows = collection.get("rows") or []
-    if collection.get("count", 0) > len(rows):
+    target = data.get("target") or {}
+    collection = target.get("drugAndClinicalCandidates")
+    count, rows = (collection or {}).get("count"), (collection or {}).get("rows")
+    where = f"drugAndClinicalCandidates for {ensembl_id}"
+    if target.get("id") != ensembl_id:
+        raise OpenTargetsError(f"{where}: target identity mismatch ({target.get('id')!r})")
+    if (isinstance(count, bool) or not isinstance(count, int) or count < 0 or not isinstance(rows, list)
+            or len(rows) > LEGACY_TOOL_DRUG_PAGE_SIZE or not all(isinstance(row, dict) for row in rows)):
+        raise OpenTargetsError(f"{where}: invalid page")
+    if count > len(rows):
         raise OpenTargetsError(
-            f"drugAndClinicalCandidates for {ensembl_id}: native count {collection.get('count')} exceeds the "
-            f"{len(rows)} rows of one page; not answered from a truncated list.")
+            f"{where}: native count {count} exceeds the {len(rows)} rows of one page; not answered from a "
+            "truncated list.")
+    if count < len(rows):
+        raise OpenTargetsError(f"{where}: {len(rows)} rows exceed the native count {count}")
+    ids = [row.get("id") for row in rows]
+    if not all(isinstance(i, str) and i for i in ids):
+        raise OpenTargetsError(f"{where}: row without native id")
+    if len(set(ids)) != len(ids):
+        raise OpenTargetsError(f"{where}: repeated row id")
 
     def format_row(row: dict[str, Any], matched: bool) -> dict[str, Any]:
         drug = row["drug"]

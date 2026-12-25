@@ -119,6 +119,14 @@ def test_agent2_runs_complete_evidence_workflow_with_role_default_mode(monkeypat
     assert 'completed_selected_scope' in printed and 'report.json' in printed
 
 
+def test_agent2_prints_bracketed_paths_verbatim(monkeypatch, tmp_path, capsys):
+    """Paths are not Rich markup: a `[bold]` style tag in a directory name is printed as text, not consumed."""
+    _run_agent2(monkeypatch, tmp_path / 'x[bold]y')
+    printed = capsys.readouterr().out.replace('\n', '')
+    assert printed.count('x[bold]y') == 2  # output dir + report path
+
+
+
 def test_agent2_output_mode_ordinary_json_reaches_adapter(monkeypatch, tmp_path):
     _run_agent2(monkeypatch, tmp_path, '--output-mode', 'ordinary_json')
     adapter = _Workflow.seen['adapter']

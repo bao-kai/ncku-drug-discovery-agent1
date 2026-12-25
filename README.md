@@ -87,10 +87,10 @@ Bare files keep the in-place forms `organize-evidence --execution FILE --output 
 ### Run Agent 2 on a saved run
 
 ```shell
-python agent.py agent2 --summary outputs/asthma/summary.json --output-dir outputs/asthma_agent2 [--output-mode ordinary_json]
+python agent.py agent2 --summary outputs/asthma/summary.json --output-dir outputs/asthma_agent2
 ```
 
-Runs the complete-evidence workflow (`Agent2EvidenceWorkflow.run_saved`) on the run's material; needs `NVIDIA_API_KEY` (from `.env`) and the tokenizer from `setup-tokenizer`, and spends NIM `agent2` quota per batch. `--output-dir` is new, or one written for the same material view, scope and model contract (completed cards are reused); each invocation adds `run_NNN/` with its `report.json`, and a directory of another identity is refused. `--output-mode` defaults to the `agent2` role's `hosted_json_schema`; `ordinary_json` (JSON in message text only) is kept for the ablation and never shares an output directory with hosted runs. The command prints `status; output dir; report path` and exits 1 unless the status is `completed_selected_scope`.
+Runs the complete-evidence workflow (`Agent2EvidenceWorkflow.run_saved`) on the run's material; needs `NVIDIA_API_KEY` (from `.env`) and the tokenizer from `setup-tokenizer`, and spends NIM `agent2` quota per batch. `--output-dir` is new, or one written for the same material view, scope and model contract (completed cards are reused); each invocation adds `run_NNN/` with its `report.json`, and a directory of another identity is refused. `--output-mode` defaults to the `agent2` role's `hosted_json_schema`; `ordinary_json` (JSON in message text only) is kept for the ablation (`--output-mode ordinary_json`); the mode is part of the directory identity, so a later run of the other mode in the same directory is refused (two first runs started at the same moment in one empty directory are not guarded: use separate directories). The command prints `status; output dir; report path` and exits 1 unless the status is `completed_selected_scope`.
 The former interpreter form `agent2 --evidence FILE` moved to `agent2-legacy` ([below](#run-each-evidence-agent-separately)); the old form stops with an error naming it.
 Replay fixtures live in `tests/fixtures/`.
 

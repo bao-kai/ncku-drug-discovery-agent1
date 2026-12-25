@@ -721,7 +721,8 @@ def main() -> None:
         with nim_client(('agent2',), key) as client:
             adapter = NimAgent2Adapter(client, output_mode=args.output_mode)
             report = Agent2EvidenceWorkflow(adapter).run_saved(args.summary, args.output_dir)
-        console.print(f"{report['status']}; {args.output_dir}; {Path(report['artifacts']) / 'report.json'}")
+        console.print(f"{report['status']}; {args.output_dir}; {Path(report['artifacts']) / 'report.json'}",
+                      markup=False, highlight=False)  # paths may hold [..]: never Rich markup
         if report['status'] != 'completed_selected_scope':
             raise SystemExit(1)
         return

@@ -305,3 +305,71 @@ def test_termination_filter_is_native_status_not_safety_interpretation(monkeypat
     report = execution.PlanExecutor().run(QueryManifestV2.model_validate(p))
     assert report['status'] == 'completed'
     assert report['steps'][0]['result']['source_material'][0]['material']['status'] == 'not_found'
+
+
+def _ot_fixture(name):
+    from pathlib import Path
+    return json.loads((Path(__file__).parent / 'fixtures/opentargets_2612' / f'{name}.json').read_text(encoding='utf-8'))
+
+
+class _HttpResponse:
+    status_code = 200
+
+    def __init__(self, payload):
+        self.payload, self.text = payload, json.dumps(payload)
+
+    def json(self):
+        return self.payload
+
+    def raise_for_status(self):
+        pass
+
+
+def test_open_targets_calls_record_pinned_release_and_contract(monkeypatch, tmp_path):
+    from stage_artifacts import load_execution
+    path = tmp_path / 'execution.json'
+    monkeypatch.setattr(execution.ot, '_graphql', fake_graphql)
+    report = execution.PlanExecutor().run(QueryManifestV2.model_validate(plan()), path)
+    calls = [c for c in report['calls'] if c['source'] == 'open_targets']
+    assert calls
+    assert {(c['source_url'], c['data_release'], c['api_contract']) for c in calls} == {
+        ('https://api.2612.platform.opentargets.org/graphql', '26.12', 'opentargets/platform-api-nextgen v26.12.0')}
+    saved = load_execution(path).document()['calls']
+    assert [c['data_release'] for c in saved if c['source'] == 'open_targets'] == ['26.12'] * len(calls)
+
+
+def test_release_flip_fails_the_call_and_nothing_downstream_mixes(monkeypatch):
+    # Real ot._graphql on the 26.12 identity response, meta switched to another release.
+    payload = deepcopy(_ot_fixture('identity')['response'])
+    payload['data']['meta'].update(dataNamespace='platform2703', dataVersion={'year': '27', 'month': '03',
+                                                                               'revision': ''})
+    monkeypatch.setattr(execution.ot, 'request', lambda *args, **kwargs: _HttpResponse(payload))
+    report = execution.PlanExecutor().run(QueryManifestV2.model_validate(plan()))
+    first = report['calls'][0]
+    assert first['status'] == 'error' and 'data release mismatch' in first['error']
+    assert 'raw_response' not in first
+    assert report['steps'][0]['status'] == 'error'
+    assert not [c for c in report['calls'] if c['source'] == 'open_targets' and c['status'] == 'success']
+
+
+def test_free_text_resolution_searches_the_explicit_candidate_pool(monkeypatch):
+    # Real ot._graphql: 26.12 search hits (probe 02, AD) then the identity of the exact-name hit (probe 03). Probe 02
+    # selected no meta -> its hits carry probe 03's meta (same release, same probe session).
+    identity = _ot_fixture('identity')['response']
+    search = {'data': {'meta': identity['data']['meta'], 'search': _ot_fixture('search')['response']['data']['search']}}
+    sent = []
+    def request(method, verb, url, audit=None, **kwargs):
+        sent.append(kwargs['json'])
+        return _HttpResponse(search if 'queryString' in kwargs['json']['variables'] else identity)
+    monkeypatch.setattr(execution.ot, 'request', request)
+    p = plan()
+    p['original_question'] = 'Alzheimer disease known targets'
+    p['entities'][0].update(mention='Alzheimer disease', entity_id=None)
+    p['plan_steps'] = p['plan_steps'][:1]
+    report = execution.PlanExecutor().run(QueryManifestV2.model_validate(p))
+    assert report['status'] == 'completed', report['steps']
+    assert report['steps'][0]['result']['entities'][0]['id'] == 'MONDO_0004975'
+    assert sent[0]['variables'] == {'queryString': 'Alzheimer disease', 'entityNames': ['disease']}
+    assert 'page: {index: 0, size: 25}' in sent[0]['query']
+    assert '$entityNames: [EntityType!]' in sent[0]['query']
+    assert report['calls'][0]['raw_response']['meta']['dataNamespace'] == 'platform2612'

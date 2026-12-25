@@ -96,3 +96,47 @@ def test_standalone_resolver_and_executor_share_native_alias_verification(monkey
     aliases=[c for c in report['calls'] if 'ensemblId' in c['arguments']['variables']]
     assert {c['raw_response']['target']['id'] for c in aliases}=={c['id'] for c in candidates}
     assert entity['resolution_evidence']['source_ref'] in {c['call_id'] for c in aliases}
+
+
+# --- 26.12 identity shapes (probe 03): alias pointers and sources unchanged ---------------------------------------
+
+def _identity_2612():
+    path = Path(__file__).parent/'fixtures/opentargets_2612/identity.json'
+    return json.loads(path.read_text(encoding='utf-8'))['response']['data']
+
+
+@pytest.mark.parametrize('kind,name,pointer,source', [
+    ('disease', 'AD', '/synonyms/0/terms/0', 'open_targets'),
+    ('target', 'N-APP', '/synonyms/1/label', 'uniprot')])
+def test_pinned_release_identity_resolves_by_native_alias_with_pointer(kind, name, pointer, source):
+    record = _identity_2612()[kind]
+    candidate = {'id': record['id'], 'name': record.get('name') or record['approvedSymbol']}
+    chosen, proof, identity = ot.choose_source_candidate([name], kind, [candidate], lambda _: record)
+    assert chosen == candidate and identity is record
+    assert (proof['basis'], proof['json_pointer'], proof['source']) == ('source_identity_alias', pointer, source)
+    assert resolve_json_pointer(identity, pointer) == name
+
+
+def test_pinned_release_narrow_disease_synonym_is_not_identity():
+    # 26.12 MONDO_0004975 lists one hasNarrowSynonym term; it never resolves the disease.
+    record = _identity_2612()['disease']
+    narrow = next(s for s in record['synonyms'] if s['relation'] == 'hasNarrowSynonym')['terms'][0]
+    with pytest.raises(ot.EntityResolutionError):
+        ot.choose_source_candidate([narrow], 'disease', [{'id': record['id'], 'name': record['name']}],
+                                   lambda _: record)
+
+
+def test_pinned_release_target_search_hits_resolve_exact_symbol(monkeypatch):
+    # Real ot._graphql on probe 03 (meta + target search, 844 total hits): the exact symbol is unique among the page.
+    native = _identity_2612()
+    payload = {'data': {'meta': native['meta'], 'search': native['targetSearch']}}
+    class Response:
+        status_code, text = 200, ''
+        def json(self):
+            return payload
+        def raise_for_status(self):
+            pass
+    sent = []
+    monkeypatch.setattr(ot, 'request', lambda *args, **kwargs: sent.append(kwargs['json']) or Response())
+    assert ot.resolve_entity('APP', 'target') == {'id': 'ENSG00000142192', 'name': 'APP', 'symbol': 'APP'}
+    assert sent[0]['variables'] == {'queryString': 'APP', 'entityNames': ['target']}

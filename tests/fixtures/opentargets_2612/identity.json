@@ -1,0 +1,506 @@
+{
+ "endpoint": "https://api.platform.opentargets.org/graphql",
+ "requested_at": "2026-12-25T08:21:14.482898+00:00",
+ "elapsed_s": 0.531,
+ "request": {
+  "query": "query Identity($efoId: String!, $ensemblId: String!) {\n  meta { name product apiVersion { year month revision } dataVersion { year month revision } dataNamespace }\n  disease(efoId: $efoId) { id name description parents { id name } ancestors synonyms { terms relation } }\n  target(ensemblId: $ensemblId) { id approvedSymbol approvedName synonyms { label source } }\n  missingDisease: disease(efoId: \"MONDO_9999999\") { id name }\n  missingTarget: target(ensemblId: \"ENSG99999999999\") { id approvedSymbol }\n  targetSearch: search(queryString: \"APP\", entityNames: [target]) { total hits { id name entity } }\n}\n",
+  "variables": {
+   "efoId": "MONDO_0004975",
+   "ensemblId": "ENSG00000142192"
+  }
+ },
+ "http_status": 200,
+ "response_headers": {
+  "Server": "nginx/1.31.11",
+  "Date": "Fri, 25 Dec 2026 08:21:15 GMT",
+  "Content-Type": "application/json"
+ },
+ "response": {
+  "data": {
+   "meta": {
+    "name": "Open Targets platform API 26.12.0",
+    "product": "PLATFORM",
+    "apiVersion": {
+     "year": "26",
+     "month": "12",
+     "revision": "0"
+    },
+    "dataVersion": {
+     "year": "26",
+     "month": "12",
+     "revision": ""
+    },
+    "dataNamespace": "platform2612"
+   },
+   "missingDisease": null,
+   "disease": {
+    "id": "MONDO_0004975",
+    "name": "Alzheimer disease",
+    "description": "A progressive, neurodegenerative disease characterized by loss of function and death of nerve cells in several areas of the brain leading to loss of cognitive function such as memory and language.",
+    "ancestors": [
+     "MONDO_0001627",
+     "MONDO_0005574",
+     "HP_0001268",
+     "MONDO_0002039",
+     "MONDO_0005559",
+     "HP_0100543",
+     "MONDO_0005084",
+     "MONDO_0002025",
+     "MONDO_0002602",
+     "HP_0011446",
+     "MONDO_0005560",
+     "MONDO_0005071",
+     "HP_0012638",
+     "HP_0000707",
+     "HP_0000118",
+     "EFO_0000651"
+    ],
+    "synonyms": [
+     {
+      "terms": [
+       "AD",
+       "Alzheimer dementia",
+       "Alzheimer disease",
+       "Alzheimer's dementia",
+       "Alzheimer's disease",
+       "Alzheimers disease",
+       "presenile and senile dementia",
+       "AD - Alzheimer's disease",
+       "ALZHEIMER DIS",
+       "ALZHEIMERS DIS",
+       "Alzheimer Dementia, Presenile",
+       "Alzheimer Type Dementia",
+       "Alzheimer's",
+       "Alzheimer's disease (disorder)",
+       "Alzheimer's disease, NOS",
+       "Alzheimers",
+       "Alzheimers Dementia",
+       "DAT - Dementia Alzheimer's type",
+       "Dementia in Alzheimer's disease",
+       "Dementia in Alzheimer's disease (disorder)",
+       "Dementia in Alzheimer's disease, unspecified (disorder)",
+       "Dementia of the Alzheimer's type",
+       "Dementia, Alzheimer Type",
+       "Dementia, Presenile",
+       "Dementia, Presenile Alzheimer",
+       "Disease, Alzheimer",
+       "Disease, Alzheimer's",
+       "Presenile Alzheimer Dementia",
+       "[X]Dementia in Alzheimer's disease",
+       "[X]Dementia in Alzheimer's disease (disorder)",
+       "sporadic Alzheimer's disease"
+      ],
+      "relation": "hasExactSynonym"
+     },
+     {
+      "terms": [],
+      "relation": "hasRelatedSynonym"
+     },
+     {
+      "terms": [
+       "Alzheimer disease, familial"
+      ],
+      "relation": "hasNarrowSynonym"
+     },
+     {
+      "terms": [],
+      "relation": "hasBroadSynonym"
+     }
+    ],
+    "parents": [
+     {
+      "id": "MONDO_0001627",
+      "name": "dementia"
+     },
+     {
+      "id": "MONDO_0005574",
+      "name": "tauopathy"
+     }
+    ]
+   },
+   "target": {
+    "id": "ENSG00000142192",
+    "approvedSymbol": "APP",
+    "approvedName": "amyloid beta precursor protein",
+    "synonyms": [
+     {
+      "label": "Amyloid-beta precursor protein",
+      "source": "uniprot"
+     },
+     {
+      "label": "N-APP",
+      "source": "uniprot"
+     },
+     {
+      "label": "Soluble APP-alpha",
+      "source": "uniprot"
+     },
+     {
+      "label": "Soluble APP-beta",
+      "source": "uniprot"
+     },
+     {
+      "label": "C99",
+      "source": "uniprot"
+     },
+     {
+      "label": "Amyloid-beta protein 42",
+      "source": "uniprot"
+     },
+     {
+      "label": "Amyloid-beta protein 40",
+      "source": "uniprot"
+     },
+     {
+      "label": "C83",
+      "source": "uniprot"
+     },
+     {
+      "label": "P3(42)",
+      "source": "uniprot"
+     },
+     {
+      "label": "P3(40)",
+      "source": "uniprot"
+     },
+     {
+      "label": "C80",
+      "source": "uniprot"
+     },
+     {
+      "label": "Gamma-secretase C-terminal fragment 59",
+      "source": "uniprot"
+     },
+     {
+      "label": "Gamma-secretase C-terminal fragment 57",
+      "source": "uniprot"
+     },
+     {
+      "label": "Gamma-secretase C-terminal fragment 50",
+      "source": "uniprot"
+     },
+     {
+      "label": "C31",
+      "source": "uniprot"
+     },
+     {
+      "label": "APP",
+      "source": "uniprot"
+     },
+     {
+      "label": "CVAP",
+      "source": "uniprot"
+     },
+     {
+      "label": "PN-II",
+      "source": "uniprot"
+     },
+     {
+      "label": "S-APP-alpha",
+      "source": "uniprot"
+     },
+     {
+      "label": "S-APP-beta",
+      "source": "uniprot"
+     },
+     {
+      "label": "Beta-CTF",
+      "source": "uniprot"
+     },
+     {
+      "label": "Abeta42",
+      "source": "uniprot"
+     },
+     {
+      "label": "Abeta40",
+      "source": "uniprot"
+     },
+     {
+      "label": "Alpha-CTF",
+      "source": "uniprot"
+     },
+     {
+      "label": "Gamma-CTF(59)",
+      "source": "uniprot"
+     },
+     {
+      "label": "AICD-59",
+      "source": "uniprot"
+     },
+     {
+      "label": "AID(59)",
+      "source": "uniprot"
+     },
+     {
+      "label": "Gamma-CTF(57)",
+      "source": "uniprot"
+     },
+     {
+      "label": "AICD-57",
+      "source": "uniprot"
+     },
+     {
+      "label": "AID(57)",
+      "source": "uniprot"
+     },
+     {
+      "label": "Gamma-CTF(50)",
+      "source": "uniprot"
+     },
+     {
+      "label": "AICD-50",
+      "source": "uniprot"
+     },
+     {
+      "label": "AID(50)",
+      "source": "uniprot"
+     },
+     {
+      "label": "A4",
+      "source": "uniprot"
+     },
+     {
+      "label": "AD1",
+      "source": "uniprot"
+     },
+     {
+      "label": "alpha-sAPP",
+      "source": "HGNC"
+     },
+     {
+      "label": "ABPP",
+      "source": "uniprot"
+     },
+     {
+      "label": "APPI",
+      "source": "uniprot"
+     },
+     {
+      "label": "Alzheimer disease amyloid A4 protein homolog",
+      "source": "uniprot"
+     },
+     {
+      "label": "Alzheimer disease amyloid protein",
+      "source": "uniprot"
+     },
+     {
+      "label": "Amyloid precursor protein",
+      "source": "uniprot"
+     },
+     {
+      "label": "Amyloid-beta (A4) precursor protein",
+      "source": "uniprot"
+     },
+     {
+      "label": "Amyloid-beta A4 protein",
+      "source": "uniprot"
+     },
+     {
+      "label": "Cerebral vascular amyloid peptide",
+      "source": "uniprot"
+     },
+     {
+      "label": "PreA4",
+      "source": "uniprot"
+     },
+     {
+      "label": "Protease nexin-II",
+      "source": "uniprot"
+     },
+     {
+      "label": "Beta-secretase C-terminal fragment",
+      "source": "uniprot"
+     },
+     {
+      "label": "Beta-APP42",
+      "source": "uniprot"
+     },
+     {
+      "label": "Beta-APP40",
+      "source": "uniprot"
+     },
+     {
+      "label": "Alpha-secretase C-terminal fragment",
+      "source": "uniprot"
+     },
+     {
+      "label": "Amyloid intracellular domain 59",
+      "source": "uniprot"
+     },
+     {
+      "label": "Amyloid intracellular domain 57",
+      "source": "uniprot"
+     },
+     {
+      "label": "Amyloid intracellular domain 50",
+      "source": "uniprot"
+     },
+     {
+      "label": "peptidase nexin-II",
+      "source": "HGNC"
+     },
+     {
+      "label": "AAA",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "ABETA",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "ABPP",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "AD1",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "APPI",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "CTFgamma",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "CVAP",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "PN-II",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "PN2",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "alpha-sAPP",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "preA4",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "amyloid-beta precursor protein",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "alzheimer disease amyloid A4 protein homolog",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "alzheimer disease amyloid protein",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "amyloid beta (A4) precursor protein",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "amyloid beta A4 protein",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "amyloid precursor protein",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "beta-amyloid peptide",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "beta-amyloid peptide(1-40)",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "beta-amyloid peptide(1-42)",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "beta-amyloid precursor protein",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "cerebral vascular amyloid peptide",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "peptidase nexin-II",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "protease nexin-II",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "testicular tissue protein Li 2",
+      "source": "NCBI_entrez"
+     },
+     {
+      "label": "APP",
+      "source": "NCBI_entrez"
+     }
+    ]
+   },
+   "missingTarget": null,
+   "targetSearch": {
+    "total": 844,
+    "hits": [
+     {
+      "id": "ENSG00000142192",
+      "name": "APP",
+      "entity": "target"
+     },
+     {
+      "id": "ENSG00000157500",
+      "name": "APPL1",
+      "entity": "target"
+     },
+     {
+      "id": "ENSG00000062725",
+      "name": "APPBP2",
+      "entity": "target"
+     },
+     {
+      "id": "ENSG00000273492",
+      "name": "APP-DT",
+      "entity": "target"
+     },
+     {
+      "id": "ENSG00000259349",
+      "name": "APPBP2-DT",
+      "entity": "target"
+     },
+     {
+      "id": "ENSG00000136044",
+      "name": "APPL2",
+      "entity": "target"
+     },
+     {
+      "id": "ENSG00000157423",
+      "name": "HYDIN",
+      "entity": "target"
+     },
+     {
+      "id": "ENSG00000040275",
+      "name": "SPDL1",
+      "entity": "target"
+     },
+     {
+      "id": "ENSG00000230606",
+      "name": "APPAT",
+      "entity": "target"
+     },
+     {
+      "id": "ENSG00000137497",
+      "name": "NUMA1",
+      "entity": "target"
+     }
+    ]
+   }
+  }
+ }
+}

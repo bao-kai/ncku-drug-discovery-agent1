@@ -1,0 +1,38 @@
+{
+ "endpoint": "https://api.2612.platform.opentargets.org/graphql",
+ "requested_at": "2026-12-25T08:23:01.758004+00:00",
+ "elapsed_s": 0.359,
+ "request": {
+  "query": "query PinnedMeta { meta { name product apiVersion { year month revision } dataVersion { year month revision } dataNamespace } disease(efoId: \"MONDO_0004975\") { id name } }\n",
+  "variables": {}
+ },
+ "http_status": 200,
+ "response_headers": {
+  "Server": "nginx/1.31.11",
+  "Date": "Fri, 25 Dec 2026 08:23:02 GMT",
+  "Content-Type": "application/json"
+ },
+ "response": {
+  "data": {
+   "meta": {
+    "name": "Open Targets platform API 26.12.0",
+    "product": "PLATFORM",
+    "apiVersion": {
+     "year": "26",
+     "month": "12",
+     "revision": "0"
+    },
+    "dataVersion": {
+     "year": "26",
+     "month": "12",
+     "revision": ""
+    },
+    "dataNamespace": "platform2612"
+   },
+   "disease": {
+    "id": "MONDO_0004975",
+    "name": "Alzheimer disease"
+   }
+  }
+ }
+}

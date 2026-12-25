@@ -27,11 +27,15 @@ def reply(payload, status=200, next_url=None):
     return response
 
 
+# Open Targets responses name their data release; ot._graphql refuses any other (the pin is tested elsewhere).
+_OT_DATA={'meta':{'dataVersion':{'year':'26','month':'12','revision':''},'dataNamespace':'platform2612'},'value':1}
+
+
 def routes():
     publication={'id':'1','source':'MED','abstractText':'Original'}
     trial={'protocolSection':{'identificationModule':{'nctId':'NCT00000001'}}}
     return [
-        ('open_targets',lambda:ot._graphql('query { value }',{'v':1}),{'data':{'value':1}}),
+        ('open_targets',lambda:ot._graphql('query { value }',{'v':1}),{'data':_OT_DATA}),
         ('chembl',lambda:chembl._get('target.json',{'limit':20}),{'targets':[{'target_chembl_id':'CHEMBL1'}]}),
         ('clinical_search',lambda:ct.search_clinical_trials(term='PTK2'),{'totalCount':1,'studies':[trial]}),
         ('clinical_lookup',lambda:ct.get_clinical_trial('NCT00000001'),trial),
@@ -141,9 +145,9 @@ def test_open_targets_disables_only_lower_read_retry_and_has_two_wire_attempts(m
             assert isinstance(kwargs['retries'],ot._SourceRetry) and kwargs['retries'].total==2
             wire.append(kwargs)
             if len(wire)==1:raise ReadTimeoutError(self,kwargs['url'],'synthetic read')
-            return HTTPResponse(body=BytesIO(b'{"data":{"value":1}}'),status=200,
+            return HTTPResponse(body=BytesIO(json.dumps({'data':_OT_DATA}).encode()),status=200,
                 headers={'Content-Type':'application/json'},preload_content=False)
     monkeypatch.setattr(HTTPAdapter,'get_connection_with_tls_context',lambda *a,**k:Pool())
     # Real Requests POST/HTTPAdapter, only the urllib3 wire pool is mocked.
     with capture_http_attempts() as attempts:result=ot._graphql('query { value }',{})
-    assert result=={'value':1} and len(wire)==len(attempts)==2
+    assert result==_OT_DATA and len(wire)==len(attempts)==2

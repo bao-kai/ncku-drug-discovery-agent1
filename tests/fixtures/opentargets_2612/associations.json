@@ -1,0 +1,308 @@
+{
+ "endpoint": "https://api.platform.opentargets.org/graphql",
+ "requested_at": "2026-12-25T08:21:15.471091+00:00",
+ "elapsed_s": 0.719,
+ "request": {
+  "query": "query Assoc($efoId: String!, $ensemblId: String!, $pageSize: Int!, $pageIndex: Int = 0) {\n  meta { name product apiVersion { year month revision } dataVersion { year month revision } dataNamespace }\n  disease(efoId: $efoId) {\n    id name\n    p0: associatedTargets(page: {index: $pageIndex, size: $pageSize}) { count rows { target { id approvedSymbol approvedName } score datasourceScores { id score } } }\n    p1: associatedTargets(page: {index: 1, size: 3}) { count rows { target { id } score } }\n    both: associatedTargets(page: {index: 0, size: 6}) { count rows { target { id } score } }\n    pair: associatedTargets(Bs: [$ensemblId], page: {index: 0, size: 1}) { count rows { target { id approvedSymbol approvedName } score datasourceScores { id score } } }\n    pairDirectOnly: associatedTargets(Bs: [$ensemblId], indirectWeight: 0, page: {index: 0, size: 1}) { count rows { target { id } score } }\n    noPair: associatedTargets(Bs: [\"ENSG99999999999\"], page: {index: 0, size: 1}) { count rows { target { id } score } }\n  }\n}\n",
+  "variables": {
+   "efoId": "MONDO_0004975",
+   "ensemblId": "ENSG00000142192",
+   "pageSize": 3,
+   "pageIndex": 0
+  }
+ },
+ "http_status": 200,
+ "response_headers": {
+  "Server": "nginx/1.31.11",
+  "Date": "Fri, 25 Dec 2026 08:21:16 GMT",
+  "Content-Type": "application/json"
+ },
+ "response": {
+  "data": {
+   "meta": {
+    "name": "Open Targets platform API 26.12.0",
+    "product": "PLATFORM",
+    "apiVersion": {
+     "year": "26",
+     "month": "12",
+     "revision": "0"
+    },
+    "dataVersion": {
+     "year": "26",
+     "month": "12",
+     "revision": ""
+    },
+    "dataNamespace": "platform2612"
+   },
+   "disease": {
+    "id": "MONDO_0004975",
+    "name": "Alzheimer disease",
+    "pair": {
+     "count": 1,
+     "rows": [
+      {
+       "score": 0.8733785692133594,
+       "datasourceScores": [
+        {
+         "id": "clinical_precedence",
+         "score": 0.9803198938482651
+        },
+        {
+         "id": "uniprot_variants",
+         "score": 0.9580905829376051
+        },
+        {
+         "id": "eva",
+         "score": 0.9319847527587115
+        },
+        {
+         "id": "gwas_credible_sets",
+         "score": 0.7628942240568488
+        },
+        {
+         "id": "genomics_england",
+         "score": 0.6079271018540267
+        },
+        {
+         "id": "orphanet",
+         "score": 0.6079271018540267
+        },
+        {
+         "id": "uniprot_literature",
+         "score": 0.6079271018540267
+        },
+        {
+         "id": "reactome",
+         "score": 0.6079271018540267
+        },
+        {
+         "id": "europepmc",
+         "score": 0.9976718246269551
+        }
+       ],
+       "target": {
+        "id": "ENSG00000142192",
+        "approvedSymbol": "APP",
+        "approvedName": "amyloid beta precursor protein"
+       }
+      }
+     ]
+    },
+    "pairDirectOnly": {
+     "count": 1,
+     "rows": [
+      {
+       "score": 0.8129900767229128,
+       "target": {
+        "id": "ENSG00000142192"
+       }
+      }
+     ]
+    },
+    "noPair": {
+     "count": 0,
+     "rows": []
+    },
+    "p1": {
+     "count": 13499,
+     "rows": [
+      {
+       "score": 0.7653996598816791,
+       "target": {
+        "id": "ENSG00000130203"
+       }
+      },
+      {
+       "score": 0.7087899687967399,
+       "target": {
+        "id": "ENSG00000064687"
+       }
+      },
+      {
+       "score": 0.7003764418714311,
+       "target": {
+        "id": "ENSG00000176884"
+       }
+      }
+     ]
+    },
+    "p0": {
+     "count": 13499,
+     "rows": [
+      {
+       "score": 0.8733785692133594,
+       "datasourceScores": [
+        {
+         "id": "clinical_precedence",
+         "score": 0.9803198938482651
+        },
+        {
+         "id": "uniprot_variants",
+         "score": 0.9580905829376051
+        },
+        {
+         "id": "eva",
+         "score": 0.9319847527587115
+        },
+        {
+         "id": "gwas_credible_sets",
+         "score": 0.7628942240568488
+        },
+        {
+         "id": "orphanet",
+         "score": 0.6079271018540267
+        },
+        {
+         "id": "uniprot_literature",
+         "score": 0.6079271018540267
+        },
+        {
+         "id": "reactome",
+         "score": 0.6079271018540267
+        },
+        {
+         "id": "genomics_england",
+         "score": 0.6079271018540267
+        },
+        {
+         "id": "europepmc",
+         "score": 0.9976718246269551
+        }
+       ],
+       "target": {
+        "id": "ENSG00000142192",
+        "approvedSymbol": "APP",
+        "approvedName": "amyloid beta precursor protein"
+       }
+      },
+      {
+       "score": 0.8670724816520553,
+       "datasourceScores": [
+        {
+         "id": "uniprot_variants",
+         "score": 0.9953770024924484
+        },
+        {
+         "id": "genomics_england",
+         "score": 0.9580905829376051
+        },
+        {
+         "id": "eva",
+         "score": 0.9449730765360742
+        },
+        {
+         "id": "clinical_precedence",
+         "score": 0.6327056644787037
+        },
+        {
+         "id": "orphanet",
+         "score": 0.6079271018540267
+        },
+        {
+         "id": "uniprot_literature",
+         "score": 0.6079271018540267
+        },
+        {
+         "id": "europepmc",
+         "score": 0.9885425889038236
+        },
+        {
+         "id": "impc",
+         "score": 0.4717839640990507
+        },
+        {
+         "id": "expression_atlas",
+         "score": 0.049880659876130086
+        }
+       ],
+       "target": {
+        "id": "ENSG00000080815",
+        "approvedSymbol": "PSEN1",
+        "approvedName": "presenilin 1"
+       }
+      },
+      {
+       "score": 0.818329596905915,
+       "datasourceScores": [
+        {
+         "id": "uniprot_variants",
+         "score": 0.9471699962793788
+        },
+        {
+         "id": "eva",
+         "score": 0.8986655456392658
+        },
+        {
+         "id": "genomics_england",
+         "score": 0.8126803271312509
+        },
+        {
+         "id": "clinical_precedence",
+         "score": 0.6327056644787037
+        },
+        {
+         "id": "uniprot_literature",
+         "score": 0.6079271018540267
+        },
+        {
+         "id": "orphanet",
+         "score": 0.6079271018540267
+        },
+        {
+         "id": "europepmc",
+         "score": 0.7879158353325311
+        }
+       ],
+       "target": {
+        "id": "ENSG00000143801",
+        "approvedSymbol": "PSEN2",
+        "approvedName": "presenilin 2"
+       }
+      }
+     ]
+    },
+    "both": {
+     "count": 13499,
+     "rows": [
+      {
+       "score": 0.8733785692133594,
+       "target": {
+        "id": "ENSG00000142192"
+       }
+      },
+      {
+       "score": 0.8670724816520553,
+       "target": {
+        "id": "ENSG00000080815"
+       }
+      },
+      {
+       "score": 0.818329596905915,
+       "target": {
+        "id": "ENSG00000143801"
+       }
+      },
+      {
+       "score": 0.7653996598816791,
+       "target": {
+        "id": "ENSG00000130203"
+       }
+      },
+      {
+       "score": 0.7087899687967399,
+       "target": {
+        "id": "ENSG00000064687"
+       }
+      },
+      {
+       "score": 0.7003764418714311,
+       "target": {
+        "id": "ENSG00000176884"
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

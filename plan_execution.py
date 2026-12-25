@@ -70,7 +70,9 @@ class PlanExecutor:
                 'arguments': deepcopy(args), 'started_at': now(), 'status': 'running'}
         self.report['calls'].append(call)
         if source == 'open_targets':
-            call['source_url'] = ot.ENDPOINT
+            # Pinned per-release endpoint: the release and schema contract are part of the request. ot._graphql fails
+            # the call when the response's meta names another release, so a success carries exactly this release.
+            call.update(source_url=ot.ENDPOINT, data_release=ot.DATA_RELEASE, api_contract=ot.API_CONTRACT)
         elif source == 'chembl':
             call['source_url'] = requests.Request('GET', f'{chembl.CHEMBL_ENDPOINT}/{args["path"]}',
                                                   params=args['params']).prepare().url
@@ -431,8 +433,7 @@ class PlanExecutor:
                       'Rows are in the server\'s score-descending order; bounded = the first rows in that order.',
                       'Indirect rows belong to ontology descendants of the queried disease by the source contract; the '
                       'descendant set is not re-verified here and indirect rows are never counted as direct.',
-                      'Legacy Open Targets API at ' + ot.ENDPOINT + ' (' + ot.ENDPOINT_DATA_RELEASE + ' data; not the '
-                      '26.12 API, whose evidences contract differs).',
+                      'Open Targets ' + ot.DATA_RELEASE + ' data at ' + ot.ENDPOINT + '.',
                       'Fixed field selection pinned to ' + ot.PAIR_EVIDENCE_SCHEMA_RELEASE + '; unselected native fields '
                       'are absent from the raw response, not empty.',
                       'Target records are gene-level (Ensembl gene); they never satisfy an isoform or variant request.']}
@@ -586,9 +587,7 @@ class PlanExecutor:
             raise ValueError('Missing verified upstream targets')
         results = []
         for target in (targets if 'open_targets' in s.sources else []):
-            query = (ot.KNOWN_DRUGS_QUERY.replace('drugAndClinicalCandidates {', 'id drugAndClinicalCandidates {')
-                     if s.operation == 'retrieve_target_drugs' else
-                     'query($ensemblId:String!){target(ensemblId:$ensemblId){id tractability{label modality value}}}')
+            query = ot.KNOWN_DRUGS_QUERY if s.operation == 'retrieve_target_drugs' else ot.TRACTABILITY_QUERY
             raw, ref = self._graphql(s, query, {'ensemblId': target})
             record = raw.get('target')
             if not record or record['id'] != target:
@@ -812,8 +811,7 @@ class PlanExecutor:
     def _chembl_drugs(self, s, targets):
         mappings, accessions = [], set()
         for target in targets:
-            raw, ref = self._graphql(s,
-                'query($id:String!){target(ensemblId:$id){id proteinIds{id source}}}', {'id': target})
+            raw, ref = self._graphql(s, ot.PROTEIN_IDS_QUERY, {'id': target})
             record = raw.get('target')
             if not record or record['id'] != target:
                 raise ValueError('Protein mapping identity mismatch')

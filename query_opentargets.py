@@ -13,37 +13,55 @@ from urllib3.exceptions import ReadTimeoutError
 from source_http import request, record_failure
 
 
-# Legacy Open Targets API (platform-api, Scala), 26.09 data: every query here is written for its schema. Release
-# 26.12 (2026-12-03) moved the Platform to a new, not backwards-compatible API (platform-api-nextgen) at
-# https://api.platform.opentargets.org/graphql; e.g. evidences there takes page:{index,size}, no cursor, no
-# enableIndirect, and enum datasourceIds. This address keeps serving 26.09 data until 2027-01-31 (Open Targets
-# "Platform GraphQL API changes" migration notes) -> no 26.12 data; it stops working after that date.
-ENDPOINT = "https://api.platform.opentargets.org/api/v4/graphql"
-ENDPOINT_DATA_RELEASE = "26.09"
+# Open Targets Platform API (platform-api-nextgen, 26.12+) pinned to one data release: Open Targets serves each
+# release at its own address (migration notes "Platform GraphQL API changes", 2026-12-03, e.g.
+# https://api.2612.platform.opentargets.org/graphql); the unversioned https://api.platform.opentargets.org/graphql
+# follows the newest release. Every query selects META_SELECTION; _graphql refuses a response whose meta names
+# another release -> a release flip fails closed, never mixes. Release bump = one commit: ENDPOINT, DATA_RELEASE,
+# DATA_NAMESPACE, API_CONTRACT + tests/fixtures/opentargets_<release>/ (introspection snapshot every query is
+# validated against, tests/test_opentargets_schema.py).
+ENDPOINT = "https://api.2612.platform.opentargets.org/graphql"
+DATA_RELEASE = "26.12"  # meta.dataVersion as year.month[.revision]; a data revision is another release
+DATA_NAMESPACE = "platform2612"  # meta.dataNamespace
+API_CONTRACT = "opentargets/platform-api-nextgen v26.12.0"  # schema the queries are written for; recorded per call
 DEFAULT_TIMEOUT_SECONDS = 30
+META_SELECTION = "meta { name apiVersion { year month revision } dataVersion { year month revision } dataNamespace }"
+# Candidate pool per search: the legacy server default page (25). The 26.12 default is 10 -> explicit, or exact
+# name/alias uniqueness would be judged among fewer hits.
+SEARCH_PAGE_SIZE = 25
 
 SEARCH_QUERY = """
-query Search($queryString: String!, $entityNames: [String!]) {
-  search(queryString: $queryString, entityNames: $entityNames) {
+query Search($queryString: String!, $entityNames: [EntityType!]) {
+  %s
+  search(queryString: $queryString, entityNames: $entityNames, page: {index: 0, size: %d}) {
     hits { id name }
   }
 }
-"""
+""" % (META_SELECTION, SEARCH_PAGE_SIZE)
 
 DISEASE_IDENTITY_QUERY = """
 query DiseaseIdentity($efoId: String!) {
+  %s
   disease(efoId: $efoId) { id name }
 }
-"""
+""" % META_SELECTION
 
 TARGET_IDENTITY_QUERY = """
 query TargetIdentity($ensemblId: String!) {
+  %s
   target(ensemblId: $ensemblId) { id approvedSymbol approvedName }
 }
-"""
+""" % META_SELECTION
 
+TRACTABILITY_QUERY = "query($ensemblId:String!){%s target(ensemblId:$ensemblId){id tractability{label modality value}}}" % (
+    META_SELECTION)
+PROTEIN_IDS_QUERY = "query($id:String!){%s target(ensemblId:$id){id proteinIds{id source}}}" % META_SELECTION
+
+# Written for the legacy 26.09 schema (snake_case scores, index = row offset): invalid on ENDPOINT, where the call
+# fails visibly with a GraphQL error.
 BASELINE_EXPRESSION_QUERY = """
 query TargetBaselineExpression($ensemblId:String!, $rowOffset:Int!, $pageSize:Int!) {
+  %s
   target(ensemblId:$ensemblId) { id approvedSymbol
     baselineExpression(page:{index:$rowOffset,size:$pageSize}) { count rows {
       targetId targetFromSourceId datatypeId datasourceId unit
@@ -56,30 +74,34 @@ query TargetBaselineExpression($ensemblId:String!, $rowOffset:Int!, $pageSize:In
     } }
   }
 }
-"""
+""" % META_SELECTION
 
 DISEASE_ALIAS_QUERY = """
 query DiseaseIdentityAliases($efoId: String!) {
+  %s
   disease(efoId: $efoId) { id name synonyms { terms relation } }
 }
-"""
+""" % META_SELECTION
 
 TARGET_ALIAS_QUERY = """
 query TargetIdentityAliases($ensemblId: String!) {
+  %s
   target(ensemblId: $ensemblId) { id approvedSymbol approvedName synonyms { label source } }
 }
-"""
+""" % META_SELECTION
 
 DISEASE_SCOPE_QUERY = """
 query DiseaseIdentityScope($efoId: String!) {
+  %s
   disease(efoId: $efoId) {
     id name description parents { id name } ancestors synonyms { terms relation }
   }
 }
-"""
+""" % META_SELECTION
 
 DISEASE_TARGET_ASSOCIATION_QUERY = """
 query DiseaseAssociatedTargets($efoId: String!, $pageSize: Int!, $pageIndex: Int = 0) {
+  %s
   disease(efoId: $efoId) {
     id
     name
@@ -93,10 +115,11 @@ query DiseaseAssociatedTargets($efoId: String!, $pageSize: Int!, $pageIndex: Int
     }
   }
 }
-"""
+""" % META_SELECTION
 
 DISEASE_TARGET_PAIR_QUERY = """
 query DiseaseTargetPair($efoId: String!, $ensemblId: String!) {
+  %s
   disease(efoId: $efoId) {
     id
     name
@@ -110,11 +133,13 @@ query DiseaseTargetPair($efoId: String!, $ensemblId: String!) {
     }
   }
 }
-"""
+""" % META_SELECTION
 
 KNOWN_DRUGS_QUERY = """
 query KnownDrugs($ensemblId: String!) {
+  %s
   target(ensemblId: $ensemblId) {
+    id
     drugAndClinicalCandidates {
       count
       rows {
@@ -128,9 +153,10 @@ query KnownDrugs($ensemblId: String!) {
     }
   }
 }
-"""
+""" % META_SELECTION
 
-# disease.evidences for one verified pair, on ENDPOINT (legacy 26.09 schema; not the 26.12 API). Arguments and every
+# disease.evidences for one verified pair, written for the legacy 26.09 schema: invalid on ENDPOINT (enableIndirect,
+# size, cursor, pubMedCentralIds, warningMessage gone; enum datasourceIds), where the call fails visibly. Arguments and every
 # selected field checked against the public platform-api source at PAIR_EVIDENCE_SCHEMA_RELEASE
 # (app/models/gql/Objects.scala `evidences`, `evidenceImp`; app/models/gql/Arguments.scala;
 # app/models/entities/Evidences.scala); v26.9.1, the last 26.09 build, changes no evidence argument or field:
@@ -160,6 +186,7 @@ PAIR_EVIDENCE_ROW_FIELDS = (
 PAIR_EVIDENCE_QUERY = """
 query DiseaseTargetPairEvidence($efoId: String!, $ensemblId: String!, $enableIndirect: Boolean!,
                                 $datasourceIds: [String!], $size: Int!, $cursor: String) {
+  %s
   disease(efoId: $efoId) {
     id
     name
@@ -171,10 +198,11 @@ query DiseaseTargetPairEvidence($efoId: String!, $ensemblId: String!, $enableInd
     }
   }
 }
-""" % PAIR_EVIDENCE_ROW_FIELDS
+""" % (META_SELECTION, PAIR_EVIDENCE_ROW_FIELDS)
 
 TYPE_INTROSPECTION_QUERY = """
 query TypeFields($typeName: String!) {
+  %s
   __type(name: $typeName) {
     kind
     name
@@ -188,7 +216,7 @@ query TypeFields($typeName: String!) {
     }
   }
 }
-"""
+""" % META_SELECTION
 
 
 class OpenTargetsError(RuntimeError):
@@ -242,6 +270,8 @@ def _graphql(query: str, variables: dict[str, Any]) -> dict[str, Any]:
                 "Open Targets returned a non-JSON response "
                 f"(HTTP {response.status_code}): {response.text[:500]}"
             )
+        data = payload.get("data") or {}
+        _check_release(data.get("meta"))
     except OpenTargetsError as exc:
         record_failure(attempts, exc)
         raise
@@ -254,7 +284,25 @@ def _graphql(query: str, variables: dict[str, Any]) -> dict[str, Any]:
     except (requests.RequestException, ValueError) as exc:
         record_failure(attempts, exc)
         raise OpenTargetsError(f"Open Targets request failed: {exc}") from exc
-    return payload.get("data") or {}
+    return data
+
+
+def meta_release(meta: Any) -> tuple[str | None, str | None]:
+    """(dataVersion as year.month[.revision], dataNamespace) of a response's `meta`; None where absent."""
+    meta = meta if isinstance(meta, dict) else {}
+    version = meta.get("dataVersion") if isinstance(meta.get("dataVersion"), dict) else {}
+    parts = [str(version[k]) for k in ("year", "month", "revision") if version.get(k) not in (None, "")]
+    namespace = meta.get("dataNamespace")
+    return (".".join(parts) or None), (namespace if isinstance(namespace, str) else None)
+
+
+def _check_release(meta: Any) -> None:
+    # Missing meta counts as a mismatch: a response that does not name its release is never taken as the pinned one.
+    release, namespace = meta_release(meta)
+    if (release, namespace) != (DATA_RELEASE, DATA_NAMESPACE):
+        raise OpenTargetsError(
+            f"Open Targets data release mismatch at {ENDPOINT}: response meta names release {release} namespace "
+            f"{namespace}, pinned release {DATA_RELEASE} namespace {DATA_NAMESPACE}. No mixing: bump the pin explicitly.")
 
 
 def _named_type(type_ref: dict[str, Any] | None) -> tuple[str | None, str | None]:
@@ -340,6 +388,7 @@ def get_datasource_evidence_records(
       $datasourceIds: [String!]!,
       $size: Int!
     ) {{
+      {META_SELECTION}
       disease(efoId: $efoId) {{
         evidences(
           ensemblIds: [$ensemblId],

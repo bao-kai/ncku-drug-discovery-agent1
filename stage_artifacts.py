@@ -178,6 +178,10 @@ class ExecutionCall(_Envelope):
     finished_at: str | None = None
     raw_response: Any = None
     source_url: str | None = None
+    # Open Targets calls since the 26.12 pin: data release the call required (pinned endpoint + response meta check)
+    # and the query schema contract. Absent on earlier calls = not recorded, never inferred from source_url.
+    data_release: str | None = None
+    api_contract: str | None = None
     error: str | None = None
     http_attempts: list[Any] | None = None
     http_request_attempt_count: int | None = None

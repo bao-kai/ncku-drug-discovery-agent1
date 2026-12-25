@@ -7,8 +7,10 @@ fields, enum values, defined/unused variables, leaf vs object selections. No fra
 """
 from __future__ import annotations
 
+import ast
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -24,14 +26,6 @@ def _probe(name):
 
 _SCHEMA = _probe('introspection')['response']['data']['__schema']
 _TYPES = {t['name']: t for t in _SCHEMA['types']}
-# Introspection meta-fields are implicit (not listed on Query); only `__type` is used here.
-_META_FIELDS = {'__type': {'name': '__type', 'args': [{'name': 'name', 'defaultValue': None, 'type': {
-    'kind': 'NON_NULL', 'name': None, 'ofType': {'kind': 'SCALAR', 'name': 'String', 'ofType': None}}}],
-    'type': {'kind': 'OBJECT', 'name': '__Type', 'ofType': None}}}
-
-# Query constants still written for the legacy 26.09 schema, with their exact errors on 26.12. An entry is removed by
-# the change that ports the query; a new or changed error fails here.
-LEGACY_SHAPED = {}
 
 
 def test_evidence_datasources_are_the_release_enum_in_snapshot_order():
@@ -264,8 +258,6 @@ def validate(query):
         for name, args, children in fields:
             where = f'{path}.{name}'
             field = next((f for f in parent.get('fields') or [] if f['name'] == name), None)
-            if field is None and type_name == _SCHEMA['queryType']['name']:
-                field = _META_FIELDS.get(name)
             if field is None:
                 errors.append(f'{where}: unknown field on {type_name}')
                 continue
@@ -312,12 +304,45 @@ def test_every_query_constant_is_collected():
     assert {'SEARCH_QUERY', 'DISEASE_IDENTITY_QUERY', 'TARGET_IDENTITY_QUERY', 'DISEASE_ALIAS_QUERY',
             'TARGET_ALIAS_QUERY', 'DISEASE_SCOPE_QUERY', 'DISEASE_TARGET_ASSOCIATION_QUERY',
             'DISEASE_TARGET_PAIR_QUERY', 'KNOWN_DRUGS_QUERY', 'TRACTABILITY_QUERY', 'PROTEIN_IDS_QUERY',
-            'BASELINE_EXPRESSION_QUERY', 'PAIR_EVIDENCE_QUERY', 'TYPE_INTROSPECTION_QUERY'} <= set(QUERIES)
+            'BASELINE_EXPRESSION_QUERY', 'PAIR_EVIDENCE_QUERY'} <= set(QUERIES)
+
+
+# GraphQL operation text = a line opening with `query`/`mutation`, a name or `(`, then `{` (validated constants only).
+_OPERATION = re.compile(r'^\s*(?:query|mutation)\b\s*\w*\s*[({]', re.M)
+
+
+def _operation_strings(path):
+    """(line, enclosing module-level assignment target or None) of every string constant in `path` holding GraphQL
+    operation text; f-string parts included."""
+    tree = ast.parse(path.read_text(encoding='utf-8'))
+    owner = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            for child in ast.walk(node.value):
+                owner[id(child)] = node.targets[0].id
+    return [(node.lineno, owner.get(id(node))) for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and _OPERATION.search(node.value)]
+
+
+def test_no_open_targets_query_is_built_outside_the_validated_constants():
+    # Validation above covers module-level *_QUERY constants of query_opentargets only: any other operation text in
+    # product code (f-string, inline literal, string surgery source) would reach the source unvalidated.
+    root = Path(__file__).resolve().parents[1]
+    tracked = subprocess.run(['git', 'ls-files', '*.py'], cwd=root, capture_output=True, text=True, check=True)
+    found = {}
+    for name in tracked.stdout.split():
+        if name.startswith('tests/'):
+            continue
+        for line, owner in _operation_strings(root / name):
+            if not (name == 'query_opentargets.py' and owner in QUERIES):
+                found.setdefault(name, []).append((line, owner))
+    assert found == {}
+    assert {owner for _, owner in _operation_strings(root / 'query_opentargets.py')} == set(QUERIES)
 
 
 @pytest.mark.parametrize('name', sorted(QUERIES))
 def test_query_constant_is_valid_on_the_pinned_release(name):
-    assert validate(QUERIES[name]) == LEGACY_SHAPED.get(name, set())
+    assert validate(QUERIES[name]) == set()
 
 
 @pytest.mark.parametrize('name', sorted(QUERIES))
@@ -471,43 +496,65 @@ def test_release_mismatch_or_unnamed_release_fails_closed(monkeypatch, payload):
         ot._graphql(ot.DISEASE_IDENTITY_QUERY, {'efoId': 'MONDO_0004975'})
 
 
-def test_legacy_chat_drug_tool_fails_closed_on_a_longer_collection(monkeypatch):
-    # Probe 10: count 15 with the 26.12 default page of 10 rows; the tool never answers from the truncated list.
-    payload = _probe('drugs')['response']
+def test_legacy_chat_drug_tool_fails_closed_on_a_short_page(monkeypatch):
+    # Probe 10 as recorded: count 15 but 10 rows (served at the 26.12 default page of 10) -> never answered from the
+    # truncated list. Row ids added (synthetic): the probe selected none.
+    payload = json.loads(json.dumps(_probe('drugs')['response']))
+    for i, row in enumerate(payload['data']['target']['drugAndClinicalCandidates']['rows']):
+        row['id'] = f'row-{i}'
     sent = []
     _serve(monkeypatch, payload, sent)
-    with pytest.raises(ot.OpenTargetsError, match='native count 15 exceeds the 10 rows'):
+    with pytest.raises(ot.OpenTargetsError, match='drugAndClinicalCandidates short page before the native count'):
         ot.get_known_drugs_associated_with_target('ENSG00000133703', 'MONDO_0005233')
     assert sent[0][1]['variables'] == {'ensemblId': 'ENSG00000133703', 'pageIndex': 0, 'pageSize': 500}
 
 
-def _drug_page(edit):
-    """Probe 10's 10 rows as one whole collection (count 10, row ids added: the probe selected none), then `edit`."""
-    payload = json.loads(json.dumps(_probe('drugs')['response']))
-    collection = payload['data']['target']['drugAndClinicalCandidates']
-    collection['count'] = 10
-    for i, row in enumerate(collection['rows']):
-        row['id'] = f'row-{i}'
-    edit(payload['data']['target'], collection)
-    return payload
+def _serve_drug_pages(monkeypatch, edit=None, sent=None):
+    """Probe 10's 10 rows as one whole collection (synthetic: count 10, row ids added -- the probe selected none),
+    served page by page (rows[index*size:(index+1)*size]); `edit(page_index, target, collection)` alters a page."""
+    recorded = _probe('drugs')['response']
+
+    def request(method, verb, url, audit=None, **kwargs):
+        variables = kwargs['json']['variables']
+        if sent is not None:
+            sent.append(variables)
+        payload = json.loads(json.dumps(recorded))
+        target = payload['data']['target']
+        collection = target['drugAndClinicalCandidates']
+        for i, row in enumerate(collection['rows']):
+            row['id'] = f'row-{i}'
+        index, size = variables['pageIndex'], variables['pageSize']
+        collection.update(count=10, rows=collection['rows'][index * size:(index + 1) * size])
+        if edit:
+            edit(index, target, collection)
+        return _Response(payload)
+    monkeypatch.setattr(ot, 'request', request)
 
 
-def test_legacy_chat_drug_tool_answers_a_consistent_whole_page(monkeypatch):
-    _serve(monkeypatch, _drug_page(lambda target, collection: None))
+def test_legacy_chat_drug_tool_pages_to_the_native_count(monkeypatch):
+    monkeypatch.setattr(ot, 'LEGACY_TOOL_PAGE_SIZE', 4)
+    sent = []
+    _serve_drug_pages(monkeypatch, sent=sent)
     rows = ot.get_known_drugs_associated_with_target('ENSG00000133703', 'MONDO_0005233')
+    assert [(v['pageIndex'], v['pageSize']) for v in sent] == [(0, 4), (1, 4), (2, 4)]
     assert len(rows) == 10 and {r['drug_name'] for r in rows} >= {'SOTORASIB', 'ADAGRASIB'}
 
 
 @pytest.mark.parametrize('edit, error', [
-    (lambda target, collection: target.update(id='ENSG_OTHER'), "target identity mismatch ('ENSG_OTHER')"),
-    (lambda target, collection: collection.update(count=9), '10 rows exceed the native count 9'),
-    (lambda target, collection: collection['rows'][3].update(id='row-0'), 'repeated row id'),
-    (lambda target, collection: collection['rows'][3].pop('id'), 'row without native id'),
-    (lambda target, collection: collection.update(count='10'), 'invalid page'),
-    (lambda target, collection: target.pop('drugAndClinicalCandidates'), 'invalid page'),
+    (lambda i, target, collection: target.update(id='ENSG_OTHER'), "target identity mismatch ('ENSG_OTHER')"),
+    (lambda i, target, collection: collection.update(count=3), 'drugAndClinicalCandidates rows exceed the native count'),
+    (lambda i, target, collection: i == 1 and collection.update(count=11),
+     'drugAndClinicalCandidates count changed during pagination: 10 -> 11'),
+    (lambda i, target, collection: i == 1 and collection['rows'][0].update(id='row-0'), 'Repeated row row-0'),
+    (lambda i, target, collection: collection['rows'][3].pop('id'), 'row without native id'),
+    (lambda i, target, collection: collection.update(count='10'), 'Invalid drugAndClinicalCandidates page'),
+    (lambda i, target, collection: target.pop('drugAndClinicalCandidates'), 'Invalid drugAndClinicalCandidates page'),
+    (lambda i, target, collection: i == 2 and collection.update(rows=[]),
+     'drugAndClinicalCandidates page returned no rows before the native count'),
 ])
 def test_legacy_chat_drug_tool_rejects_an_inconsistent_page(monkeypatch, edit, error):
-    # Same page checks as the executor pager; before, only count > rows was checked.
-    _serve(monkeypatch, _drug_page(edit))
+    # Shared page checks (query_opentargets.check_page, check_page_rows) + row identity of the legacy pager.
+    monkeypatch.setattr(ot, 'LEGACY_TOOL_PAGE_SIZE', 4)
+    _serve_drug_pages(monkeypatch, edit)
     with pytest.raises(ot.OpenTargetsError, match=re.escape(error)):
         ot.get_known_drugs_associated_with_target('ENSG00000133703', 'MONDO_0005233')

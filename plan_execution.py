@@ -407,18 +407,9 @@ class PlanExecutor:
             collection['source_ref'] = collection['source_ref'] or ref
             page_record = {'call_id': ref, 'page_index': index, 'rows_used': 0, **({'row_offsets': []} if select else {})}
             collection['pages'].append(page_record)
-            data = native(raw)
-            count, page = (data or {}).get('count'), (data or {}).get('rows')
-            if (isinstance(count, bool) or not isinstance(count, int) or count < 0 or not isinstance(page, list)
-                    or len(page) > size or not all(isinstance(row, dict) for row in page)):
-                raise PaginationError(f'Invalid {name} page')
-            if collection['total_count'] is not None and collection['total_count'] != count:
-                raise PaginationError(f'{name} count changed during pagination: {collection["total_count"]} -> {count}')
+            count, page = ot.check_page(name, native(raw), size, collection['total_count'], PaginationError)
             collection['total_count'] = count
-            if fetched + len(page) > count:
-                raise PaginationError(f'{name} rows exceed the native count')
-            if not page and fetched < count:
-                raise PaginationError(f'{name} page returned no rows before the native count')
+            ot.check_page_rows(name, count, page, fetched, PaginationError)
             for offset, row in enumerate(page):
                 key = row_id(row)
                 if key in seen:

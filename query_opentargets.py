@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from functools import lru_cache
+import re
 from typing import Any
 
 import requests
@@ -147,7 +147,6 @@ query DiseaseTargetPair($efoId: String!, $ensemblId: String!) {
 # deterministic. Completeness does not depend on it: unique row `id`s + native count (pager) -> a tie reshuffled across
 # a page boundary fails closed as a repeated row, never a silently missing one. Sort-key fields are selected so
 # PlanExecutor._drug_pages records the ties (`sort_ties`).
-LEGACY_TOOL_DRUG_PAGE_SIZE = 500  # page size the 26.12 complexity limit was probed with for this field (probe 12)
 KNOWN_DRUGS_SORT = ("[{key: MAX_CLINICAL_STAGE, direction: DESCENDING}, {key: CLINICAL_REPORT_COUNT, "
                     "direction: DESCENDING}, {key: DRUG_NAME, direction: ASCENDING}]")
 KNOWN_DRUGS_QUERY = """
@@ -219,24 +218,9 @@ query DiseaseTargetPairEvidence($efoId: String!, $ensemblId: String!, $datasourc
   }
 }
 """ % (META_SELECTION, PAIR_EVIDENCE_ROW_FIELDS)
-
-TYPE_INTROSPECTION_QUERY = """
-query TypeFields($typeName: String!) {
-  %s
-  __type(name: $typeName) {
-    kind
-    name
-    fields {
-      name
-      args { name }
-      type {
-        kind name
-        ofType { kind name ofType { kind name ofType { kind name } } }
-      }
-    }
-  }
-}
-""" % META_SELECTION
+# Page size of the legacy tool pager (_page_rows): the size the 26.12 complexity limit was probed with for
+# drugAndClinicalCandidates and for full-row evidences (probes 11, 12).
+LEGACY_TOOL_PAGE_SIZE = 500
 
 
 class OpenTargetsError(RuntimeError):
@@ -333,59 +317,68 @@ def _check_release(meta: Any) -> None:
             f"(release {DATA_RELEASE}). No mixing: bump the pin explicitly.")
 
 
-def _named_type(type_ref: dict[str, Any] | None) -> tuple[str | None, str | None]:
-    """Unwrap GraphQL NON_NULL/LIST wrappers and return the named kind/type."""
-    current = type_ref or {}
-    while current.get("ofType"):
-        current = current["ofType"]
-    return current.get("kind"), current.get("name")
+# Page checks of every 26.12 page-number page, one home for both pagers (plan_execution.PlanExecutor._page_native,
+# _page_rows); `error` = the caller's exception. Two steps: the executor records the page's count between them.
+def check_page(name: str, data: Any, size: int, total: int | None,
+               error: type[Exception] = OpenTargetsError) -> tuple[int, list[dict[str, Any]]]:
+    """Page shape + count stability -> (native count, rows): invalid count/rows or page larger than `size`, count
+    changed since the previous page (`total`) -> `error`."""
+    count, page = (data or {}).get('count'), (data or {}).get('rows')
+    if (isinstance(count, bool) or not isinstance(count, int) or count < 0 or not isinstance(page, list)
+            or len(page) > size or not all(isinstance(row, dict) for row in page)):
+        raise error(f'Invalid {name} page')
+    if total is not None and total != count:
+        raise error(f'{name} count changed during pagination: {total} -> {count}')
+    return count, page
 
 
-@lru_cache(maxsize=64)
-def _introspect_type(type_name: str) -> dict[str, Any]:
-    return _graphql(TYPE_INTROSPECTION_QUERY, {"typeName": type_name}).get("__type") or {}
+def check_page_rows(name: str, count: int, page: list, fetched: int, error: type[Exception] = OpenTargetsError) -> None:
+    """Page rows vs the native count (`fetched` = rows of earlier pages): rows past the count, empty page before the
+    count -> `error`."""
+    if fetched + len(page) > count:
+        raise error(f'{name} rows exceed the native count')
+    if not page and fetched < count:
+        raise error(f'{name} page returned no rows before the native count')
 
 
-def _selection_for_type(
-    type_name: str,
-    *,
-    depth: int = 2,
-    visited: frozenset[str] = frozenset(),
-) -> list[str]:
-    """Build a schema-aware selection of all fields that require no arguments.
+def _page_rows(query: str, variables: dict[str, Any], name: str, native, row_id,
+               limit: int | None = None) -> tuple[int, list[dict[str, Any]]]:
+    """Legacy tool pager: rows of one native collection to `limit` rows (None = the native count) -> (count, rows).
 
-    Scalar/enum fields are retained at every level. Nested objects are expanded
-    to a bounded depth so current API fields are collected without hard-coding a
-    release-specific evidence schema or following recursive entity links forever.
-    """
-    if type_name in visited:
-        return []
-    type_info = _introspect_type(type_name)
-    selections: list[str] = []
-    for field in type_info.get("fields") or []:
-        if field.get("args"):
-            continue
-        kind, child_name = _named_type(field.get("type"))
-        name = field.get("name")
-        if not name or not child_name:
-            continue
-        if kind in {"SCALAR", "ENUM"}:
-            selections.append(name)
-        elif kind == "OBJECT" and depth > 0:
-            children = _selection_for_type(
-                child_name,
-                depth=depth - 1,
-                visited=visited | {type_name},
-            )
-            if children:
-                selections.append(f"{name} {{ {' '.join(children)} }}")
-        # Interfaces and unions require type-specific fragments. They are listed
-        # in evidence_fields as unavailable rather than guessed here.
-    return selections
+    `native(data)` checks the requested entity and returns the page's `{count, rows}`; `row_id(row)` = checked native
+    row identity. Every fetched page is checked whole (check_page + repeated identity), also the rows of the last
+    page past `limit`, which are not returned. A short page before the count fails closed (never a silent truncation).
+    The executor's own pager records calls and collections; this one returns rows only (no run ledger)."""
+    size = min(limit, LEGACY_TOOL_PAGE_SIZE) if limit is not None else LEGACY_TOOL_PAGE_SIZE
+    rows, seen, total, fetched, index = [], set(), None, 0, 0
+    while True:
+        data = native(_graphql(query, {**variables, 'pageIndex': index, 'pageSize': size}))
+        total, page = check_page(name, data, size, total)
+        check_page_rows(name, total, page, fetched)
+        for row in page:
+            key = row_id(row)
+            if key in seen:
+                raise OpenTargetsError(f'Repeated row {key} across {name} pages')
+            seen.add(key)
+        rows.extend(page[:len(page) if limit is None else max(limit - len(rows), 0)])
+        fetched, index = fetched + len(page), index + 1
+        if fetched == total or (limit is not None and len(rows) >= limit):
+            return total, rows
+        if len(page) < size:
+            raise OpenTargetsError(f'{name} short page before the native count')
 
 
-def _flatten_selection_names(selections: list[str]) -> list[str]:
-    return [selection.split(" ", 1)[0] for selection in selections]
+def _top_level_fields(selection: str) -> list[str]:
+    """Field names at the top level of a GraphQL selection (nested selections skipped)."""
+    depth, names = 0, []
+    for token in re.findall(r'[{}]|[A-Za-z_]\w*', selection):
+        if token == '{':
+            depth += 1
+        elif token == '}':
+            depth -= 1
+        elif depth == 0:
+            names.append(token)
+    return names
 
 
 def get_datasource_evidence_records(
@@ -395,67 +388,37 @@ def get_datasource_evidence_records(
     *,
     max_records: int = 500,
 ) -> dict[str, Any]:
-    """Return raw underlying evidence for one datasource and pair.
+    """Raw disease.evidences rows of one datasource and pair, first `max_records` in source order (legacy agent1/chat).
 
-    The evidence field selection is generated from the live Open Targets
-    GraphQL schema. This preserves release-specific fields, including new
-    clinical report attributes, instead of asking an LLM to reconstruct them.
+    PAIR_EVIDENCE_QUERY (fixed selection, one datasource per request) on the legacy pager (_page_rows). Scope = the
+    disease plus its ontology descendants on 26.12, as on 26.09 where the legacy call omitted `enableIndirect` (legacy
+    default true): `total_evidence_count` counts that scope, a row's `disease.id` names its own disease. Unknown
+    datasource -> ValueError before any call; contradicting pages or rows -> OpenTargetsError; a source size failure
+    propagates as OpenTargetsQuerySizeError (no narrower retry).
     """
     if max_records < 1:
         raise ValueError("max_records must be at least 1")
-    nested_selections = _selection_for_type("Evidence", depth=2)
-    scalar_selections = _selection_for_type("Evidence", depth=0)
-    if not scalar_selections:
-        raise OpenTargetsError("Open Targets Evidence schema has no queryable fields.")
+    if datasource_id not in EVIDENCE_DATASOURCES:
+        raise ValueError(f"Unknown Open Targets {DATA_RELEASE} datasource {datasource_id!r}")
 
-    def query_rows(selections: list[str]) -> dict[str, Any]:
-        query = f"""
-    query DatasourceEvidence(
-      $efoId: String!,
-      $ensemblId: String!,
-      $datasourceIds: [String!]!,
-      $size: Int!
-    ) {{
-      {META_SELECTION}
-      disease(efoId: $efoId) {{
-        evidences(
-          ensemblIds: [$ensemblId],
-          datasourceIds: $datasourceIds,
-          size: $size
-        ) {{
-          count
-          rows {{ {' '.join(selections)} }}
-        }}
-      }}
-    }}
-    """
-        return _graphql(
-            query,
-            {
-                "efoId": efo_id,
-                "ensemblId": ensembl_id,
-                "datasourceIds": [datasource_id],
-                "size": max_records,
-            },
-        )
+    def native(data: dict[str, Any]) -> Any:
+        record = data.get("disease")
+        if not record or record.get("id") != efo_id:
+            raise OpenTargetsError(f"evidences: disease identity mismatch ({(record or {}).get('id')!r})")
+        return record.get("evidences")
 
-    warnings: list[str] = []
-    selections = nested_selections or scalar_selections
-    try:
-        data = query_rows(selections)
-    except OpenTargetsError as nested_error:
-        if selections == scalar_selections:
-            raise
-        warnings.append(
-            "The API rejected the expanded nested evidence selection; Agent 1 "
-            "retried with every top-level scalar/enum field. Original error: "
-            f"{nested_error}"
-        )
-        selections = scalar_selections
-        data = query_rows(selections)
-    evidences = ((data.get("disease") or {}).get("evidences") or {})
-    records = evidences.get("rows") or []
-    total = int(evidences.get("count") or 0)
+    def row_id(row: dict[str, Any]) -> str:
+        if (row.get("target") or {}).get("id") != ensembl_id:
+            raise OpenTargetsError("evidences: row target identity mismatch")
+        if row.get("datasourceId") != datasource_id:
+            raise OpenTargetsError(f"evidences: row datasource {row.get('datasourceId')!r} outside {datasource_id!r}")
+        if not isinstance(row.get("id"), str) or not row["id"]:
+            raise OpenTargetsError("evidences: row without native id")
+        return row["id"]
+
+    total, records = _page_rows(
+        PAIR_EVIDENCE_QUERY, {"efoId": efo_id, "ensemblId": ensembl_id, "datasourceIds": [datasource_id]},
+        "evidences", native, row_id, max_records)
     fetched_bytes = len(
         json.dumps(records, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     )
@@ -468,8 +431,8 @@ def get_datasource_evidence_records(
         "fetched_evidence_count": len(records),
         "truncated": len(records) < total,
         "estimated_complete_size_bytes": estimated,
-        "evidence_fields": _flatten_selection_names(selections),
-        "collection_warnings": warnings,
+        "evidence_fields": _top_level_fields(PAIR_EVIDENCE_ROW_FIELDS),
+        "collection_warnings": [],
         "records": records,
     }
 
@@ -727,6 +690,10 @@ def get_disease_target_evidence(
         )
         clinical["aggregated_score"] = clinical_score
         datasource_evidence.append(clinical)
+        limitations.append(
+            f"Clinical precedence evidence rows (Open Targets {DATA_RELEASE} disease.evidences) cover the queried "
+            "disease and its ontology descendants; total_evidence_count counts that scope and each row's disease.id "
+            "names its own disease.")
         if clinical["truncated"]:
             limitations.append(
                 "Clinical precedence evidence was truncated at "
@@ -754,30 +721,20 @@ def get_disease_target_evidence(
 def get_known_drugs_associated_with_target(
     ensembl_id: str, efo_id: str
 ) -> list[dict[str, Any]]:
-    # Legacy chat path (migration decision D3 pending): one page of LEGACY_TOOL_DRUG_PAGE_SIZE; a longer collection
-    # fails closed instead of answering from a truncated list (the 26.12 default page is 10).
-    # Same page checks as the executor pager (plan_execution.PlanExecutor._page_native), one page = whole collection.
-    data = _graphql(KNOWN_DRUGS_QUERY, {"ensemblId": ensembl_id, "pageIndex": 0, "pageSize": LEGACY_TOOL_DRUG_PAGE_SIZE})
-    target = data.get("target") or {}
-    collection = target.get("drugAndClinicalCandidates")
-    count, rows = (collection or {}).get("count"), (collection or {}).get("rows")
-    where = f"drugAndClinicalCandidates for {ensembl_id}"
-    if target.get("id") != ensembl_id:
-        raise OpenTargetsError(f"{where}: target identity mismatch ({target.get('id')!r})")
-    if (isinstance(count, bool) or not isinstance(count, int) or count < 0 or not isinstance(rows, list)
-            or len(rows) > LEGACY_TOOL_DRUG_PAGE_SIZE or not all(isinstance(row, dict) for row in rows)):
-        raise OpenTargetsError(f"{where}: invalid page")
-    if count > len(rows):
-        raise OpenTargetsError(
-            f"{where}: native count {count} exceeds the {len(rows)} rows of one page; not answered from a "
-            "truncated list.")
-    if count < len(rows):
-        raise OpenTargetsError(f"{where}: {len(rows)} rows exceed the native count {count}")
-    ids = [row.get("id") for row in rows]
-    if not all(isinstance(i, str) and i for i in ids):
-        raise OpenTargetsError(f"{where}: row without native id")
-    if len(set(ids)) != len(ids):
-        raise OpenTargetsError(f"{where}: repeated row id")
+    """Known drugs of one target (legacy chat tool): the whole drugAndClinicalCandidates collection, paged to the
+    native count by the legacy pager (_page_rows; the 26.12 default page of 10 would truncate silently)."""
+    def native(data: dict[str, Any]) -> Any:
+        target = data.get("target") or {}
+        if target.get("id") != ensembl_id:
+            raise OpenTargetsError(f"drugAndClinicalCandidates: target identity mismatch ({target.get('id')!r})")
+        return target.get("drugAndClinicalCandidates")
+
+    def row_id(row: dict[str, Any]) -> str:
+        if not isinstance(row.get("id"), str) or not row["id"]:
+            raise OpenTargetsError("drugAndClinicalCandidates: row without native id")
+        return row["id"]
+
+    _, rows = _page_rows(KNOWN_DRUGS_QUERY, {"ensemblId": ensembl_id}, "drugAndClinicalCandidates", native, row_id)
 
     def format_row(row: dict[str, Any], matched: bool) -> dict[str, Any]:
         drug = row["drug"]

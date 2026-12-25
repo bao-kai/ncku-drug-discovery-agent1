@@ -69,6 +69,20 @@ def save(path, obj, encoding='utf-8'):
     write_text(path, json.dumps(obj, ensure_ascii=False, indent=2), encoding)
 
 
+def make_directory(path):
+    """Exclusive mkdir of a run subdirectory: FileExistsError if the name is taken -> created once, never reused.
+    One directory entry, atomic by itself -> no temp."""
+    Path(path).mkdir()
+
+
+def journal(path):
+    """Append handle of an append-only text journal (progress lines, model event stream, subprocess log).
+    Not atomic on purpose: a stop tears at most the last line, which the line readers (diagnosis_stream.last_progress,
+    compact_error_diagnosis._extract) skip; the log has no parser. A whole-file
+    replace per line (write_text) would be quadratic in the stream length."""
+    return Path(path).open('a', encoding='utf-8')
+
+
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 

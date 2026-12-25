@@ -1,12 +1,23 @@
-"""Legacy run states (writers before layout 1.1) -> outcome of the legacy pair rule (stage_artifacts.load_linked_run).
+"""Legacy runs (unversioned / 1.0 summary): reader fixtures for the legacy pair rule and conversion to layout 1.1.
+
+- Reader: EXPECTED = outcome + the (execution, preparation) names stage_artifacts.load_linked_run (_load_legacy_run)
+  picks on each fixture.
+- Conversion on touch (run_layout.RunDirectory.open, decision Q3 a): Agent 2's outcome and record set unchanged on every
+  fixture (E stays the mismatch), legacy files untouched, a second open writes nothing; refusals write nothing; a stop
+  after the seal reuses it; legacy checkpoint resume (execution_organization.legacy_organization_first_pass,
+  reverify_first_pass) and its refusals.
+- materialize() also seeds tests/test_interrupt_matrix (live legacy writers) and tests/test_run_interrupts (converted
+  rows).
 
 Fixtures tests/fixtures/legacy_runs/<case>/: run directories written by main 861c5a1's Agent 1 writers, hard-stopped
-after a file write (tests/interrupt_flows.generate; source cell `flow-clock[-pmid]-k-writer` beside each case, writer
-`main` = unversioned summary + organization as 6206aad wrote them). One state per reader rule: the HEAD-written states
+after a file write (source cell `flow-clock[-pmid]-k-writer` in the comment beside each EXPECTED case, writer `head` =
+861c5a1's own, `main` =
+unversioned summary + organization as 6206aad wrote them). One state per reader rule: the 861c5a1-written states
 grouped by (outcome, summary version and status, pair the summary names, pair the organization names), one case per
-group, plus unversioned variants. `{RUN}` = absolute path of the run directory, materialized under tmp_path: absolute
-links stay absolute, so the reader anchors them exactly as in the written run. No 861c5a1 writer records a relative
-link (0 of the 231 captured states), so relative-link anchoring is pinned in test_stage_artifacts only.
+group, plus unversioned variants and the seeds the interrupt tests need. `{RUN}` = absolute path of the run directory,
+materialized under tmp_path: absolute links stay absolute, so the reader anchors them exactly as in the written run. No
+861c5a1 writer records a relative link (0 of the 231 captured states), so relative-link anchoring is pinned in
+test_stage_artifacts only.
 
 Outcome: B = base pair, 1 record; F = follow-up pair, 2 records; P = no preparation (source-only partial); E = rejected.
 Record digests = sha256 of the sorted snapshot ids, first 8 hex: 939d0bc7 = test_automatic_followup.trial_execution's

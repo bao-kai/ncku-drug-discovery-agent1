@@ -9,7 +9,7 @@ import sys
 from time import monotonic
 from datetime import datetime, timezone
 
-from run_records import HEADERS, error_record, read, save
+from run_records import HEADERS, error_record, journal, read, save
 
 ROOT = Path(__file__).resolve().parent
 LIMIT = 1200
@@ -27,7 +27,7 @@ def worker(directory):
         if status:
             metrics['status'] = status
         metrics['elapsed_seconds'] = round(monotonic() - started, 3)
-        with (directory / 'progress.jsonl').open('a', encoding='utf-8') as f:
+        with journal(directory / 'progress.jsonl') as f:
             f.write(json.dumps(metrics, ensure_ascii=False) + '\n')
             f.flush()
 
@@ -48,7 +48,7 @@ def worker(directory):
                                      or safe_headers.get('nvcf-reqid'))
             save(directory / 'headers.json', dict(status_code=response.status_code, headers=safe_headers))
             state('waiting_first_event')
-            with response.parse() as stream, (directory / 'events.jsonl').open('w', encoding='utf-8') as f:
+            with response.parse() as stream, journal(directory / 'events.jsonl') as f:  # one stream per fresh diagnosis dir
                 for event in stream:
                     elapsed = round(monotonic() - started, 3)
                     f.write(json.dumps(dict(seconds=elapsed, event=event.model_dump(mode='json')), ensure_ascii=False)+'\n')
@@ -87,7 +87,7 @@ def last_progress(directory):
 def supervise(directory, limit=LIMIT):
     start = monotonic()
     args = [sys.executable, str(Path(__file__).resolve()), '--worker', str(directory)]
-    with (directory / 'worker.log').open('w', encoding='utf-8') as log:
+    with journal(directory / 'worker.log') as log:
         child = subprocess.Popen(args, stdout=log, stderr=log)
         try:
             child.wait(timeout=limit)

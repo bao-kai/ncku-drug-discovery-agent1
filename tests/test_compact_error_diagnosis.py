@@ -125,6 +125,57 @@ def test_diagnosis_failure_preserves_original_status_and_only_calls_once(monkeyp
     assert calls==[1] and (tmp_path/'run'/'execution.json').read_text(encoding='utf-8')==saved
 
 
+def test_diagnosis_inside_a_layout_1_1_run_writes_only_through_run_records(monkeypatch,tmp_path):
+    """S3 bypass guard over a blocked 1.1 run_query with the real diagnose_failure, supervise and worker (worker run
+    in-process as the 'subprocess', model client mocked): no diagnosis/ write escapes run_records."""
+    import openai
+    from interrupt_flows import guarded
+    failed_run(tmp_path/'source')
+    saved=(tmp_path/'source'/'execution.json').read_text(encoding='utf-8')
+    def run(r,*a,**k):
+        r.seal('execution.json',saved)
+        commit(r,'blocked_at_execution',files=dict(execution='execution.json'),
+               material=dict(execution='execution.json',preparation=None))
+    monkeypatch.setattr(workflow,'_run_query',run)
+    proposal=dict(decision='rules',reasons=[dict(text='test proposal',evidence_ids=['F1'])],
+        optional_draft='never executed',scope_and_counterexample='test only',uncertainties=[])
+    events=[dict(choices=[dict(delta=dict(reasoning_content='reason',content=None),finish_reason=None)]),
+            dict(choices=[dict(delta=dict(reasoning_content=None,content=json.dumps(proposal)),finish_reason='stop')])]
+    def chunk(event):
+        choices=[SimpleNamespace(delta=SimpleNamespace(**c['delta']),finish_reason=c['finish_reason']) for c in event['choices']]
+        return SimpleNamespace(choices=choices,usage=None,model_dump=lambda **k:event)
+    class Stream:
+        def __enter__(self):return iter([chunk(e) for e in events])
+        def __exit__(self,*args):pass
+    class Response:
+        status_code=200
+        headers={'x-request-id':'id'}
+        def parse(self):return Stream()
+    class Client:
+        def __init__(self,**kwargs):
+            self.chat=SimpleNamespace(completions=SimpleNamespace(with_raw_response=SimpleNamespace(create=lambda **kw:Response())))
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+    monkeypatch.setenv('NVIDIA_API_KEY','offline-test-key')
+    monkeypatch.setattr(openai,'OpenAI',Client)
+    def child(args,stdout,stderr):
+        assert args[-2:]==['--worker',args[-1]]
+        stream.worker(Path(args[-1]))
+        return SimpleNamespace(wait=lambda timeout=None:0,returncode=0)
+    monkeypatch.setattr(stream.subprocess,'Popen',child)
+    with guarded(tmp_path/'run') as writes:
+        result=workflow.run_query('q',object(),tmp_path/'run')
+    assert writes.bypass==[]
+    assert result['diagnosis']['status']=='pending_human_review'
+    directory=tmp_path/'run'/'diagnosis'
+    assert {p.name for p in directory.iterdir()}=={'input.json','request.json','runner.py.snapshot.txt','manifest.json',
+        'environment.json','started','worker.log','progress.jsonl','headers.json','events.jsonl','status.json',
+        'reasoning.txt','content.txt','proposal.json','result.json'}
+    assert (directory/'runner.py.snapshot.txt').read_bytes()==(diagnosis.ROOT/'diagnosis_stream.py').read_bytes()
+    assert (directory/'started').read_bytes()==b'' and (directory/'reasoning.txt').read_text(encoding='utf-8')=='reason'
+    assert run_records.read(directory/'proposal.json')==proposal
+
+
 def test_workflow_exception_identity_preserved_on_failed_diagnosis(monkeypatch,tmp_path):
     original=RuntimeError('original source failure')
     def run(r,*a,**k):commit(r,'running');raise original

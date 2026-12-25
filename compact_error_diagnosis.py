@@ -7,7 +7,6 @@ import json
 import re
 from pathlib import Path
 import platform
-import shutil
 
 from diagnosis_stream import LIMIT, supervise
 from evidence_models import EvidencePreparation
@@ -15,7 +14,7 @@ from evidence_preparation import selection_input
 from evidence_selection import study_subjects
 from model_roles import role as nim_role
 from operation_registry import OPERATION_TABLE
-from run_records import digest, error_record, read, redact, save
+from run_records import digest, error_record, make_directory, read, redact, save, write_text
 from stage_artifacts import RunManifest
 from strict_json import parse_json_object
 
@@ -291,9 +290,9 @@ def _extract(directory):
                 delta = choice.get('delta') or {}
                 reasoning.append(delta.get('reasoning_content') or '')
                 content.append(delta.get('content') or '')
-    (directory/'reasoning.txt').write_text(''.join(reasoning),encoding='utf-8')
+    write_text(directory/'reasoning.txt',''.join(reasoning))
     text=''.join(content)
-    (directory/'content.txt').write_text(text,encoding='utf-8')
+    write_text(directory/'content.txt',text)
     status=read(directory/'status.json')
     if status['status'] != 'response_complete':
         return dict(status='diagnosis_failed', transport_status=status['status'])
@@ -313,23 +312,24 @@ def _extract(directory):
 
 def diagnose_failure(summary, output_dir, exception=None):
     """One attempt per failed run; a failed diagnosis never invokes this again. Writes the run's `diagnosis/`
-    directory (created once, never reused); paths returned relative to the run directory -> the run can be moved."""
+    directory (created once, never reused); paths returned relative to the run directory -> the run can be moved.
+    Every write goes through run_records (write_text / save; make_directory; journals in diagnosis_stream)."""
     directory=Path(output_dir)/'diagnosis'
-    directory.mkdir(exist_ok=False)
+    make_directory(directory)
     material, sources=build_materials(summary,output_dir,exception)
     save(directory/'input.json',material)
     request=dict(model=DIAGNOSER.model,messages=[dict(role='system',content=PROMPT),
                  dict(role='user',content=json.dumps(material,ensure_ascii=False))],**DIAGNOSER.parameters())
     save(directory/'request.json',request)
     worker=ROOT/'diagnosis_stream.py'
-    shutil.copyfile(worker,directory/'runner.py.snapshot.txt')
+    write_text(directory/'runner.py.snapshot.txt',worker.read_bytes().decode('utf-8'),newline='')  # exact bytes (UTF-8 source)
     save(directory/'manifest.json',dict(input_sha256=digest(directory/'input.json'),
         request_sha256=digest(directory/'request.json'), runner_sha256=digest(worker), sources=sources,
         endpoint=DIAGNOSER.base_url, model=DIAGNOSER.model, max_calls=DIAGNOSER.max_attempts, sdk_retries=DIAGNOSER.sdk_retries,
         hard_total_seconds=LIMIT, network_timeout_seconds=DIAGNOSER.timeout, model_role=DIAGNOSER.record()))
     save(directory/'environment.json',dict(python=platform.python_version(),system=platform.system(),
         sdk_versions={p:importlib.metadata.version(p) for p in ['openai']},credential_source='existing NVIDIA_API_KEY; not logged'))
-    (directory/'started').open('x').close()
+    write_text(directory/'started','')
     supervise(directory,LIMIT)
     result=_extract(directory)
     save(directory/'result.json',result)

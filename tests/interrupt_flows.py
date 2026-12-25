@@ -16,7 +16,8 @@ name prefix: a plain write to `~x` + os.replace would otherwise overwrite summar
 guarded, the write primitives every Python file write reaches (builtins / io open for writing, os.open with a write
 flag, os rename / replace / remove / unlink / mkdir / rmdir / link / symlink / truncate; Path methods and tempfile call
 them by module attribute) are patched; a call inside the run directory not on a tracked helper temp (nor the helper's
-mkstemp creating one) -> Bypass (a BaseException, recorded). Scoped patches, not sys.addaudithook: an audit hook cannot be
+mkstemp creating one) nor made by run_records.make_directory / run_records.journal (no temp, no stop point) -> Bypass
+(a BaseException, recorded). Scoped patches, not sys.addaudithook: an audit hook cannot be
 removed and slowed the rest of the suite by ~13 s of 59 s. Not seen: a primitive bound before the patch (`from os import
 replace`; none in product) and C-level writes. After the stop the process is dead: any further write or removal there
 raises HardStop, so the temp of a 'temp' stop stays, as after a kill.
@@ -246,6 +247,20 @@ _PRIMITIVES = {
 }
 
 
+# run_records helpers that write without a temp (exclusive mkdir, append journal): helper work, never a stop point.
+# Recognized by code object on the call stack -> works whatever name the caller imported them under.
+_UNHOOKED_HELPERS = {run_records.make_directory.__code__, run_records.journal.__code__}
+
+
+def _in_unhooked_helper():
+    frame = sys._getframe(1)
+    while frame is not None:
+        if frame.f_code in _UNHOOKED_HELPERS:
+            return True
+        frame = frame.f_back
+    return False
+
+
 class RunWrites:
     """Helper writes into one run directory (`names`: target names in order), bypass writes (`bypass`) and the helper
     temps alive now (`temps`, plain paths)."""
@@ -282,7 +297,7 @@ class RunWrites:
             return
         if self.dead:
             raise HardStop
-        if not self.helper(temp):
+        if not (self.helper(temp) or _in_unhooked_helper()):
             self.bypass.append((event, [os.path.basename(_plain(p)) for p in paths]))
             raise Bypass(f'{event} {paths}: run file written outside run_records.write_text')
 

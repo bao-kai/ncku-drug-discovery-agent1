@@ -42,6 +42,7 @@ class Agent2MaterialReader:
         self.index = []
         self.group_scopes = {}
         self.plan_material_status = []
+        self.data_releases = {}
         prepared_path = run.preparation_path
         if prepared_path is None:
             return  # Only a missing link is a source-only partial: it retains its entry and is not analysis-ready.
@@ -80,6 +81,11 @@ class Agent2MaterialReader:
         # Not the Organizer's saved copy: same function the writer uses, on the recomputed preparation.
         self.plan_material_status = plan_status(self.execution, self.preparation)
         self.records = {r.snapshot_id: r.model_dump(mode='json') for r in self.preparation.source_records}
+        # Release the call recorded (Open Targets since 26.12). Not recorded -> no key, never inferred: the key is absent
+        # rather than null so views (and Agent 2 output-dir identity, agent2_workflow material_view) of saved runs stay
+        # byte-identical. Evidence ids do not join across releases.
+        self.data_releases = {c['call_id']: c['data_release'] for c in self.execution['calls']
+                              if c.get('data_release') is not None}
         metadata = material_delivery_metadata(self.run_id, execution_path, prepared_path, len(self.records))
         if isinstance(run.summary, RunManifest):  # layout 1.1 saves no delivery copy: metadata of the manifest's pair
             self.delivery = metadata
@@ -173,6 +179,8 @@ class Agent2MaterialReader:
                 native_target_id=basic['native_target_id'], group_scopes=record_scopes,
                 preparation_pointer=basic['record_pointer'], execution_file=self.delivery['execution_file'],
                 preparation_file=self.delivery['preparation_file'])
+            if basic['call_id'] in self.data_releases:
+                view['references'][sid]['data_release'] = self.data_releases[basic['call_id']]
             if identity is not None:
                 view['references'][sid]['native_identity'] = deepcopy(identity)
         view['context'] = dict(

@@ -11,6 +11,7 @@ from agent2_material import Agent2MaterialReader
 from test_run_layout import manifest_run
 import test_chembl_query_execution as cq
 import test_pair_evidence as pe
+import test_pair_evidence_legacy_runs as legacy
 from test_pair_evidence import CHILD, DISEASE, TARGET
 from test_pair_evidence_legacy_runs import LEGACY_URL
 
@@ -479,6 +480,36 @@ def test_agent2_reader_delivers_chembl_native_ids(monkeypatch, tmp_path):
                    for m in view['materials'].values() if 'native_identity' in m)
     assert found == [('chembl_activities', '0'), ('chembl_activities', '2'), ('chembl_assays', 'CHEMBL100'),
                      ('chembl_assays', 'CHEMBL101'), ('chembl_drug_indications', '7')]
+
+
+def _record_references(view):
+    return [r for r in view['references'].values() if 'snapshot_id' in r]
+
+
+def test_agent2_references_carry_the_release_their_call_recorded(monkeypatch, tmp_path):
+    report, _ = _pair_and_preparation(monkeypatch)
+    view = Agent2MaterialReader(manifest_run(report, tmp_path / 'run')).select()
+    calls = {c['call_id']: c for c in report['calls']}
+    references = _record_references(view)
+    assert references and {calls[r['call_id']]['source'] for r in references} == {'open_targets'}
+    assert [(r['data_release'], calls[r['call_id']]['data_release']) for r in references] == [('26.12', '26.12')] * len(references)
+
+
+@pytest.mark.parametrize('case', ['bounded_default_direct', 'complete_two_datasources_indirect'])
+def test_saved_legacy_references_record_no_release_and_infer_none(monkeypatch, tmp_path, case):
+    """Absent, not null: a saved run's view (and the Agent 2 output-dir identity digested from it) stays unchanged."""
+    report = legacy.load(monkeypatch, case)
+    references = _record_references(Agent2MaterialReader(manifest_run(report, tmp_path / 'run')).select())
+    assert references and not any('data_release' in r for r in references)
+
+
+def test_references_of_calls_without_a_release_carry_none(monkeypatch, tmp_path):
+    report = saved(cq.run(monkeypatch, cq.query_plan(['activities']),
+                          cq.chembl_server([], activities=[cq.activity(0)])))
+    references = _record_references(Agent2MaterialReader(manifest_run(report, tmp_path / 'run')).select())
+    chembl = [r for r in references if r['source'] == 'chembl']
+    assert chembl and not any('data_release' in r for r in chembl)
+    assert {r.get('data_release') for r in references if r['source'] == 'open_targets'} == {'26.12'}
 
 
 def test_agent2_reader_rejects_a_saved_identity_edit(monkeypatch, tmp_path):

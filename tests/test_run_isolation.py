@@ -15,6 +15,16 @@ from test_executable_inventory import runtime_payload
 from test_plan_execution import fake_graphql
 
 
+def test_no_seam_adds_open_targets_calls_to_a_saved_run():
+    """One data release per run holds by construction. automatic_followup.execute_followups is the only writer that
+    appends source calls to a saved execution (organize, resume_organization, legacy resume); PlanExecutor.run starts a
+    new call ledger. Its tools reach no Open Targets source, so no follow-up can mix releases or add a 26.12 call to a
+    saved 26.09 run (calls without data_release)."""
+    assert {tool.__module__ for tool in followup.TOOLS.values()} == {'query_clinicaltrials', 'query_europepmc'}, (
+        'A follow-up tool outside ClinicalTrials.gov / Europe PMC: an Open Targets one must refuse, before any call, a '
+        'run whose earlier Open Targets calls carry another or no data_release')
+
+
 @pytest.mark.parametrize('foreign_part',['report','group_result'])
 @pytest.mark.parametrize('entry',['execute','finish'])
 def test_foreign_followup_decision_rejected_before_source_call(monkeypatch,foreign_part,entry,tmp_path):

@@ -323,6 +323,8 @@ def check_page(name: str, data: Any, size: int, total: int | None,
                error: type[Exception] = OpenTargetsError) -> tuple[int, list[dict[str, Any]]]:
     """Page shape + count stability -> (native count, rows): invalid count/rows or page larger than `size`, count
     changed since the previous page (`total`) -> `error`."""
+    if data and not isinstance(data, dict):
+        raise error(f'Invalid {name} page')
     count, page = (data or {}).get('count'), (data or {}).get('rows')
     if (isinstance(count, bool) or not isinstance(count, int) or count < 0 or not isinstance(page, list)
             or len(page) > size or not all(isinstance(row, dict) for row in page)):
@@ -392,7 +394,7 @@ def get_datasource_evidence_records(
 
     PAIR_EVIDENCE_QUERY (fixed selection, one datasource per request) on the legacy pager (_page_rows). Scope = the
     disease plus its ontology descendants on 26.12, as on 26.09 where the legacy call omitted `enableIndirect` (legacy
-    default true): `total_evidence_count` counts that scope, a row's `disease.id` names its own disease. Unknown
+    default true): `total_evidence_count` counts that scope, a row's `disease.id` names its own disease (nullable). Unknown
     datasource -> ValueError before any call; contradicting pages or rows -> OpenTargetsError; a source size failure
     propagates as OpenTargetsQuerySizeError (no narrower retry).
     """
@@ -693,7 +695,7 @@ def get_disease_target_evidence(
         limitations.append(
             f"Clinical precedence evidence rows (Open Targets {DATA_RELEASE} disease.evidences) cover the queried "
             "disease and its ontology descendants; total_evidence_count counts that scope and each row's disease.id "
-            "names its own disease.")
+            "names its own disease; a row without one has no recorded disease.")
         if clinical["truncated"]:
             limitations.append(
                 "Clinical precedence evidence was truncated at "

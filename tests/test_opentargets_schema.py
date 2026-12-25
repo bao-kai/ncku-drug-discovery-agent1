@@ -340,6 +340,66 @@ def test_no_open_targets_query_is_built_outside_the_validated_constants():
     assert {owner for _, owner in _operation_strings(root / 'query_opentargets.py')} == set(QUERIES)
 
 
+# Functions that take a `query` and hand it on to the transport, with its position (self excluded).
+_QUERY_SINKS = {'_graphql': None, '_page_rows': 0, '_page_native': 2, '_collect': 2, '_paged_collection': 3}
+
+
+def _unvalidated_query_arguments(source):
+    """(line, expression) of every query argument of a _QUERY_SINKS call that is not a *_QUERY constant itself, a choice
+    between such constants, a local bound only to those, or the caller's own `query` parameter inside a sink."""
+    tree, bad = ast.parse(source), []
+
+    def constant(node):
+        if isinstance(node, ast.IfExp):
+            return constant(node.body) and constant(node.orelse)
+        name = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else ''
+        return name in QUERIES
+
+    def visit(node, function):
+        for child in ast.iter_child_nodes(node):
+            visit(child, child if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else function)
+        if not isinstance(node, ast.Call):
+            return
+        callee = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, 'id', None)
+        if callee not in _QUERY_SINKS:
+            return
+        method = isinstance(node.func, ast.Attribute) and getattr(node.func.value, 'id', None) == 'self'
+        position = _QUERY_SINKS[callee] if callee != '_graphql' else 1 if method else 0
+        argument = next((k.value for k in node.keywords if k.arg == 'query'),
+                        node.args[position] if len(node.args) > position else None)
+        if argument is not None and constant(argument):
+            return
+        if isinstance(argument, ast.Name) and function is not None:
+            bound = [n for n in ast.walk(function) if isinstance(n, ast.Name) and n.id == argument.id
+                     and isinstance(n.ctx, ast.Store)]
+            values = [n.value for n in ast.walk(function) if isinstance(n, ast.Assign)
+                      and any(isinstance(t, ast.Name) and t.id == argument.id for t in n.targets)]
+            parameter = argument.id in {a.arg for a in function.args.args + function.args.kwonlyargs}
+            if len(bound) == len(values) and all(map(constant, values)) and (
+                    function.name in _QUERY_SINKS if parameter else values):
+                return
+        bad.append((node.lineno, ast.unparse(argument) if argument is not None else None))
+
+    visit(tree, None)
+    return bad
+
+
+def test_every_query_sent_is_a_validated_constant():
+    root = Path(__file__).resolve().parents[1]
+    tracked = subprocess.run(['git', 'ls-files', '*.py'], cwd=root, capture_output=True, text=True, check=True)
+    found = {name: bad for name in tracked.stdout.split() if not name.startswith(('tests/', 'docs/'))
+             if (bad := _unvalidated_query_arguments((root / name).read_text(encoding='utf-8-sig')))}
+    assert found == {}
+
+
+@pytest.mark.parametrize('call', [
+    "_graphql('{meta{dataNamespace}}', {})", "ot._graphql(f'query {name} {{ x }}', {})",
+    "_graphql(SEARCH_QUERY.replace('hits', 'invalid'), {})", "self._graphql(s, ot.SEARCH_QUERY + '', {})",
+    "_page_rows(query, {}, 'n', native, row_id)", "self._collect(s, c, text, {}, 'n', native, row_id, None)"])
+def test_built_query_arguments_are_found(call):
+    assert len(_unvalidated_query_arguments(f"def f(self, query):\n    text = SEARCH_QUERY\n    text += ' '\n    {call}\n")) == 1
+
+
 @pytest.mark.parametrize('name', sorted(QUERIES))
 def test_query_constant_is_valid_on_the_pinned_release(name):
     assert validate(QUERIES[name]) == set()

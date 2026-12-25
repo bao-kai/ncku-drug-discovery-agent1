@@ -146,6 +146,12 @@ def test_rows_past_the_count_and_short_page_fail_closed(monkeypatch):
         get_datasource_evidence_records(AD, APP, 'clinical_precedence')
 
 
+@pytest.mark.parametrize('page', [[{'id': 'e1'}], 'rows'])
+def test_page_that_is_not_an_object_raises_the_pager_error(page):
+    with pytest.raises(ot.OpenTargetsError, match='Invalid evidences page'):
+        ot.check_page('evidences', page, 500, None)
+
+
 def test_unknown_datasource_is_refused_before_any_call(monkeypatch):
     sent = _serve_pages(monkeypatch)
     with pytest.raises(ValueError, match="datasource 'ot_crispr_validation'"):

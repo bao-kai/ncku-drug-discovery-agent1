@@ -80,3 +80,95 @@ def test_help_imports_no_legacy_generation():
                             text=True, check=True, env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
     assert 'run-query' in result.stdout
     assert result.stdout.splitlines()[-1] == 'LOADED:'
+
+
+class _Workflow:
+    """Stands in for Agent2EvidenceWorkflow: records the adapter and run_saved arguments, no model call."""
+    seen = {}
+
+    def __init__(self, adapter):
+        _Workflow.seen['adapter'] = adapter
+
+    def run_saved(self, summary_path, output_dir):
+        _Workflow.seen.update(summary=summary_path, output_dir=output_dir)
+        return {'status': self.status, 'artifacts': str(Path(output_dir) / 'run_001')}
+
+
+def _run_agent2(monkeypatch, tmp_path, *extra, status='completed_selected_scope'):
+    import agent
+    import agent2_nim
+    import agent2_workflow
+    real_adapter = agent2_nim.NimAgent2Adapter
+    # counter=len: no tokenizer file needed; the real adapter still validates the mode and builds its role.
+    monkeypatch.setattr(agent2_nim, 'NimAgent2Adapter', lambda client, **kw: real_adapter(client, counter=len, **kw))
+    monkeypatch.setattr(agent2_workflow, 'Agent2EvidenceWorkflow', _Workflow)
+    monkeypatch.setattr(_Workflow, 'status', status, raising=False)
+    monkeypatch.setenv('NVIDIA_API_KEY', 'test-key')
+    _Workflow.seen = {}
+    summary, out = tmp_path / 'run' / 'summary.json', tmp_path / 'a2'
+    monkeypatch.setattr(sys, 'argv', ['agent.py', 'agent2', '--summary', str(summary), '--output-dir', str(out), *extra])
+    agent.main()
+    return summary, out
+
+
+def test_agent2_runs_complete_evidence_workflow_with_role_default_mode(monkeypatch, tmp_path, capsys):
+    summary, out = _run_agent2(monkeypatch, tmp_path)
+    assert (_Workflow.seen['summary'], _Workflow.seen['output_dir']) == (str(summary), str(out))
+    assert _Workflow.seen['adapter'].role.output_mode == 'hosted_json_schema'
+    printed = capsys.readouterr().out.replace('\n', '')  # rich wraps long paths at the console width
+    assert 'completed_selected_scope' in printed and 'report.json' in printed
+
+
+def test_agent2_output_mode_ordinary_json_reaches_adapter(monkeypatch, tmp_path):
+    _run_agent2(monkeypatch, tmp_path, '--output-mode', 'ordinary_json')
+    adapter = _Workflow.seen['adapter']
+    assert adapter.role.output_mode == 'ordinary_json'
+    assert adapter.contract['protocol'] == 'ordinary_messages_strict_json_links_v3'
+
+
+def test_agent2_incomplete_report_exits_nonzero(monkeypatch, tmp_path):
+    with pytest.raises(SystemExit) as exc:
+        _run_agent2(monkeypatch, tmp_path, status='incomplete')
+    assert exc.value.code == 1
+
+
+@pytest.mark.parametrize('old', [['--evidence', 'agent1.json', '--output', 'out.json'],
+                                 ['--output', 'out.json', '--evidence', 'agent1.json'], ['--evidence', 'agent1.json']])
+def test_agent2_former_interpreter_form_points_to_agent2_legacy(monkeypatch, capsys, old):
+    import agent
+    monkeypatch.setattr(sys, 'argv', ['agent.py', 'agent2', *old])
+    with pytest.raises(SystemExit) as exc:
+        agent.main()
+    assert exc.value.code == 2
+    assert 'agent2-legacy --evidence' in capsys.readouterr().err
+
+
+def test_agent2_legacy_keeps_interpreter_output(monkeypatch, tmp_path):
+    import agent
+    import agent2
+
+    class Interpretation:
+        def model_dump_json(self, indent):
+            return json.dumps({'interpreted': True}, indent=indent)
+
+    class Interpreter:
+        def run(self, evidence):
+            assert evidence.disease_id == 'MONDO_0005184'
+            return Interpretation()
+
+    monkeypatch.setattr(agent2, 'TargetEvidenceInterpreterAgent', Interpreter)
+    evidence, output = tmp_path / 'agent1.json', tmp_path / 'out' / 'agent2.json'
+    evidence.write_text(json.dumps({**METADATA, 'agent_1_evidence': SAMPLE}), encoding='utf-8')
+    monkeypatch.setattr(sys, 'argv', ['agent.py', 'agent2-legacy', '--evidence', str(evidence), '--output', str(output)])
+    agent.main()
+    assert output.read_text(encoding='utf-8') == json.dumps({'interpreted': True}, indent=2) + '\n'
+
+
+def test_agent2_legacy_rejects_non_agent1_evidence(monkeypatch, tmp_path):
+    import agent
+    path = tmp_path / 'raw.json'
+    path.write_text(json.dumps(SAMPLE), encoding='utf-8')
+    monkeypatch.setattr(sys, 'argv', ['agent.py', 'agent2-legacy', '--evidence', str(path)])
+    with pytest.raises(SystemExit) as exc:
+        agent.main()
+    assert exc.value.code == 2

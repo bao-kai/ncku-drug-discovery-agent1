@@ -39,18 +39,10 @@ Plan-retrieved material is delivered independently of Organizer selections.
 The material pair Agent 2 reads is an execution file (all raw responses, failures and identity calls included) plus its preparation (the complete saved native-record ledger and its source/Plan context): in a layout 1.1 run `summary.json` names it as `material.execution` / `material.preparation` (preparation `null` = source-only partial); in a legacy run `summary.delivery.material_delivery` (else the organization report's `material_delivery`) gives `execution_file` / `preparation_file`.
 Follow-up points to the newer complete ledger while original files and results remain saved; in layout 1.1 each organizer attempt writes its own `organization.<r>.*` files.
 Model-selected claims do not remove material from this handoff.
-These file references do not send the
-whole ledger as one model context. The older Agent 2 CLI still uses its separate
-input. A new Python prototype reads scoped `run-query` material and performs
-structured analysis through an injectable model, with Python-bound source
-references and research EvidenceRequest proposals saved without execution.
-It has passed offline mock contracts, not live-model or biomedical acceptance.
-The newer `Agent2EvidenceWorkflow.run_saved(summary_path, output_dir)` processes
-all selected records through native Python cards, batched text extraction and
-traceable hierarchical synthesis, with at most one local-original readback round.
-Its default is existing NIM Nemotron550B; legacy Agent2 CLI/model behavior remains.
-Research requests are saved without execution. No automatic Agent2 execution or
-new CLI flags are implied. See [complete-evidence interface](docs/AGENT2_COMPLETE_EVIDENCE.md)
+These file references do not send the whole ledger as one model context. The legacy Agent 2 interpreter (`agent2-legacy`) still uses its separate Agent 1 JSON input.
+A new Python prototype reads scoped `run-query` material and performs structured analysis through an injectable model, with Python-bound source references and research EvidenceRequest proposals saved without execution. It has passed offline mock contracts, not live-model or biomedical acceptance.
+The newer `Agent2EvidenceWorkflow.run_saved(summary_path, output_dir)` (CLI `agent2`, [below](#run-agent-2-on-a-saved-run)) processes all selected records through native Python cards, batched text extraction and traceable hierarchical synthesis, with at most one local-original readback round. Its default is existing NIM Nemotron550B; the legacy interpreter's model behaviour is unchanged.
+Research requests are saved without execution; `run-query` never starts Agent 2. See [complete-evidence interface](docs/AGENT2_COMPLETE_EVIDENCE.md)
 for capacity estimates, offline-only validation and research-quality limits.
 
 ## Contributor handoff
@@ -91,6 +83,15 @@ into a new run with `python agent.py execute-plan --plan PLAN.json --run DIR [--
 (without `--organize` the run ends with status `completed`).
 A run written before layout 1.1 is converted on its first write (`organize-evidence --run`, or `execution_organization.resume_organization(RunDirectory.open(DIR), client)` to continue its organization checkpoint's follow-up): the old summary is kept byte-identical as `summary.legacy.json`, legacy files stay as written, Agent 2 reads the same pair as before, and organizer attempts start at `organization.1`; reading never converts. A legacy run whose files lie outside its directory, or without a base execution, is refused.
 Bare files keep the in-place forms `organize-evidence --execution FILE --output FILE` and `execute-plan --plan PLAN.json --output FILE [--organize]`.
+
+### Run Agent 2 on a saved run
+
+```shell
+python agent.py agent2 --summary outputs/asthma/summary.json --output-dir outputs/asthma_agent2 [--output-mode ordinary_json]
+```
+
+Runs the complete-evidence workflow (`Agent2EvidenceWorkflow.run_saved`) on the run's material; needs `NVIDIA_API_KEY` (from `.env`) and the tokenizer from `setup-tokenizer`, and spends NIM `agent2` quota per batch. `--output-dir` is new, or one written for the same material view, scope and model contract (completed cards are reused); each invocation adds `run_NNN/` with its `report.json`, and a directory of another identity is refused. `--output-mode` defaults to the `agent2` role's `hosted_json_schema`; `ordinary_json` (JSON in message text only) is kept for the ablation and never shares an output directory with hosted runs. The command prints `status; output dir; report path` and exits 1 unless the status is `completed_selected_scope`.
+The former interpreter form `agent2 --evidence FILE` moved to `agent2-legacy` ([below](#run-each-evidence-agent-separately)); the old form stops with an error naming it.
 Replay fixtures live in `tests/fixtures/`.
 
 Organizer uses NVIDIA-hosted `nvidia/nemotron-3.5-lightning-30b-a3b` with
@@ -121,7 +122,7 @@ Current hosted path (`run-query`; layers and status in [docs/ARCHITECTURE.md](do
 ```text
 Question ──> NIM Planner ──> QueryManifestV2 ──> validation ──> PlanExecutor source tools
          ──> evidence preparation ──> NIM Organizer ──> verification ──> one follow-up round
-         ──> saved run ──> Agent2EvidenceWorkflow.run_saved (Python API)
+         ──> saved run ──> agent2 --summary (Agent2EvidenceWorkflow.run_saved)
 ```
 
 Preserved legacy paths:
@@ -131,7 +132,7 @@ Natural language chat ──> Supervisor ──> Open Targets worker
                                   └────> ChEMBL drug-properties worker
 
 Disease + target ──> Agent 1: deterministic evidence JSON
-                 └─> Agent 2: constrained structured interpretation
+                 └─> Agent 2 (agent2-legacy): constrained structured interpretation
 ```
 
 ## Windows setup with Ollama
@@ -239,10 +240,10 @@ preserved without LLM reconstruction. The JSON reports total/fetched counts,
 whether the records were truncated, and an estimated complete byte size. Raise
 `--max-evidence-records` only after reviewing that estimate.
 
-Run Agent 2 from the saved Agent 1 JSON:
+Run the legacy Agent 2 interpreter from the saved Agent 1 JSON (formerly `agent2 --evidence`; `agent2` now runs the [complete-evidence workflow](#run-agent-2-on-a-saved-run)):
 
 ```powershell
-python agent.py agent2 `
+python agent.py agent2-legacy `
   --evidence "agent1_output.json" `
   --output "agent2_output.json"
 ```
@@ -447,7 +448,7 @@ If a free-text disease or target does not have exactly one matching canonical
 name, planning stops before Qwen and prints candidate IDs. Review the intended
 scope, then rerun with `--disease-id`; use `--target-id` when a target is also
 ambiguous. The explicit ID is verified against Open Targets before planning.
-Agent 2 strictly requires an Agent 1 output containing `producer: "agent1"`, a
+`agent2-legacy` strictly requires an Agent 1 output containing `producer: "agent1"`, a
 valid UUID `run_id`, `generated_at`, and schema-valid `agent_1_evidence`.
 Handwritten evidence JSON or the older metadata-free format is rejected before
 the local model is started.

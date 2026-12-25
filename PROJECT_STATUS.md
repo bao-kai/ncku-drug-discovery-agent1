@@ -12,9 +12,9 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Hosted Agent 1 end to end: `python agent.py run-query --question "..." --output-dir outputs/<name>`: NIM planner -> executable Plan -> source tools -> evidence organization -> one-round follow-up. Needs `NVIDIA_API_KEY`, network and an empty or new output directory; every run spends NIM planner quota, and source and organizer quota unless the Planner rejects the question (`blocked_at_planner`, before any source call).
 - Run directory, layout 1.1 ([ARCHITECTURE](docs/ARCHITECTURE.md#run-directory-layout-11)): write-once files + `summary.json`, the run manifest and Agent 2's entry point, replaced atomically and naming the effective files; a hard stop leaves the last committed state. Each organizer attempt writes its own `organization.<r>.*` family; superseded attempts stay on disk (no automatic prune). Runs written before 1.1 are read by the legacy pair rule and converted on a writer's first touch (`summary.legacy.json` kept); reading never converts.
 - Saved-run steps: `execute-plan --plan P --run DIR [--organize]` calls the Plan's sources into a new run; `--organize` adds organization and needs `NVIDIA_API_KEY`. `organize-evidence --run DIR` = new organizer attempt on the run's base execution; skips source calls but is not offline: needs `NVIDIA_API_KEY`, calls the hosted organizer, and its follow-up round can send new Europe PMC / ClinicalTrials.gov requests. Follow-up retry of a run: Python `execution_organization.resume_organization(RunDirectory.open(DIR), client)`. Bare-file forms `execute-plan --plan P --output F [--organize]` and `organize-evidence --execution F --output O` keep the legacy in-place layout.
-- Agent 2 complete evidence: Python API only, `agent2_workflow.Agent2EvidenceWorkflow.run_saved(summary_path, output_dir)`; no CLI subcommand.
+- Agent 2 complete evidence: `python agent.py agent2 --summary <run>/summary.json --output-dir DIR [--output-mode hosted_json_schema|ordinary_json]` = `agent2_workflow.Agent2EvidenceWorkflow.run_saved(summary_path, output_dir)` on the full run; needs `NVIDIA_API_KEY` and spends NIM `agent2` quota. Scoped runs: Python API only.
 - Local Ollama planning, no retrieval: `plan`, `plan-query`, `plan-query-staged` (experimental).
-- Legacy disease-target path: `discover-targets`, `agent1`, `agent2`, `evidence`, `chat`. `agent1-planned` stops with `collection_policy_not_configured`.
+- Legacy disease-target path: `discover-targets`, `agent1`, `agent2-legacy` (formerly `agent2 --evidence`), `evidence`, `chat`. `agent1-planned` stops with `collection_policy_not_configured`.
 - Tests: [AGENTS.md](AGENTS.md) "Definition of done", [README Tests](README.md#tests); offline, sockets blocked.
 
 **Contracts and the doc that owns each:**
@@ -49,6 +49,13 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Move shared handler logic of `plan_execution.PlanExecutor` into the operation registry (follow-up to G2).
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
+
+## 2026-12-25 CLI `agent2` runs the complete-evidence workflow; interpreter moves to `agent2-legacy` (req:15, D2=b, D1=c)
+
+- `python agent.py agent2 --summary <run>/summary.json --output-dir DIR [--output-mode hosted_json_schema|ordinary_json]` -> `Agent2EvidenceWorkflow(NimAgent2Adapter(nim_client(('agent2',), key), output_mode=...)).run_saved(summary, DIR)`, no scope. `--output-mode` default = `model_roles` `agent2` role (`hosted_json_schema`); `ordinary_json` keeps the message-only ablation runnable from the CLI. Missing `NVIDIA_API_KEY` -> `ValueError` before any work, as `run-query`. Prints `status; DIR; run_NNN/report.json`, exits 1 unless `completed_selected_scope` (sibling convention). Output-dir resume / identity refusal stay the workflow's.
+- Legacy interpreter (`TargetEvidenceInterpreterAgent`, lazy import) unchanged as `agent2-legacy --evidence FILE [--output FILE]`. Old `agent2 --evidence` / `--output` -> argparse error (exit 2) naming `agent2-legacy`: hidden options with exact match, so they fire before the required-option check and are not taken as ambiguous `--output-*` prefixes.
+- Evidence: `tests/test_agent_cli.py` (paths + default mode reach `run_saved`; `ordinary_json` reaches the real adapter's role and contract; `incomplete` -> exit 1; three old-form argv orders -> pointer; `agent2-legacy` output bytes and Agent 1 input check; `--help` still loads no legacy module). Offline only, no model or source call.
+- Docs: [README](README.md#run-agent-2-on-a-saved-run), [AGENT2_COMPLETE_EVIDENCE](docs/AGENT2_COMPLETE_EVIDENCE.md) entry point (its Python example now imports from `agent2_workflow`, was `agent2`), ARCHITECTURE legacy-CLI name.
 
 ## 2026-12-25 Run layout 1.1 docs; diagnosis writes through run_records (R2 slice S5)
 

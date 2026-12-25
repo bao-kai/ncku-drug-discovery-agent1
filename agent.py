@@ -325,6 +325,13 @@ def run_planned_agent1_as_json(
     return output.model_dump_json(indent=2)
 
 
+class _MovedToAgent2Legacy(argparse.Action):
+    """`agent2 --evidence/--output` = the former interpreter form -> argparse error naming its new command."""
+    def __call__(self, parser, namespace, values, option_string=None):
+        parser.error(f"{option_string} belongs to the legacy interpreter, now `agent2-legacy --evidence FILE "
+                     "[--output FILE]`; `agent2` runs the complete-evidence workflow: --summary FILE --output-dir DIR")
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="NCKU drug discovery assistant")
     subparsers = parser.add_subparsers(dest="command")
@@ -427,11 +434,25 @@ def parse_args() -> argparse.Namespace:
         ),
     )
 
+    # model_roles: stdlib only -> the agent2 role stays the one source of the mode names and default.
+    from model_roles import HOSTED_JSON_SCHEMA, ORDINARY_JSON, role as nim_role
+    agent2_mode = nim_role('agent2').output_mode
     agent2 = subparsers.add_parser(
-        "agent2", help="Run Agent 2 interpretation from Agent 1 JSON"
+        "agent2", help="Agent 2 complete-evidence workflow on a saved run's summary.json (hosted NIM)"
     )
-    agent2.add_argument("--evidence", required=True, help="Agent 1 JSON path")
-    agent2.add_argument("--output", help="Optional UTF-8 JSON output path")
+    agent2.add_argument("--summary", required=True, help="summary.json of a saved Agent 1 run")
+    agent2.add_argument("--output-dir", required=True, help="New directory, or one of the same material/scope/model identity (reuses completed cards); each run adds run_NNN/")
+    agent2.add_argument("--output-mode", choices=(HOSTED_JSON_SCHEMA, ORDINARY_JSON), default=agent2_mode,
+                        help=f"Model output mode (default: {agent2_mode}); {ORDINARY_JSON} = message-only ablation")
+    # Former interpreter options: exact-match before the --output-* prefixes, so an old script stops here with a pointer.
+    for legacy_option in ("--evidence", "--output"):
+        agent2.add_argument(legacy_option, nargs="?", action=_MovedToAgent2Legacy, help=argparse.SUPPRESS)
+
+    agent2_legacy = subparsers.add_parser(
+        "agent2-legacy", help="Legacy Agent 2 interpretation of Agent 1 JSON (LangChain interpreter)"
+    )
+    agent2_legacy.add_argument("--evidence", required=True, help="Agent 1 JSON path")
+    agent2_legacy.add_argument("--output", help="Optional UTF-8 JSON output path")
 
     evidence = subparsers.add_parser(
         "evidence", help="Run Agent 1 and Agent 2 for a disease-target pair"
@@ -690,6 +711,21 @@ def main() -> None:
         )
         return
     if args.command == "agent2":
+        import os
+        from agent2_nim import NimAgent2Adapter
+        from agent2_workflow import Agent2EvidenceWorkflow
+        from model_roles import nim_client
+        key = os.getenv('NVIDIA_API_KEY', '').strip()
+        if not key:
+            raise ValueError('Set NVIDIA_API_KEY in the project .env')
+        with nim_client(('agent2',), key) as client:
+            adapter = NimAgent2Adapter(client, output_mode=args.output_mode)
+            report = Agent2EvidenceWorkflow(adapter).run_saved(args.summary, args.output_dir)
+        console.print(f"{report['status']}; {args.output_dir}; {Path(report['artifacts']) / 'report.json'}")
+        if report['status'] != 'completed_selected_scope':
+            raise SystemExit(1)
+        return
+    if args.command == "agent2-legacy":
         try:
             content = run_agent2_as_json(args.evidence)
         except Agent1EvidenceInputError as exc:
@@ -707,7 +743,8 @@ def main() -> None:
     console.print(
         "Use `python agent.py discover-targets --disease \"...\" --top 10`, "
         "`python agent.py agent1 --disease \"...\" --target \"...\"`, "
-        "`python agent.py agent2 --evidence \"agent1.json\"`, or "
+        "`python agent.py agent2 --summary \"run/summary.json\" --output-dir \"agent2_out\"`, "
+        "`python agent.py agent2-legacy --evidence \"agent1.json\"`, or "
         "`python agent.py evidence --disease \"...\" --target \"...\"`."
     )
 

@@ -205,7 +205,7 @@ execution and Organizer failure retain available source-file delivery and remain
 failed/incomplete. A failed supplement does not discard its acquired raw source.
 
 The existing `agent2.py` consumes `DiseaseTargetEvidence` on a separate older
-path. It does not yet read this run-query handoff (superseded 2026-12-03: `agent2_material.Agent2MaterialReader` and `Agent2EvidenceWorkflow` read it; the legacy `agent2` CLI still does not). No Agent 2 implementation,
+path. It does not yet read this run-query handoff (superseded 2026-12-03: `agent2_material.Agent2MaterialReader` and `Agent2EvidenceWorkflow` read it; the legacy interpreter CLI, `agent2-legacy` since 2026-12-25, still does not). No Agent 2 implementation,
 whole-ledger model input, efficacy judgment or automatic qualification of excluded/
 background material is introduced. Technical source availability and scientific
 acceptance remain distinct.

@@ -342,49 +342,69 @@ class PlanExecutor:
             'associatedTargets', native, lambda row: row['target']['id'],
             lambda row, ref, offset: rows.append(self._association_row(disease, row, ref, offset)))
 
+    @staticmethod
+    def _new_collection(s, identity, state='running'):
+        """Collection record of the step's Open Targets collection contract, before its first call."""
+        contract = source_collection(s, 'open_targets')
+        limit = contract['applied_limit'] if contract['applied_scope'] == 'bounded' else None
+        size = min(contract['page_size'], limit) if limit is not None else contract['page_size']
+        return {'source_ref': None, 'source_refs': [], 'pages': [], **identity, 'total_count': None,
+                'returned_count': 0, 'truncated': None, 'requested_scope': contract['requested_scope'],
+                'applied_scope': contract['applied_scope'], 'applied_limit': limit, 'page_size': size,
+                'complete_native_collection': False, 'pagination_state': state, 'failed_call_id': None}
+
     def _paged_collection(self, s, collections, identity, query, variables, name, native, row_id, keep):
         """One native collection fetched by the shared pager to the step's collection contract; appended to
         `collections` before the first call, so a failure keeps it (state `failed`, never complete) beside its
         fetched pages in the partial result and the call ledger."""
-        contract = source_collection(s, 'open_targets')
-        limit = contract['applied_limit'] if contract['applied_scope'] == 'bounded' else None
-        size = min(contract['page_size'], limit) if limit is not None else contract['page_size']
-        collection = {'source_ref': None, 'source_refs': [], 'pages': [], **identity, 'total_count': None,
-                      'returned_count': 0, 'truncated': None, 'requested_scope': contract['requested_scope'],
-                      'applied_scope': contract['applied_scope'], 'applied_limit': limit, 'page_size': size,
-                      'complete_native_collection': False, 'pagination_state': 'running'}
+        collection = self._new_collection(s, identity)
         collections.append(collection)
+        return self._collect(s, collection, query, variables, name, native, row_id, keep)
+
+    def _collect(self, s, collection, query, variables, name, native, row_id, keep, select=None):
+        """Run the shared pager on a pre-created collection and set its final state (`_page_native`)."""
+        collection['pagination_state'] = 'running'
         try:
-            self._page_native(s, collection, query, variables, name, native, row_id, keep)
+            native_end, limit_hit = self._page_native(s, collection, query, variables, name, native, row_id, keep,
+                                                      select)
         except Exception:
             # Any failure (network, source error, contradicting pages): fetched pages stay, never complete.
             collection.update(pagination_state='failed', complete_native_collection=False, truncated=True)
             raise
-        complete = collection['returned_count'] == collection['total_count']
+        complete = native_end and not limit_hit
         collection.update(truncated=not complete, complete_native_collection=complete,
                           pagination_state='complete' if complete else
                           collection['pagination_state'] if collection['pagination_state'] != 'running' else 'limit_reached')
         return collection
 
-    def _page_native(self, s, collection, query, variables, name, native, row_id, keep):
+    def _page_native(self, s, collection, query, variables, name, native, row_id, keep, select=None):
         """Shared Open Targets page-number pager (26.12 `page: {index, size}`, index = page NUMBER, fixed size).
 
         `native(raw)` checks the requested entity and returns the page's `{count, rows}`; `row_id(row)` = native row
         identity; `keep(row, ref, offset)` indexes one collection row (rows past a bounded limit stay raw-only).
+        `select(row)` (optional): False = the row is examined but not a collection row (pair evidence: relation
+        filter); a bounded limit counts kept rows only. With `select`, each page also records `row_offsets` = offsets
+        of its kept rows (not a prefix once a row is excluded).
         Fail closed, never guess: invalid count/rows, page larger than the size, count changed between pages, rows
         past the count, repeated row identity, empty page or (complete) short page before the count ->
         PaginationError. bounded: a short page ends the collection as `source_short_page`, never complete.
         Every fetched page is checked whole, also past a bounded limit (identity + repeats of every row, short page vs
         the count): reaching the limit never turns a contradicting page into `limit_reached`.
         Each page records `rows_used` = its rows that belong to the collection (execution_coverage.paged_collections).
+        A failing page call is recorded as `failed_call_id`. -> (native_end = every native row fetched,
+        limit_hit = a row was left raw-only by the limit).
         """
-        limit, size, seen, fetched = collection['applied_limit'], collection['page_size'], set(), 0
+        limit, size, seen, fetched, limit_hit = collection['applied_limit'], collection['page_size'], set(), 0, False
         while True:
             index = len(collection['pages'])
-            raw, ref = self._graphql(s, query, {**variables, 'pageIndex': index, 'pageSize': size})
+            try:
+                raw, ref = self._graphql(s, query, {**variables, 'pageIndex': index, 'pageSize': size})
+            except Exception:
+                collection['failed_call_id'] = self.report['calls'][-1]['call_id']  # _call appended it, then raised
+                raise
             collection['source_refs'].append(ref)
             collection['source_ref'] = collection['source_ref'] or ref
-            page_record = {'call_id': ref, 'page_index': index, 'rows_used': 0}
+            page_record = {'call_id': ref, 'page_index': index, 'rows_used': 0, **({'row_offsets': []} if select else {})}
             collection['pages'].append(page_record)
             data = native(raw)
             count, page = (data or {}).get('count'), (data or {}).get('rows')
@@ -396,138 +416,111 @@ class PlanExecutor:
             collection['total_count'] = count
             if fetched + len(page) > count:
                 raise PaginationError(f'{name} rows exceed the native count')
-            wanted = count if limit is None else min(limit, count)
-            if not page and collection['returned_count'] < wanted:
+            if not page and fetched < count:
                 raise PaginationError(f'{name} page returned no rows before the native count')
             for offset, row in enumerate(page):
                 key = row_id(row)
                 if key in seen:
                     raise PaginationError(f'Repeated row {key} across {name} pages')
                 seen.add(key)
-                if collection['returned_count'] < wanted:  # bounded: rows past the limit stay only in the raw page
+                if limit is not None and collection['returned_count'] >= limit:
+                    limit_hit = True  # bounded: rows past the limit stay only in the raw page
+                elif select is None or select(row):
                     keep(row, ref, offset)
                     collection['returned_count'] += 1
                     page_record['rows_used'] += 1
+                    if select:
+                        page_record['row_offsets'].append(offset)
             fetched += len(page)
-            if len(page) < size and fetched < count:
+            if fetched == count:
+                return True, limit_hit
+            if len(page) < size:
                 if limit is None:
                     raise PaginationError(f'{name} short page before the native count')
                 collection['pagination_state'] = 'source_short_page'  # bounded: fewer rows than the count claims
-                break
-            if collection['returned_count'] >= wanted:
-                break
+                return False, limit_hit
+            if limit is not None and collection['returned_count'] >= limit:
+                return False, True
 
     def _pair_evidence(self, s, entities, upstream):
-        """Open Targets disease.evidences of one verified pair: one collection per requested datasource (or all).
+        """Open Targets disease.evidences of one verified pair: one collection per datasource (`_evidence_pages`).
 
         Only explicit, upstream-verified disease + target IDs; never discovered candidates. A failed collection stops
-        the step: partial_result keeps fetched pages, the failed collection (`failed`, its failed call in
-        `failed_call_id`) and unqueried datasources (`not_queried`), also when the first page call fails.
+        the step: partial_result keeps fetched pages, the failed collection (`failed`; a failed call in
+        `failed_call_id`; a source size failure in `failure_reason`) and unqueried datasources (`not_queried`).
         """
         _, diseases, targets = self._bound_inputs(s, entities, upstream)
         if len(diseases) != 1 or len(targets) != 1:
             raise ValueError('Pair evidence requires exactly one verified disease and one verified target; '
                              'no discovered candidates or Cartesian product')
-        disease, target = diseases[0]['id'], targets[0]
-        spec = getattr(s, 'evidence_query', None)
-        relation = spec.relation if spec else 'direct'
-        contract = effective_collection(s)[0]
-        limit = contract['applied_limit'] if contract['applied_scope'] == 'bounded' else None
-        size = min(contract['page_size'], limit) if limit is not None else contract['page_size']
-        rows, collections = [], [
-            {'disease_id': disease, 'target_id': target, 'datasource_id': ds, 'relation_request': relation,
-             'enable_indirect': relation == 'direct_and_indirect', 'source_ref': None, 'source_refs': [], 'pages': [],
-             'total_count': None, 'returned_count': 0, 'truncated': None, 'requested_scope': contract['requested_scope'],
-             'applied_scope': contract['applied_scope'], 'applied_limit': limit, 'page_size': size,
-             'complete_native_collection': False, 'pagination_state': 'not_queried', 'failed_call_id': None,
-             'relation_counts': {}, 'datasource_counts': {}}
-            for ds in ((spec.datasource_ids if spec else None) or [None])]
-        result = {'pair_evidence': rows, 'evidence_collections': collections,
-                  'schema_release': ot.PAIR_EVIDENCE_SCHEMA_RELEASE, 'molecular_level': 'gene',
+        rows, collections = [], []
+        result = {'pair_evidence': rows, 'evidence_collections': collections, 'molecular_level': 'gene',
                   'limitations': [
                       'Native disease.evidences rows only; scores are source-specific native values, not recomputed, '
                       'not probabilities and not efficacy.',
-                      'Rows are in the server\'s score-descending order; bounded = the first rows in that order.',
-                      'Indirect rows belong to ontology descendants of the queried disease by the source contract; the '
-                      'descendant set is not re-verified here and indirect rows are never counted as direct.',
-                      'Open Targets ' + ot.DATA_RELEASE + ' data at ' + ot.ENDPOINT + '.',
-                      'Fixed field selection pinned to ' + ot.PAIR_EVIDENCE_SCHEMA_RELEASE + '; unselected native fields '
-                      'are absent from the raw response, not empty.',
+                      'Rows are in the server\'s order (score descending, then evidence id); bounded = the first rows '
+                      'of the requested relation in that order.',
+                      'The source scope is the queried disease plus its ontology descendants (count_scope); relation '
+                      'direct keeps only rows annotated to the queried disease, filtered here by row disease. Rows of '
+                      'another disease are labelled indirect by that source contract; the descendant set is not '
+                      're-verified here and indirect rows are never counted as direct.',
+                      'A datasource whose scope exceeds the source query size (about 24k evidence ids, descendants '
+                      'included) fails on the source (failure_reason source_query_size_limit); no fallback.',
+                      'Open Targets ' + ot.DATA_RELEASE + ' data at ' + ot.ENDPOINT + '; fixed field selection written '
+                      'for ' + ot.API_CONTRACT + '; unselected native fields are absent from the raw response, not empty.',
                       'Target records are gene-level (Ensembl gene); they never satisfy an isoform or variant request.']}
         try:
-            for collection in collections:
-                collection['pagination_state'] = 'running'
-                try:
-                    self._page_evidence(s, collection, limit, size, rows)
-                except Exception:
-                    collection.update(pagination_state='failed', complete_native_collection=False, truncated=True)
-                    raise
-                complete = collection['returned_count'] == collection['total_count']
-                collection.update(truncated=not complete, complete_native_collection=complete,
-                                  pagination_state='complete' if complete else
-                                  collection['pagination_state'] if collection['pagination_state'] != 'running'
-                                  else 'limit_reached')
+            self._evidence_pages(s, diseases[0]['id'], targets[0], rows, collections)
         except Exception as exc:
             # Every failure here follows a source call (_call records it first): states stay with the step.
             raise PartialStepError(exc, result) from exc
         return result
 
-    def _page_evidence(self, s, collection, limit, size, rows):
-        """Cursor pages to the collection scope. Changed count, repeated or foreign row, empty page or ended cursor
-        before the wanted rows -> PaginationError (bounded: an ended cursor is `source_short_page`, never complete)."""
-        disease, target, datasource = collection['disease_id'], collection['target_id'], collection['datasource_id']
-        seen, cursor = set(), None
-        while True:
-            variables = {'efoId': disease, 'ensemblId': target, 'enableIndirect': collection['enable_indirect'],
-                         'datasourceIds': [datasource] if datasource else None, 'size': size, 'cursor': cursor}
-            try:
-                raw, ref = self._graphql(s, ot.PAIR_EVIDENCE_QUERY, variables)
-            except Exception:
-                collection['failed_call_id'] = self.report['calls'][-1]['call_id']  # _call appended it, then raised
-                raise
-            page_record = {'call_id': ref, 'page_index': len(collection['pages']), 'cursor': cursor, 'rows_used': 0}
-            collection['source_refs'].append(ref)
-            collection['source_ref'] = collection['source_ref'] or ref
-            collection['pages'].append(page_record)
+    def _evidence_pages(self, s, disease, target, rows, collections):
+        """Every evidence collection of one pair, one per datasource in request order (omitted = every
+        ot.EVIDENCE_DATASOURCES value), each on the shared pager; the first failed collection stops the rest
+        (`not_queried`). execution_coverage replays this method over saved calls to verify a saved copy."""
+        spec = getattr(s, 'evidence_query', None)
+        relation = spec.relation if spec else 'direct'
+        for datasource in (spec.datasource_ids if spec else None) or ot.EVIDENCE_DATASOURCES:
+            collections.append(self._new_collection(s, {
+                'disease_id': disease, 'target_id': target, 'datasource_id': datasource, 'relation_request': relation,
+                'count_scope': 'disease_and_descendants'}, state='not_queried') | {
+                'failure_reason': None, 'relation_counts': {}, 'excluded_relation_counts': {}, 'datasource_counts': {}})
+
+        def native(raw):
             record = raw.get('disease')
             if not record or record.get('id') != disease:
                 raise PaginationError('Disease identity mismatch')
-            data = record.get('evidences')
-            count, page = (data or {}).get('count'), (data or {}).get('rows')
-            next_cursor = (data or {}).get('cursor')
-            if (isinstance(count, bool) or not isinstance(count, int) or count < 0 or not isinstance(page, list)
-                    or len(page) > size):
-                raise PaginationError('Invalid evidences page')
-            if collection['total_count'] is not None and collection['total_count'] != count:
-                raise PaginationError(f'evidences count changed during pagination: {collection["total_count"]} -> {count}')
-            collection['total_count'] = count
-            if collection['returned_count'] + len(page) > count:
-                raise PaginationError('evidences rows exceed the native count')
-            wanted = count if limit is None else min(limit, count)
-            if not page and collection['returned_count'] < wanted:
-                raise PaginationError('evidences page returned no rows before the native count')
-            for offset, row in enumerate(page):
-                if collection['returned_count'] >= wanted:
-                    break  # bounded: rows past the limit stay only in the raw page
-                rows.append(self._evidence_row(collection, row, ref, offset, seen))
-                collection['returned_count'] += 1
-                page_record['rows_used'] += 1
-            if collection['returned_count'] >= wanted:
-                break
-            if not next_cursor or next_cursor == cursor:
-                if limit is None:
-                    raise PaginationError('evidences cursor ended before the native count')
-                collection['pagination_state'] = 'source_short_page'
-                break
-            cursor = next_cursor
+            return record.get('evidences')
+
+        for collection in collections:
+            def select(row, collection=collection):
+                # direct request: rows of another or no disease are examined (counted) but never collection rows.
+                label = self._evidence_relation(collection, row)[0]
+                if relation == 'direct' and label != 'direct':
+                    excluded = collection['excluded_relation_counts']
+                    excluded[label] = excluded.get(label, 0) + 1
+                    return False
+                return True
+
+            def keep(row, ref, offset, collection=collection):
+                rows.append(self._evidence_entry(collection, row, ref, offset, *self._evidence_relation(collection, row)))
+            try:
+                self._collect(s, collection, ot.PAIR_EVIDENCE_QUERY,
+                              {'efoId': disease, 'ensemblId': target, 'datasourceIds': [collection['datasource_id']]},
+                              'evidences', native, lambda row, c=collection: self._evidence_identity(c, row), keep,
+                              select)
+            except ot.OpenTargetsQuerySizeError:
+                collection['failure_reason'] = 'source_query_size_limit'  # D1: fail closed, no narrower fallback
+                raise
 
     @staticmethod
-    def _evidence_row(collection, row, ref, offset, seen):
-        """Index entry of one native evidence row: identity checks + direct/indirect/undetermined label, native values
-        copied unchanged (the record itself stays in the call's raw_response at `pointer`)."""
+    def _evidence_identity(collection, row):
+        """Native id of one evidence row after its identity checks (object, requested target and datasource)."""
         if not isinstance(row, dict):
             raise PaginationError('Evidence row is not an object')
-        disease, target, datasource = collection['disease_id'], collection['target_id'], collection['datasource_id']
+        target, datasource = collection['target_id'], collection['datasource_id']
         if (row.get('target') or {}).get('id') != target:
             raise PaginationError('Evidence row target identity mismatch')
         if datasource and row.get('datasourceId') != datasource:
@@ -535,27 +528,52 @@ class PlanExecutor:
         evidence_id = row.get('id')
         if not isinstance(evidence_id, str) or not evidence_id:
             raise PaginationError('Evidence row without native id')
+        return evidence_id
+
+    @staticmethod
+    def _evidence_relation(collection, row):
+        """(relation, basis) of one row on the 26.12 contract: the source scope always includes descendants, so a row
+        of another disease is indirect by that contract (descendant set not re-verified); no row disease ->
+        undetermined."""
+        row_disease = (row.get('disease') or {}).get('id')
+        if not isinstance(row_disease, str) or not row_disease:
+            return 'undetermined', 'row_disease_missing'
+        if row_disease == collection['disease_id']:
+            return 'direct', 'row_disease_equals_queried_disease'
+        return 'indirect', 'row_disease_differs_scope_includes_descendants'
+
+    @staticmethod
+    def _evidence_entry(collection, row, ref, offset, relation, basis):
+        """Index entry of one kept evidence row + its counts; native values copied unchanged (the record itself stays
+        in the call's raw_response at `pointer`)."""
+        counts = collection['relation_counts']
+        counts[relation] = counts.get(relation, 0) + 1
+        by_source = collection['datasource_counts']
+        by_source[row.get('datasourceId')] = by_source.get(row.get('datasourceId'), 0) + 1
+        return {'disease_id': collection['disease_id'], 'target_id': collection['target_id'], 'evidence_id': row['id'],
+                'datasource_id': row.get('datasourceId'), 'datatype_id': row.get('datatypeId'),
+                'row_disease_id': (row.get('disease') or {}).get('id'), 'relation': relation, 'relation_basis': basis,
+                'native_score': row.get('score'), 'native_resource_score': row.get('resourceScore'),
+                'source_ref': ref, 'pointer': f'/disease/evidences/rows/{offset}'}
+
+    @staticmethod
+    def _evidence_row(collection, row, ref, offset, seen):
+        """Index entry of one row of a saved 26.09 (cursor contract) page, for execution_coverage's legacy verifier
+        only: identity checks + repeat + label by the recorded `enable_indirect` request."""
+        evidence_id = PlanExecutor._evidence_identity(collection, row)
         if evidence_id in seen:
             raise PaginationError(f'Repeated evidence {evidence_id} across evidences pages')
         seen.add(evidence_id)
         row_disease = (row.get('disease') or {}).get('id')
         if not isinstance(row_disease, str) or not row_disease:
             relation, basis = 'undetermined', 'row_disease_missing'
-        elif row_disease == disease:
+        elif row_disease == collection['disease_id']:
             relation, basis = 'direct', 'row_disease_equals_queried_disease'
         elif collection['enable_indirect']:
             relation, basis = 'indirect', 'row_disease_differs_indirect_requested'
         else:
             relation, basis = 'undetermined', 'row_disease_differs_indirect_not_requested'
-        counts = collection['relation_counts']
-        counts[relation] = counts.get(relation, 0) + 1
-        by_source = collection['datasource_counts']
-        by_source[row.get('datasourceId')] = by_source.get(row.get('datasourceId'), 0) + 1
-        return {'disease_id': disease, 'target_id': target, 'evidence_id': evidence_id,
-                'datasource_id': row.get('datasourceId'), 'datatype_id': row.get('datatypeId'),
-                'row_disease_id': row_disease, 'relation': relation, 'relation_basis': basis,
-                'native_score': row.get('score'), 'native_resource_score': row.get('resourceScore'),
-                'source_ref': ref, 'pointer': f'/disease/evidences/rows/{offset}'}
+        return PlanExecutor._evidence_entry(collection, row, ref, offset, relation, basis)
 
     def _normal_tissue_expression(self, s, entities, upstream):
         _, _, targets = self._bound_inputs(s, entities, upstream)

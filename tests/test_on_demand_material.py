@@ -13,6 +13,8 @@ import test_chembl_query_execution as cq
 import test_pair_evidence as pe
 from test_pair_evidence import CHILD, DISEASE, TARGET
 
+EVA = {'datasource_ids': ['eva']}  # one collection: omitted datasources = every 26.12 datasource
+
 
 def saved(report):
     """The report as saved to disk: in memory, step copies alias raw rows (and shared fixtures)."""
@@ -33,14 +35,16 @@ def page_shape(page):
     if page is None:
         return None
     pointer, rows, total = page['native']
-    assert [r['json_pointer'] for r in page['records']] == [f'{pointer}/{i}' for i in range(len(rows))]
+    # Records name their own rows (26.12 row_offsets): increasing offsets inside the native page, not always a prefix.
+    offsets = [int(r['json_pointer'].removeprefix(pointer + '/')) for r in page['records']]
+    assert offsets == sorted(set(offsets)) and all(0 <= o < len(rows) for o in offsets)
     return [r['json_pointer'] for r in page['records']], total, page['truncated']
 
 
 # --- Open Targets pair evidence ---------------------------------------------------------------------------------
 
 def test_complete_collection_pages_carry_every_used_row(monkeypatch):
-    report = pe.run(monkeypatch, pe.pair_plan({'scope': 'complete'}), pe.server(pe.evidence(5), calls=[]), page_size=2)
+    report = pe.run(monkeypatch, pe.pair_plan({'scope': 'complete'}, EVA), pe.server(pe.evidence(5, 'eva'), calls=[]), page_size=2)
     pages = native_pages(report)
     shapes = [page_shape(pages[c['call_id']]) for c in ev_calls(report)]
     rows = '/disease/evidences/rows/'
@@ -48,31 +52,31 @@ def test_complete_collection_pages_carry_every_used_row(monkeypatch):
     first = pages[ev_calls(report)[0]['call_id']]
     assert (first['material_kind'], first['subject_ref']) == ('pair_evidence', f'pair:{DISEASE}:{TARGET}')
     assert first['records'][1] == dict(
-        json_pointer=rows + '1', record_id='chembl-1', evidence_id='chembl-1', datasource_id='chembl',
-        datatype_id='known_drug', target_id=TARGET, requested_disease_id=DISEASE, row_disease_id=DISEASE,
+        json_pointer=rows + '1', record_id='eva-1', evidence_id='eva-1', datasource_id='eva',
+        datatype_id='clinical', target_id=TARGET, requested_disease_id=DISEASE, row_disease_id=DISEASE,
         relation_request='direct', relation='direct', relation_basis='row_disease_equals_queried_disease')
     call = ev_calls(report)[0]
     assert first['native'][1][1] is resolve_json_pointer(call['raw_response'], rows + '1')
 
 
 def test_bounded_limit_keeps_rows_past_the_limit_raw_only(monkeypatch):
-    report = pe.run(monkeypatch, pe.pair_plan({'scope': 'bounded', 'limit': 3}), pe.server(pe.evidence(10), calls=[]),
+    report = pe.run(monkeypatch, pe.pair_plan({'scope': 'bounded', 'limit': 3}, EVA), pe.server(pe.evidence(10, 'eva'), calls=[]),
                     page_size=2)
     first, second = (native_pages(report)[c['call_id']] for c in ev_calls(report))
     assert len(ev_calls(report)[1]['raw_response']['disease']['evidences']['rows']) == 2
     assert page_shape(second) == (['/disease/evidences/rows/0'], 10, True)
-    assert [r['record_id'] for r in first['records'] + second['records']] == ['chembl-0', 'chembl-1', 'chembl-2']
+    assert [r['record_id'] for r in first['records'] + second['records']] == ['eva-0', 'eva-1', 'eva-2']
 
 
 def test_empty_collection_is_a_valid_zero_row_page(monkeypatch):
-    report = pe.run(monkeypatch, pe.pair_plan(), pe.server([], calls=[]))
+    report = pe.run(monkeypatch, pe.pair_plan(None, EVA), pe.server([], calls=[]))
     (call,) = ev_calls(report)
     assert page_shape(native_pages(report)[call['call_id']]) == ([], 0, False)
 
 
 def test_failed_calls_are_excluded_and_fetched_pages_kept_partial(monkeypatch):
-    report = pe.run(monkeypatch, pe.pair_plan({'scope': 'complete'}, {'datasource_ids': ['chembl', 'eva']}),
-                    pe.server(pe.evidence(5) + pe.evidence(2, 'eva'), calls=[], fail_on=1), page_size=2)
+    report = pe.run(monkeypatch, pe.pair_plan({'scope': 'complete'}, {'datasource_ids': ['eva', 'impc']}),
+                    pe.server(pe.evidence(5, 'eva') + pe.evidence(2, 'impc'), calls=[], fail_on=1), page_size=2)
     fetched, failed = ev_calls(report)
     pages = native_pages(report)
     assert page_shape(pages[fetched['call_id']])[1:] == (5, True)
@@ -80,21 +84,21 @@ def test_failed_calls_are_excluded_and_fetched_pages_kept_partial(monkeypatch):
 
 
 def test_first_page_failure_yields_no_material(monkeypatch):
-    report = pe.run(monkeypatch, pe.pair_plan(), pe.server(pe.evidence(1), calls=[], fail_on=0))
+    report = pe.run(monkeypatch, pe.pair_plan(None, EVA), pe.server(pe.evidence(1, 'eva'), calls=[], fail_on=0))
     (failed,) = ev_calls(report)
     assert native_pages(report) == {failed['call_id']: None}
 
 
 @pytest.mark.parametrize('kwargs, used', [
     # Bad row after a valid one: the valid prefix of the page stays, the foreign-target row never does.
-    (dict(mutate=(0, lambda page: [page[0], {**page[1], 'target': {'id': 'ENSG_OTHER'}}])), [['chembl-0']]),
-    (dict(mutate=(1, lambda page: [{**page[0], 'target': {'id': 'ENSG_OTHER'}}])), [['chembl-0', 'chembl-1'], None]),
-    (dict(mutate=(1, lambda page: [{**page[0], 'id': 'chembl-0'}] + page[1:])), [['chembl-0', 'chembl-1'], None]),
-    (dict(count_change_on=1), [['chembl-0', 'chembl-1'], None]),
-    (dict(mutate=(1, lambda page: [])), [['chembl-0', 'chembl-1'], None]),
+    (dict(mutate=(0, lambda page: [page[0], {**page[1], 'target': {'id': 'ENSG_OTHER'}}])), [['eva-0']]),
+    (dict(mutate=(1, lambda page: [{**page[0], 'target': {'id': 'ENSG_OTHER'}}])), [['eva-0', 'eva-1'], None]),
+    (dict(mutate=(1, lambda page: [{**page[0], 'id': 'eva-0'}] + page[1:])), [['eva-0', 'eva-1'], None]),
+    (dict(count_change_on=1), [['eva-0', 'eva-1'], None]),
+    (dict(mutate=(1, lambda page: [])), [['eva-0', 'eva-1'], None]),
 ])
 def test_invalid_page_keeps_only_its_validated_rows(monkeypatch, kwargs, used):
-    report = pe.run(monkeypatch, pe.pair_plan({'scope': 'complete'}), pe.server(pe.evidence(5), calls=[], **kwargs),
+    report = pe.run(monkeypatch, pe.pair_plan({'scope': 'complete'}, EVA), pe.server(pe.evidence(5, 'eva'), calls=[], **kwargs),
                     page_size=2)
     assert pe.step(report)['status'] == 'error'
     pages = native_pages(report)
@@ -117,11 +121,12 @@ def test_relation_and_requested_vs_row_disease_never_count_indirect_as_direct(mo
         ('nodisease-0', DISEASE, None, 'undetermined', 'direct_and_indirect')]
 
 
-def test_foreign_disease_without_indirect_request_is_undetermined(monkeypatch):
-    child = lambda page: [{**r, 'disease': {'id': CHILD}} for r in page]
-    report = pe.run(monkeypatch, pe.pair_plan(), pe.server(pe.evidence(1), calls=[], mutate=(0, child)))
+def test_direct_request_never_delivers_another_disease_row(monkeypatch):
+    rows = pe.evidence(1, 'eva', disease=CHILD, prefix='child') + pe.evidence(1, 'eva')
+    report = pe.run(monkeypatch, pe.pair_plan(None, EVA), pe.server(rows, calls=[]))
     ((record,),) = [p['records'] for p in native_pages(report).values()]
-    assert (record['row_disease_id'], record['relation']) == (CHILD, 'undetermined')
+    assert (record['json_pointer'], record['row_disease_id'], record['relation']) == (
+        '/disease/evidences/rows/1', DISEASE, 'direct')
 
 
 def _first_page(report):
@@ -133,7 +138,8 @@ def _first_page(report):
     lambda r: ev_result(r)['pair_evidence'][1].update(row_disease_id=DISEASE),       # actual disease rewritten
     lambda r: ev_result(r)['pair_evidence'].pop(),                                   # index row dropped
     lambda r: ev_calls(r)[0]['raw_response']['disease']['evidences']['rows'][1]['disease'].update(id=DISEASE),
-    lambda r: _first_page(r).update(enable_indirect=False),
+    lambda r: _first_page(r).update(count_scope='disease'),
+    lambda r: _first_page(r)['pages'][0].update(row_offsets=[1, 0]),
     lambda r: _first_page(r)['relation_counts'].update(indirect=0, direct=2),
     lambda r: ev_calls(r)[0]['arguments']['variables'].update(ensemblId='ENSG_OTHER'),  # foreign ID in request
     lambda r: ev_calls(r)[0].update(status='error'),
@@ -151,18 +157,18 @@ def test_edited_evidence_copy_is_detected(monkeypatch, edit):
 
 
 def test_rows_used_raised_past_the_limit_is_detected(monkeypatch):
-    report = saved(pe.run(monkeypatch, pe.pair_plan({'scope': 'bounded', 'limit': 3}),
-                          pe.server(pe.evidence(10), calls=[]), page_size=2))
+    report = saved(pe.run(monkeypatch, pe.pair_plan({'scope': 'bounded', 'limit': 3}, EVA),
+                          pe.server(pe.evidence(10, 'eva'), calls=[]), page_size=2))
     collection = _first_page(report)
     second = ev_calls(report)[1]
-    extra = {**ev_result(report)['pair_evidence'][-1], 'evidence_id': 'chembl-3',
+    extra = {**ev_result(report)['pair_evidence'][-1], 'evidence_id': 'eva-3',
              'pointer': '/disease/evidences/rows/1', 'native_score': 0.87}
     ev_result(report)['pair_evidence'].append(extra)  # copies edited consistently; the Plan limit is not
-    collection['pages'][1]['rows_used'] = 2
+    collection['pages'][1].update(rows_used=2, row_offsets=[0, 1])
     collection['returned_count'] = 4
     collection['relation_counts'] = {'direct': 4}
-    collection['datasource_counts'] = {'chembl': 4}
-    assert second['raw_response']['disease']['evidences']['rows'][1]['id'] == 'chembl-3'
+    collection['datasource_counts'] = {'eva': 4}
+    assert second['raw_response']['disease']['evidences']['rows'][1]['id'] == 'eva-3'
     with pytest.raises(EditedCopyError):
         native_pages(report)
 
@@ -283,12 +289,12 @@ def assert_page_records(preparation, report, pages):
 
 
 def test_bounded_pair_evidence_prepares_only_used_rows(monkeypatch):
-    report = pe.run(monkeypatch, pe.pair_plan({'scope': 'bounded', 'limit': 3}), pe.server(pe.evidence(10), calls=[]),
+    report = pe.run(monkeypatch, pe.pair_plan({'scope': 'bounded', 'limit': 3}, EVA), pe.server(pe.evidence(10, 'eva'), calls=[]),
                     page_size=2)
     preparation = prepare_execution(report)  # verify_execution_preparation included
     assert_page_records(preparation, report, native_pages(report))
     assert [r.record_id for c in ev_calls(report) for r in by_call(preparation)[c['call_id']]] == [
-        'chembl-0', 'chembl-1', 'chembl-2']
+        'eva-0', 'eva-1', 'eva-2']
     assert [(c['state'], c['returned_count'], c['total_count']) for c in coverage(preparation, 'pair_evidence')] == [
         ('partial', 2, 10), ('partial', 1, 10)]
     assert all(c['snapshot_ids'] for c in coverage(preparation, 'pair_evidence'))
@@ -299,7 +305,7 @@ def test_bounded_pair_evidence_prepares_only_used_rows(monkeypatch):
 
 
 def test_complete_pair_evidence_prepares_every_row_with_identity(monkeypatch):
-    report = pe.run(monkeypatch, pe.pair_plan({'scope': 'complete'}), pe.server(pe.evidence(5), calls=[]), page_size=2)
+    report = pe.run(monkeypatch, pe.pair_plan({'scope': 'complete'}, EVA), pe.server(pe.evidence(5, 'eva'), calls=[]), page_size=2)
     preparation = prepare_execution(report)
     assert_page_records(preparation, report, native_pages(report))
     identities = preparation.query_context['native_record_identities']
@@ -312,8 +318,8 @@ def test_complete_pair_evidence_prepares_every_row_with_identity(monkeypatch):
 
 
 def test_failed_pair_page_prepares_nothing_and_keeps_fetched_rows_partial(monkeypatch):
-    report = pe.run(monkeypatch, pe.pair_plan({'scope': 'complete'}, {'datasource_ids': ['chembl', 'eva']}),
-                    pe.server(pe.evidence(5) + pe.evidence(2, 'eva'), calls=[], fail_on=1), page_size=2)
+    report = pe.run(monkeypatch, pe.pair_plan({'scope': 'complete'}, {'datasource_ids': ['eva', 'impc']}),
+                    pe.server(pe.evidence(5, 'eva') + pe.evidence(2, 'impc'), calls=[], fail_on=1), page_size=2)
     preparation = prepare_execution(report)
     fetched, failed = ev_calls(report)
     assert_page_records(preparation, report, native_pages(report))
@@ -324,11 +330,11 @@ def test_failed_pair_page_prepares_nothing_and_keeps_fetched_rows_partial(monkey
 
 def test_invalid_pair_page_keeps_its_validated_prefix_only(monkeypatch):
     bad = lambda page: [page[0], {**page[1], 'target': {'id': 'ENSG_OTHER'}}]
-    report = pe.run(monkeypatch, pe.pair_plan({'scope': 'complete'}), pe.server(pe.evidence(5), calls=[], mutate=(0, bad)),
+    report = pe.run(monkeypatch, pe.pair_plan({'scope': 'complete'}, EVA), pe.server(pe.evidence(5, 'eva'), calls=[], mutate=(0, bad)),
                     page_size=2)
     preparation = prepare_execution(report)
     (call,) = ev_calls(report)
-    assert [r.record_id for r in by_call(preparation)[call['call_id']]] == ['chembl-0']
+    assert [r.record_id for r in by_call(preparation)[call['call_id']]] == ['eva-0']
     assert 'ENSG_OTHER' not in json.dumps([r.raw_record for r in preparation.source_records])
 
 
@@ -454,13 +460,13 @@ def test_agent2_reader_delivers_traceable_pair_evidence_with_relation(monkeypatc
 
 
 def test_agent2_reader_delivers_bounded_scope_only(monkeypatch, tmp_path):
-    report = saved(pe.run(monkeypatch, pe.pair_plan({'scope': 'bounded', 'limit': 3}),
-                          pe.server(pe.evidence(10), calls=[]), page_size=2))
+    report = saved(pe.run(monkeypatch, pe.pair_plan({'scope': 'bounded', 'limit': 3}, EVA),
+                          pe.server(pe.evidence(10, 'eva'), calls=[]), page_size=2))
     view = Agent2MaterialReader(manifest_run(report, tmp_path / 'run')).select(target_id=TARGET)
     refs = {c['call_id'] for c in ev_calls(report)}
     ids = [m['native_identity']['record_id'] for sid, m in view['materials'].items()
            if view['references'][sid]['call_id'] in refs]
-    assert ids == ['chembl-0', 'chembl-1', 'chembl-2']
+    assert ids == ['eva-0', 'eva-1', 'eva-2']
     assert [c['truncated'] for c in view['context']['collections'] if c['datasource_id'] in refs] == [True, True]
 
 
@@ -498,7 +504,7 @@ def test_missing_mapping_does_not_require_a_mechanism_call(monkeypatch):
 
 
 def test_relation_request_must_match_the_plan(monkeypatch):
-    report = pe.run(monkeypatch, pe.pair_plan(), pe.server(pe.evidence(1), calls=[]))
+    report = pe.run(monkeypatch, pe.pair_plan(None, EVA), pe.server(pe.evidence(1, 'eva'), calls=[]))
     ev_result(report)['evidence_collections'][0]['relation_request'] = 'direct_and_indirect'
     with pytest.raises(EditedCopyError):
         native_pages(report)

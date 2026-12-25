@@ -31,15 +31,12 @@ _META_FIELDS = {'__type': {'name': '__type', 'args': [{'name': 'name', 'defaultV
 
 # Query constants still written for the legacy 26.09 schema, with their exact errors on 26.12. An entry is removed by
 # the change that ports the query; a new or changed error fails here.
-LEGACY_SHAPED = {
-    'PAIR_EVIDENCE_QUERY': {
-        '.disease.evidences: unknown argument enableIndirect',
-        '.disease.evidences: unknown argument size',
-        '.disease.evidences: unknown argument cursor',
-        '.disease.evidences: argument datasourceIds: variable $datasourceIds [String!] not allowed for [Datasource!]',
-        '.disease.evidences.cursor: unknown field on EvidencePage',
-        '.disease.evidences.rows.pubMedCentralIds: unknown field on Evidence'},
-}
+LEGACY_SHAPED = {}
+
+
+def test_evidence_datasources_are_the_release_enum_in_snapshot_order():
+    # One collection per datasource when none is requested; runtime_findings refuses any other value before a call.
+    assert list(ot.EVIDENCE_DATASOURCES) == [e['name'] for e in _TYPES['Datasource']['enumValues']]
 
 
 # --- parser -------------------------------------------------------------------------------------------------------

@@ -1,0 +1,39 @@
+{
+ "endpoint": "https://api.platform.opentargets.org/graphql",
+ "requested_at": "2026-12-25T08:22:11.571571+00:00",
+ "elapsed_s": 0.343,
+ "request": {
+  "query": "query DiseaseTargetPairEvidence($efoId: String!, $ensemblId: String!, $datasourceIds: [Datasource!]!, $page: Page!) {\n  meta { name apiVersion { year month revision } dataVersion { year month revision } dataNamespace }\n  disease(efoId: $efoId) {\n    id\n    name\n    evidences(ensemblIds: [$ensemblId], datasourceIds: $datasourceIds, page: $page) {\n      count\n      rows { id score datasourceId datatypeId resourceScore disease { id name } target { id approvedSymbol } drug { id name } diseaseFromSource diseaseFromSourceId diseaseFromSourceMappedId targetFromSource targetFromSourceId targetModulation literature urls { niceName url } studyId studyOverview studyStartDate projectId cohortId cohortShortName cohortDescription studySampleSize studyCases studyCasesWithQualifyingVariants confidence clinicalStage clinicalReportId clinicalSignificances trialWhyStopped trialStopReasonCategories allelicRequirements alleleOrigins variantRsId variantAminoacidDescriptions biomarkerName drugFromSource oddsRatio oddsRatioConfidenceIntervalLower oddsRatioConfidenceIntervalUpper beta betaConfidenceIntervalLower betaConfidenceIntervalUpper pValueMantissa pValueExponent statisticalMethod statisticalMethodOverview ancestry ancestryId directionOnTarget directionOnTrait publicationYear publicationFirstAuthor publicationDate evidenceDate releaseVersion releaseDate }\n    }\n  }\n}\n",
+  "variables": {
+   "efoId": "MONDO_0004975",
+   "ensemblId": "ENSG00000142192",
+   "datasourceIds": [
+    "ot_crispr_validation"
+   ],
+   "page": {
+    "index": 0,
+    "size": 2
+   }
+  }
+ },
+ "http_status": 200,
+ "response_headers": {
+  "Server": "nginx/1.31.11",
+  "Date": "Fri, 25 Dec 2026 08:22:12 GMT",
+  "Content-Type": "application/json"
+ },
+ "response": {
+  "data": null,
+  "errors": [
+   {
+    "message": "Invalid value for argument \"datasourceIds.0\", enumeration type \"Datasource\" does not contain the value \"ot_crispr_validation\"",
+    "locations": [
+     {
+      "line": 6,
+      "column": 41
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -173,25 +173,29 @@ query KnownDrugs($ensemblId: String!, $pageIndex: Int!, $pageSize: Int!) {
 }
 """ % (META_SELECTION, KNOWN_DRUGS_SORT)
 
-# disease.evidences for one verified pair, written for the legacy 26.09 schema: invalid on ENDPOINT (enableIndirect,
-# size, cursor, pubMedCentralIds, warningMessage gone; enum datasourceIds), where the call fails visibly. Arguments and every
-# selected field checked against the public platform-api source at PAIR_EVIDENCE_SCHEMA_RELEASE
-# (app/models/gql/Objects.scala `evidences`, `evidenceImp`; app/models/gql/Arguments.scala;
-# app/models/entities/Evidences.scala); v26.9.1, the last 26.09 build, changes no evidence argument or field:
-#   evidences(ensemblIds:[String!]!, enableIndirect:Boolean (server default TRUE = query disease + descendants),
-#             datasourceIds:[String!] (null = all), size:Int (default 25, max 3000), cursor:String) -> {count cursor rows}
-#   rows ordered by native score desc (server-fixed). targetId/diseaseId/drugId/pmcIds are exposed only as
-#   target{}/disease{}/drug{}/pubMedCentralIds. Fixed selection, no introspection: no extra call per run; a field
-#   removed by a later release fails the call visibly (GraphQL error), never silently drops it.
-# Not selected (object lists needing per-type selections): biomarkers, diseaseCellLines, mutatedSamples,
+# disease.evidences of one verified pair on API_CONTRACT (snapshot-validated, tests/test_opentargets_schema.py):
+#   evidences(ensemblIds:[String!]!, datasourceIds:[Datasource!], page:Page!={index:0,size:10}) -> {count rows}
+#   scope always = queried disease + ontology descendants (no argument turns it off; probe 06: AD/APP eva count 450 =
+#   415 MONDO_0004975 rows + 35 descendant rows) -> relation `direct` is filtered here by row disease, never by the
+#   source. Order score desc, id asc; index = page NUMBER; past-end page -> rows [] with the count unchanged.
+#   Server fails a scope over ~24k evidence ids with GraphQL error "Code: 62 ... Max query size exceeded" whatever the
+#   page size (probes 14, 15) -> OpenTargetsQuerySizeError, never retried or narrowed.
+#   Sibling `evidences` fields of one disease share one DataLoader batch: one failing key fails all (probe 05) ->
+#   exactly one datasource per request (EVIDENCE_DATASOURCES, one collection each).
+# Fixed selection = the 26.09 one minus pubMedCentralIds (gone) and warningMessage (deprecated); probe 07 returned
+# every field. Not selected (object lists needing per-type selections): biomarkers, diseaseCellLines, mutatedSamples,
 # textMiningSentences, pathways, diseaseModelAssociated*Phenotypes, biomarkerList, assays, validationReadouts,
 # credibleSet, variant, variantFunctionalConsequence*, drugResponse.
-PAIR_EVIDENCE_SCHEMA_RELEASE = "opentargets/platform-api v26.9.0"
+# Datasource enum of the pinned release, snapshot order (test-checked against the introspection snapshot).
+EVIDENCE_DATASOURCES = (
+    "clinical_precedence", "gwas_credible_sets", "gene_burden", "eva", "genomics_england", "gene2phenotype",
+    "uniprot_literature", "uniprot_variants", "orphanet", "clingen", "cancer_gene_census", "intogen", "eva_somatic",
+    "cancer_biomarkers", "crispr_screen", "crispr", "reactome", "europepmc", "expression_atlas", "impc")
 PAIR_EVIDENCE_ROW_FIELDS = (
     "id score datasourceId datatypeId resourceScore "
     "disease { id name } target { id approvedSymbol } drug { id name } "
     "diseaseFromSource diseaseFromSourceId diseaseFromSourceMappedId targetFromSource targetFromSourceId "
-    "targetModulation literature pubMedCentralIds urls { niceName url } "
+    "targetModulation literature urls { niceName url } "
     "studyId studyOverview studyStartDate projectId cohortId cohortShortName cohortDescription studySampleSize "
     "studyCases studyCasesWithQualifyingVariants confidence clinicalStage clinicalReportId clinicalSignificances "
     "trialWhyStopped trialStopReasonCategories allelicRequirements alleleOrigins variantRsId "
@@ -199,19 +203,17 @@ PAIR_EVIDENCE_ROW_FIELDS = (
     "oddsRatioConfidenceIntervalUpper beta betaConfidenceIntervalLower betaConfidenceIntervalUpper "
     "pValueMantissa pValueExponent statisticalMethod statisticalMethodOverview ancestry ancestryId "
     "directionOnTarget directionOnTrait publicationYear publicationFirstAuthor publicationDate evidenceDate "
-    "releaseVersion releaseDate warningMessage"
+    "releaseVersion releaseDate"
 )
 PAIR_EVIDENCE_QUERY = """
-query DiseaseTargetPairEvidence($efoId: String!, $ensemblId: String!, $enableIndirect: Boolean!,
-                                $datasourceIds: [String!], $size: Int!, $cursor: String) {
+query DiseaseTargetPairEvidence($efoId: String!, $ensemblId: String!, $datasourceIds: [Datasource!]!,
+                                $pageIndex: Int!, $pageSize: Int!) {
   %s
   disease(efoId: $efoId) {
     id
     name
-    evidences(ensemblIds: [$ensemblId], enableIndirect: $enableIndirect, datasourceIds: $datasourceIds,
-              size: $size, cursor: $cursor) {
+    evidences(ensemblIds: [$ensemblId], datasourceIds: $datasourceIds, page: {index: $pageIndex, size: $pageSize}) {
       count
-      cursor
       rows { %s }
     }
   }
@@ -239,6 +241,11 @@ query TypeFields($typeName: String!) {
 
 class OpenTargetsError(RuntimeError):
     """Raised when Open Targets cannot return a usable response."""
+
+
+class OpenTargetsQuerySizeError(OpenTargetsError):
+    """Source-side ClickHouse max_query_size failure (GraphQL error `Code: 62 ... Max query size exceeded`): the
+    request's scope is too large for the server, whatever the page size (PAIR_EVIDENCE_QUERY comment)."""
 
 
 class _SourceRetry(Retry):
@@ -279,7 +286,9 @@ def _graphql(query: str, variables: dict[str, Any]) -> dict[str, Any]:
                 error.get("message", "GraphQL error")
                 for error in payload["errors"]
             )
-            raise OpenTargetsError(
+            size_limit = any("Code: 62." in str(error.get("message")) and "Max query size exceeded" in
+                             str(error.get("message")) for error in payload["errors"])
+            raise (OpenTargetsQuerySizeError if size_limit else OpenTargetsError)(
                 f"Open Targets GraphQL error (HTTP {response.status_code}): {message}"
             )
         response.raise_for_status()

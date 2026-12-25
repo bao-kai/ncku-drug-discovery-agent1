@@ -1,0 +1,190 @@
+{
+ "endpoint": "https://api.platform.opentargets.org/graphql",
+ "requested_at": "2026-12-25T08:22:10.692074+00:00",
+ "elapsed_s": 0.453,
+ "request": {
+  "query": "query DiseaseTargetPairEvidence($efoId: String!, $ensemblId: String!, $datasourceIds: [Datasource!]!, $page: Page!) {\n  meta { name apiVersion { year month revision } dataVersion { year month revision } dataNamespace }\n  disease(efoId: $efoId) {\n    id\n    name\n    evidences(ensemblIds: [$ensemblId], datasourceIds: $datasourceIds, page: $page) {\n      count\n      rows { id score datasourceId datatypeId resourceScore disease { id name } target { id approvedSymbol } drug { id name } diseaseFromSource diseaseFromSourceId diseaseFromSourceMappedId targetFromSource targetFromSourceId targetModulation literature urls { niceName url } studyId studyOverview studyStartDate projectId cohortId cohortShortName cohortDescription studySampleSize studyCases studyCasesWithQualifyingVariants confidence clinicalStage clinicalReportId clinicalSignificances trialWhyStopped trialStopReasonCategories allelicRequirements alleleOrigins variantRsId variantAminoacidDescriptions biomarkerName drugFromSource oddsRatio oddsRatioConfidenceIntervalLower oddsRatioConfidenceIntervalUpper beta betaConfidenceIntervalLower betaConfidenceIntervalUpper pValueMantissa pValueExponent statisticalMethod statisticalMethodOverview ancestry ancestryId directionOnTarget directionOnTrait publicationYear publicationFirstAuthor publicationDate evidenceDate releaseVersion releaseDate }\n    }\n  }\n}\n",
+  "variables": {
+   "efoId": "MONDO_0004975",
+   "ensemblId": "ENSG00000142192",
+   "datasourceIds": [
+    "clinical_precedence"
+   ],
+   "page": {
+    "index": 0,
+    "size": 2
+   }
+  }
+ },
+ "http_status": 200,
+ "response_headers": {
+  "Server": "nginx/1.31.11",
+  "Date": "Fri, 25 Dec 2026 08:22:11 GMT",
+  "Content-Type": "application/json"
+ },
+ "response": {
+  "data": {
+   "meta": {
+    "name": "Open Targets platform API 26.12.0",
+    "apiVersion": {
+     "year": "26",
+     "month": "12",
+     "revision": "0"
+    },
+    "dataVersion": {
+     "year": "26",
+     "month": "12",
+     "revision": ""
+    },
+    "dataNamespace": "platform2612"
+   },
+   "disease": {
+    "id": "MONDO_0004975",
+    "name": "Alzheimer disease",
+    "evidences": {
+     "count": 137,
+     "rows": [
+      {
+       "id": "0b8606710f4e4192194ec969232a12f4f7c17f06",
+       "score": 1.0,
+       "datasourceId": "clinical_precedence",
+       "datatypeId": "clinical",
+       "resourceScore": null,
+       "diseaseFromSource": "Alzheimer's disease",
+       "diseaseFromSourceId": null,
+       "diseaseFromSourceMappedId": "MONDO_0004975",
+       "targetFromSource": null,
+       "targetFromSourceId": "ENSG00000142192",
+       "targetModulation": null,
+       "literature": [],
+       "urls": [],
+       "studyId": null,
+       "studyOverview": null,
+       "studyStartDate": "2026-01-01",
+       "projectId": null,
+       "cohortId": null,
+       "cohortShortName": null,
+       "cohortDescription": null,
+       "studySampleSize": null,
+       "studyCases": null,
+       "studyCasesWithQualifyingVariants": null,
+       "confidence": null,
+       "clinicalStage": "PHASE_4",
+       "clinicalReportId": "nct07604896",
+       "clinicalSignificances": [],
+       "trialWhyStopped": null,
+       "trialStopReasonCategories": [],
+       "allelicRequirements": [],
+       "alleleOrigins": [],
+       "variantRsId": null,
+       "variantAminoacidDescriptions": [],
+       "biomarkerName": null,
+       "drugFromSource": "lecanemab",
+       "oddsRatio": null,
+       "oddsRatioConfidenceIntervalLower": null,
+       "oddsRatioConfidenceIntervalUpper": null,
+       "beta": null,
+       "betaConfidenceIntervalLower": null,
+       "betaConfidenceIntervalUpper": null,
+       "pValueMantissa": null,
+       "pValueExponent": null,
+       "statisticalMethod": null,
+       "statisticalMethodOverview": null,
+       "ancestry": null,
+       "ancestryId": null,
+       "directionOnTarget": "LoF",
+       "directionOnTrait": "protect",
+       "publicationYear": null,
+       "publicationFirstAuthor": null,
+       "publicationDate": null,
+       "evidenceDate": "2026-01-01",
+       "releaseVersion": null,
+       "releaseDate": null,
+       "disease": {
+        "id": "MONDO_0004975",
+        "name": "Alzheimer disease"
+       },
+       "drug": {
+        "id": "CHEMBL3833321",
+        "name": "LECANEMAB"
+       },
+       "target": {
+        "id": "ENSG00000142192",
+        "approvedSymbol": "APP"
+       }
+      },
+      {
+       "id": "259617faf727676bb4e14f6882eb561024bf05df",
+       "score": 1.0,
+       "datasourceId": "clinical_precedence",
+       "datatypeId": "clinical",
+       "resourceScore": null,
+       "diseaseFromSource": "alzheimer ’ s disease",
+       "diseaseFromSourceId": null,
+       "diseaseFromSourceMappedId": "MONDO_0004975",
+       "targetFromSource": null,
+       "targetFromSourceId": "ENSG00000142192",
+       "targetModulation": null,
+       "literature": [],
+       "urls": [],
+       "studyId": null,
+       "studyOverview": null,
+       "studyStartDate": null,
+       "projectId": null,
+       "cohortId": null,
+       "cohortShortName": null,
+       "cohortDescription": null,
+       "studySampleSize": null,
+       "studyCases": null,
+       "studyCasesWithQualifyingVariants": null,
+       "confidence": null,
+       "clinicalStage": "APPROVAL",
+       "clinicalReportId": "ae7c4bd51f55ba8bb141fe2e2243f73b3ef6ddb1e4fc300f9270391810b70030",
+       "clinicalSignificances": [],
+       "trialWhyStopped": null,
+       "trialStopReasonCategories": [],
+       "allelicRequirements": [],
+       "alleleOrigins": [],
+       "variantRsId": null,
+       "variantAminoacidDescriptions": [],
+       "biomarkerName": null,
+       "drugFromSource": "lecanemab",
+       "oddsRatio": null,
+       "oddsRatioConfidenceIntervalLower": null,
+       "oddsRatioConfidenceIntervalUpper": null,
+       "beta": null,
+       "betaConfidenceIntervalLower": null,
+       "betaConfidenceIntervalUpper": null,
+       "pValueMantissa": null,
+       "pValueExponent": null,
+       "statisticalMethod": null,
+       "statisticalMethodOverview": null,
+       "ancestry": null,
+       "ancestryId": null,
+       "directionOnTarget": "LoF",
+       "directionOnTrait": "protect",
+       "publicationYear": null,
+       "publicationFirstAuthor": null,
+       "publicationDate": null,
+       "evidenceDate": "2023",
+       "releaseVersion": null,
+       "releaseDate": null,
+       "disease": {
+        "id": "MONDO_0004975",
+        "name": "Alzheimer disease"
+       },
+       "drug": {
+        "id": "CHEMBL3833321",
+        "name": "LECANEMAB"
+       },
+       "target": {
+        "id": "ENSG00000142192",
+        "approvedSymbol": "APP"
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

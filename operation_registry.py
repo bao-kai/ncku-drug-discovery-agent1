@@ -515,17 +515,17 @@ METRIC_REQUIREMENTS: dict[str, str] = {
 
 CollectionScope = Literal["bounded", "complete", "exact"]
 # Page size of the shared Open Targets page-number pager (plan_execution.PlanExecutor._page_native): associatedTargets,
-# baselineExpression, drugAndClinicalCandidates. 500 passed the 26.12 query-complexity limit for each of the three
-# (migration probe 12, 2026-12-25; the limit itself is server config, not in the API source).
+# baselineExpression, drugAndClinicalCandidates, disease.evidences. 500 passed the 26.12 query-complexity limit for
+# each (migration probes 11 = evidences with the full row selection, 12 = the other three, 2026-12-25; the limit
+# itself is server config, not in the API source).
 OPEN_TARGETS_PAGE_SIZE = 500
 # ClinicalTrials.gov / Europe PMC search tools request one native page of 20 (query_clinicaltrials, query_europepmc).
 TEXT_SEARCH_PAGE_SIZE = 20
 # Existing first-round discovery policy (top 10 candidates per disease).
 DISCOVERY_DEFAULT_LIMIT = 10
-# Open Targets disease.evidences: server default size 25, max 3000 (platform-api v26.9.0 Arguments.scala `pageSize`).
-# Bounded default = the server's own default page; page size 500 as for the other Open Targets pagers.
+# Open Targets disease.evidences bounded default: the project's own window of 25 rows per datasource collection (it
+# was the 26.09 server default page; the 26.12 default page is 10 and is never relied on: pages are explicit).
 EVIDENCE_DEFAULT_LIMIT = 25
-EVIDENCE_PAGE_SIZE = 500
 # Handlers whose executor pages to any bounded limit; the others serve a fixed window or upstream rows unchanged.
 _PAGED_LIMIT_HANDLERS = {"discover_targets", "pair_evidence"}
 
@@ -540,7 +540,7 @@ _TRIAL_FIELDS = ("/protocolSection/identificationModule", "/protocolSection/stat
                  "/resultsSection/outcomeMeasuresModule", "/resultsSection/participantFlowModule",
                  "/resultsSection/baselineCharacteristicsModule", "/resultsSection/moreInfoModule")
 _EVIDENCE_FIELDS = ("/id", "/score", "/datasourceId", "/datatypeId", "/disease/id", "/target/id", "/resourceScore",
-                    "/literature", "/pubMedCentralIds", "/urls", "/studyId", "/diseaseFromSource",
+                    "/literature", "/urls", "/studyId", "/diseaseFromSource",
                     "/diseaseFromSourceId", "/targetFromSourceId", "/confidence", "/releaseVersion")
 _PUBLICATION_FIELDS = ("/abstractText", "/title", "/pubYear", "/authorString", "/journalTitle", "/pmid", "/doi",
                        "/pubTypeList", "/fullTextUrlList", "/isOpenAccess", "/pmcid", "/inEPMC", "/hasPDF")
@@ -570,10 +570,14 @@ def _collection_capability(operation: str, source: str | None) -> CollectionCapa
     if handler == "pair_evidence":
         return CollectionCapability(
             scopes=["bounded", "complete"], default_scope="bounded", default_limit=EVIDENCE_DEFAULT_LIMIT,
-            page_size=EVIDENCE_PAGE_SIZE, fields=list(_EVIDENCE_FIELDS),
+            page_size=OPEN_TARGETS_PAGE_SIZE, fields=list(_EVIDENCE_FIELDS),
             default_fields=["/id", "/score", "/datasourceId", "/datatypeId"],
-            limitation="Native disease.evidences rows of one verified pair, score-descending, cursor-paged per requested "
-                       "datasource (or all); complete = every page, checked against the native count.")
+            limitation="Native disease.evidences rows of one verified pair, one collection per requested datasource "
+                       "(omitted = every datasource of the release), page-indexed, score descending then evidence id; "
+                       "source scope = the disease and its ontology descendants, relation=direct filtered here by row "
+                       "disease, limit counted in requested-relation rows; complete = every page, checked against the "
+                       "native count. A collection over about 24k evidence ids (descendants included) fails on the "
+                       "source (source_query_size_limit), without fallback.")
     if handler == "discover_targets":
         return CollectionCapability(
             scopes=["bounded", "complete"], default_scope="bounded", default_limit=DISCOVERY_DEFAULT_LIMIT,

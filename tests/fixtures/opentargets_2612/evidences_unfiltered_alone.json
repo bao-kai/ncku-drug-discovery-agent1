@@ -1,0 +1,40 @@
+{
+ "endpoint": "https://api.platform.opentargets.org/graphql",
+ "requested_at": "2026-12-25T08:23:02.642127+00:00",
+ "elapsed_s": 0.422,
+ "request": {
+  "query": "query EvAll($efoId: String!, $ensemblId: String!) { disease(efoId: $efoId) { id evidences(ensemblIds: [$ensemblId], page: {index: 0, size: 3}) { count rows { id score datasourceId disease { id } } } } }\n",
+  "variables": {
+   "efoId": "MONDO_0004975",
+   "ensemblId": "ENSG00000142192"
+  }
+ },
+ "http_status": 200,
+ "response_headers": {
+  "Server": "nginx/1.31.11",
+  "Date": "Fri, 25 Dec 2026 08:23:03 GMT",
+  "Content-Type": "application/json"
+ },
+ "response": {
+  "data": {
+   "disease": {
+    "id": "MONDO_0004975"
+   }
+  },
+  "errors": [
+   {
+    "message": "bad response: Code: 62. DB::Exception: Max query size exceeded (can be increased with the `max_query_size` setting): Syntax error: failed at position 1048561 ('25f346299ba21233): '25f346299ba21233. . (SYNTAX_ERROR) (version 26.8.2.7 (official build))",
+    "locations": [
+     {
+      "line": 1,
+      "column": 81
+     }
+    ],
+    "path": [
+     "disease",
+     "evidences"
+    ]
+   }
+  ]
+ }
+}

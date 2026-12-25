@@ -146,10 +146,10 @@ EXPECTED = {
                                               "retrieve_datasource_scores"]},
     **{(op, "open_targets"): ("open_targets", "graphql", "associations", {"efoId": "EFO_1", "pageSize": 10, "pageIndex": 0})
        for op in ["discover_targets", "discover_targets_per_disease"]},
-    # Default: direct evidence only, every datasource, first page of the server's own default size 25.
+    # Default: one collection per release datasource, first one first; first page of the bounded default 25.
     ("retrieve_datasource_evidence", "open_targets"): ("open_targets", "graphql", "pair_evidence", {
-        "efoId": "EFO_1", "ensemblId": "ENSG1", "enableIndirect": False, "datasourceIds": None, "size": 25,
-        "cursor": None}),
+        "efoId": "EFO_1", "ensemblId": "ENSG1", "datasourceIds": ["clinical_precedence"], "pageIndex": 0,
+        "pageSize": 25}),
     ("retrieve_target_drugs", "open_targets"): ("open_targets", "graphql", "drugAndClinicalCandidates",
                                                 {"ensemblId": "ENSG1", "pageIndex": 0, "pageSize": 500}),
     ("retrieve_target_drugs", "chembl"): ("chembl", "get_targets_by_accession", None, {

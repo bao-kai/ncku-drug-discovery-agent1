@@ -1,5 +1,6 @@
 """Runtime validation of the executable contract; vocabulary and bindings live in operation_registry."""
 import json
+import query_opentargets as ot
 from target_evidence_inventory import validate_numeric_filters
 from operation_registry import (
     CHEMBL_QUERY_OPERATIONS,
@@ -146,6 +147,12 @@ def runtime_findings(plan, human_confirmed_context=None):
         if s.evidence_query is not None and s.operation not in PAIR_EVIDENCE_OPERATIONS:
             issue('evidence_query has no executable binding for this operation; only '
                   f'{sorted(PAIR_EVIDENCE_OPERATIONS)} accept it')
+        if s.evidence_query is not None:
+            # The source rejects an unknown enum value for the whole request (probe 08); refused here, before any call.
+            unknown = [d for d in s.evidence_query.datasource_ids if d not in ot.EVIDENCE_DATASOURCES]
+            if unknown:
+                issue(f'evidence_query.datasource_ids {unknown} are not Open Targets {ot.DATA_RELEASE} datasources; '
+                      f'known: {", ".join(ot.EVIDENCE_DATASOURCES)}')
         if s.chembl_query is not None and (s.operation not in CHEMBL_QUERY_OPERATIONS or 'chembl' not in s.sources):
             issue('chembl_query has no executable binding here; only '
                   f'{sorted(CHEMBL_QUERY_OPERATIONS)} with source chembl accept it')

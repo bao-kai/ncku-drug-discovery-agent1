@@ -21,7 +21,7 @@ PAGE_SIZE = {'bounded_default_direct': None, 'complete_two_datasources_indirect'
 
 def load(monkeypatch, case):
     if PAGE_SIZE[case]:
-        monkeypatch.setattr(operation_registry, 'EVIDENCE_PAGE_SIZE', PAGE_SIZE[case])
+        monkeypatch.setattr(operation_registry, 'OPEN_TARGETS_PAGE_SIZE', PAGE_SIZE[case])
     return json.loads((FIXTURES / f'{case}.json').read_text(encoding='utf-8'))
 
 

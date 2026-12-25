@@ -9,6 +9,7 @@ from evidence_selection import build_catalog
 from operation_registry import effective_collection
 from plan_execution import PlanExecutor
 import query_chembl as chembl
+import query_opentargets as ot
 from schemas import QueryManifestV2
 
 
@@ -101,8 +102,8 @@ def native_pages(execution):
     `material_kind`, `subject_ref` (coverage_index's), `records` = one identity dict per row (`json_pointer`,
     `record_id`, native identity fields; pair evidence also requested vs row disease + relation).
     Rows come only from the raw response, re-validated with plan_execution's own checks and request arguments
-    re-derived from manifest + upstream raw pages: pair evidence = the page's rows_used only (rows past a limit stay
-    raw-only); ChEMBL = success / empty first pages only. Step copies are never read as data, only compared:
+    re-derived from manifest + upstream raw pages: pair evidence = the page's kept rows only (rows past a limit, and on
+    26.12 rows of another relation, stay raw-only; records name their own offsets); ChEMBL = success / empty first pages only. Step copies are never read as data, only compared:
     any difference -> EditedCopyError.
     """
     pages = {}
@@ -135,8 +136,106 @@ def _source_call(calls, ref, step, source, tool):
 
 
 def _pair_evidence_pages(step, result, calls, spec):
-    """Pages of every evidence collection of one step: same checks, in the same page order, as
-    PlanExecutor._page_evidence / _evidence_row; the step's pair_evidence index must equal the re-derived rows."""
+    """Pages of every evidence collection of one step, verified by the contract its calls recorded, never by response
+    shape: api_contract == ot.API_CONTRACT -> replay of the executor (_replayed_pair_evidence_pages); none recorded
+    (saved 26.09 cursor runs) -> _legacy_pair_evidence_pages. Mixed or another contract -> EditedCopyError."""
+    refs = [ref for collection in result['evidence_collections']
+            for ref in collection.get('source_refs', []) + [collection.get('failed_call_id')] if ref]
+    contracts = {_source_call(calls, ref, step, 'open_targets', 'graphql').get('api_contract') for ref in refs}
+    if contracts == {None}:
+        return _legacy_pair_evidence_pages(step, result, calls, spec)
+    if contracts == {ot.API_CONTRACT}:
+        return _replayed_pair_evidence_pages(step, result, calls, spec)
+    raise EditedCopyError(f'Evidence calls record no single verifiable api_contract: {sorted(map(str, contracts))}')
+
+
+class _SavedCallFailure(RuntimeError):
+    """A saved failed source call, raised again during a replay."""
+
+
+class _SavedEvidenceCalls(PlanExecutor):
+    """PlanExecutor whose Open Targets calls are answered by one evidence step's saved calls, in the order the executor
+    makes them: each request compared with the saved one, raw responses served unchanged, a saved failed call raised
+    again (as OpenTargetsQuerySizeError when it was one, so failure_reason replays too)."""
+
+    def __init__(self, step, collections, calls):
+        super().__init__()
+        self.report = {'calls': []}
+        self._step, self._calls = step, calls
+        self._saved = {c.get('datasource_id'): c for c in collections}
+
+    def _graphql(self, s, query, variables):
+        saved = self._saved.get((variables.get('datasourceIds') or [None])[0])
+        index = variables.get('pageIndex')
+        refs = (saved or {}).get('source_refs', [])
+        if saved is not None and index < len(refs):
+            ref = refs[index]
+        elif saved is not None and index == len(refs) and saved.get('failed_call_id'):
+            ref = saved['failed_call_id']
+        else:
+            raise EditedCopyError(f'Saved evidence collections end where the executor requests {variables}')
+        call = _source_call(self._calls, ref, self._step, 'open_targets', 'graphql')
+        if call['arguments'].get('variables') != variables or call.get('api_contract') != ot.API_CONTRACT:
+            raise EditedCopyError(f'Evidence page differs from its saved call: {ref}')
+        self.report['calls'].append({'call_id': ref})
+        if index < len(refs):
+            if call['status'] != 'success':
+                raise EditedCopyError(f'Evidence page names a failed call: {ref}')
+            return call.get('raw_response'), ref
+        if call['status'] == 'success':
+            raise EditedCopyError(f'Collection names a successful call as failed: {ref}')
+        error = call.get('error') or ''
+        raise (ot.OpenTargetsQuerySizeError if error.startswith('OpenTargetsQuerySizeError:') else _SavedCallFailure)(error)
+
+
+def _replayed_pair_evidence_pages(step, result, calls, spec):
+    """Pages of a 26.12 evidence step: PlanExecutor._evidence_pages re-run over the saved calls; the step's collections,
+    pair_evidence index and failure must equal the replay exactly. Organizer records = the page's kept rows at their
+    own offsets (row_offsets: rows of another relation stay raw-only); the page whose validation failed -> None when it
+    kept no row; a failed call -> None."""
+    saved = result['evidence_collections']
+    disease, target = saved[0].get('disease_id'), saved[0].get('target_id')
+    rows, collections = [], []
+    try:
+        _SavedEvidenceCalls(step, saved, calls)._evidence_pages(spec, disease, target, rows, collections)
+        failed = False
+    except EditedCopyError:
+        raise
+    except Exception:
+        failed = True
+    if (collections != saved or rows != result.get('pair_evidence')
+            or failed != (result is step.get('partial_result'))):
+        raise EditedCopyError('Evidence collections / pair_evidence index differ from the replay of their saved calls')
+    entries = defaultdict(list)
+    for row in rows:
+        entries[row['source_ref']].append(row)
+    pages = {}
+    for collection in collections:
+        # Validation failed on the last fetched page (a failed call instead leaves every fetched page valid).
+        failing = collection['pagination_state'] == 'failed' and not collection['failed_call_id']
+        for page in collection['pages']:
+            ref, kept = page['call_id'], entries.get(page['call_id'], [])
+            if failing and page is collection['pages'][-1] and not kept:
+                pages[ref] = None
+                continue
+            data = calls[ref]['raw_response']['disease']['evidences']
+            pages[ref] = dict(
+                material_kind='pair_evidence', subject_ref=f'pair:{disease}:{target}',
+                native=('/disease/evidences/rows', data['rows'], data['count']),
+                truncated=not collection['complete_native_collection'],
+                records=[dict(json_pointer=d['pointer'], record_id=d['evidence_id'], evidence_id=d['evidence_id'],
+                              datasource_id=d['datasource_id'], datatype_id=d['datatype_id'], target_id=target,
+                              requested_disease_id=disease, row_disease_id=d['row_disease_id'],
+                              relation_request=collection['relation_request'], relation=d['relation'],
+                              relation_basis=d['relation_basis']) for d in kept])
+        if collection['failed_call_id']:
+            pages[collection['failed_call_id']] = None
+    return pages
+
+
+def _legacy_pair_evidence_pages(step, result, calls, spec):
+    """Pages of every evidence collection of a saved 26.09 step: same checks, in the same page order, as the 26.09
+    cursor executor (its row checks: PlanExecutor._evidence_row); pair_evidence must equal the re-derived rows."""
     query = spec.evidence_query
     contract = effective_collection(spec)[0]
     limit = contract['applied_limit'] if contract['applied_scope'] == 'bounded' else None

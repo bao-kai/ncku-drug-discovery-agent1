@@ -1,0 +1,2416 @@
+{
+ "endpoint": "https://api.platform.opentargets.org/graphql",
+ "requested_at": "2026-12-25T08:21:57.757490+00:00",
+ "elapsed_s": 0.609,
+ "request": {
+  "query": "query EvDs($efoId: String!, $ensemblId: String!, $datasourceIds: [Datasource!]!, $page: Page!) {\n  meta { name apiVersion { year month revision } dataVersion { year month revision } dataNamespace }\n  disease(efoId: $efoId) {\n    id\n    p0: evidences(ensemblIds: [$ensemblId], datasourceIds: $datasourceIds, page: $page) { count rows { id score datasourceId disease { id } } }\n    p1: evidences(ensemblIds: [$ensemblId], datasourceIds: $datasourceIds, page: {index: 1, size: 3}) { count rows { id score datasourceId disease { id } } }\n    both: evidences(ensemblIds: [$ensemblId], datasourceIds: $datasourceIds, page: {index: 0, size: 6}) { count rows { id score datasourceId disease { id } } }\n    all: evidences(ensemblIds: [$ensemblId], datasourceIds: $datasourceIds, page: {index: 0, size: 500}) { count rows { disease { id } } }\n    past: evidences(ensemblIds: [$ensemblId], datasourceIds: $datasourceIds, page: {index: 1000, size: 3}) { count rows { id } }\n  }\n}\n",
+  "variables": {
+   "efoId": "MONDO_0004975",
+   "ensemblId": "ENSG00000142192",
+   "datasourceIds": [
+    "eva"
+   ],
+   "page": {
+    "index": 0,
+    "size": 3
+   }
+  }
+ },
+ "http_status": 200,
+ "response_headers": {
+  "Server": "nginx/1.31.11",
+  "Date": "Fri, 25 Dec 2026 08:21:58 GMT",
+  "Content-Type": "application/json"
+ },
+ "response": {
+  "data": {
+   "meta": {
+    "name": "Open Targets platform API 26.12.0",
+    "apiVersion": {
+     "year": "26",
+     "month": "12",
+     "revision": "0"
+    },
+    "dataVersion": {
+     "year": "26",
+     "month": "12",
+     "revision": ""
+    },
+    "dataNamespace": "platform2612"
+   },
+   "disease": {
+    "id": "MONDO_0004975",
+    "past": {
+     "count": 450,
+     "rows": []
+    },
+    "p0": {
+     "count": 450,
+     "rows": [
+      {
+       "id": "2804b1982e5ad06c994e45f779a738d2b3667665",
+       "score": 0.95,
+       "datasourceId": "eva",
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "id": "9d93dcc6f51db929a3d590f5fba657430c4e3410",
+       "score": 0.95,
+       "datasourceId": "eva",
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "id": "ef80e47a820f7829643a7216726ee05e75d4df2f",
+       "score": 0.95,
+       "datasourceId": "eva",
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      }
+     ]
+    },
+    "p1": {
+     "count": 450,
+     "rows": [
+      {
+       "id": "07fb3c90d839bbe0d2efab1051bc2e68437cdb19",
+       "score": 0.92,
+       "datasourceId": "eva",
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "id": "0848ba47020cfcf759f16e11eed2c0de86f6839f",
+       "score": 0.92,
+       "datasourceId": "eva",
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "id": "0c6578cb423bedf439d0a77f322c64295f800b0f",
+       "score": 0.92,
+       "datasourceId": "eva",
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      }
+     ]
+    },
+    "both": {
+     "count": 450,
+     "rows": [
+      {
+       "id": "2804b1982e5ad06c994e45f779a738d2b3667665",
+       "score": 0.95,
+       "datasourceId": "eva",
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "id": "9d93dcc6f51db929a3d590f5fba657430c4e3410",
+       "score": 0.95,
+       "datasourceId": "eva",
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "id": "ef80e47a820f7829643a7216726ee05e75d4df2f",
+       "score": 0.95,
+       "datasourceId": "eva",
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "id": "07fb3c90d839bbe0d2efab1051bc2e68437cdb19",
+       "score": 0.92,
+       "datasourceId": "eva",
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "id": "0848ba47020cfcf759f16e11eed2c0de86f6839f",
+       "score": 0.92,
+       "datasourceId": "eva",
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "id": "0c6578cb423bedf439d0a77f322c64295f800b0f",
+       "score": 0.92,
+       "datasourceId": "eva",
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      }
+     ]
+    },
+    "all": {
+     "count": 450,
+     "rows": [
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0007088"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      },
+      {
+       "disease": {
+        "id": "MONDO_0004975"
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

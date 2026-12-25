@@ -185,9 +185,11 @@ class CollectionSpecV2(BaseModel):
 class EvidenceQuerySpecV2(BaseModel):
     """Source-query arguments of a pair-evidence step (retrieve_datasource_evidence); no other step accepts them.
 
-    datasource_ids: native Open Targets datasource IDs, one collection each; [] = every datasource in one collection.
+    datasource_ids: native Open Targets datasource IDs (the pinned release's Datasource enum, checked before any call),
+    one collection each; [] = every datasource of the release, one collection each.
     relation: direct = evidence annotated to the queried disease only; direct_and_indirect = also evidence of its
-    ontology descendants (Open Targets enableIndirect). Rows stay labelled direct / indirect / undetermined.
+    ontology descendants. The source always returns both; direct is filtered by row disease after retrieval.
+    Rows stay labelled direct / indirect / undetermined.
     """
 
     model_config = ConfigDict(extra="forbid")

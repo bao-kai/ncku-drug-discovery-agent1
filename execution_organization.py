@@ -6,6 +6,7 @@ from collections import defaultdict
 from datetime import datetime
 import json
 from pathlib import Path
+import re
 from time import perf_counter
 from uuid import NAMESPACE_URL, uuid5
 
@@ -118,9 +119,14 @@ def prepare_execution(execution: dict, *, pre_contract: bool = False) -> Evidenc
         page = paged.get(call['call_id'])
         if verified_page:
             # Pair evidence / ChEMBL on-demand: rows, truncation and native identity re-derived from the raw page.
+            # Records name their rows: a 26.12 evidence page keeps only requested-relation rows (not a prefix).
             page_identities = {r['json_pointer']: _native_identity(verified_page, r) for r in verified_page['records']}
-            if list(page_identities) != pointers:
+            offsets = [int(p[len(pointer) + 1:]) if re.fullmatch(re.escape(pointer) + r'/(0|[1-9][0-9]*)', p) else -1
+                       for p in page_identities]
+            if (len(offsets) != len(verified_page['records']) or any(not 0 <= o < len(rows) for o in offsets)
+                    or offsets != sorted(set(offsets))):
                 raise ValueError(f'Verified page records differ from its native rows: {call["call_id"]}')
+            pointers = list(page_identities)
             truncated = verified_page['truncated']
         elif page:
             # One page of a multi-call collection: rows past a bounded limit are not collection records.

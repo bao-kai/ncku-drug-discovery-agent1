@@ -2,14 +2,15 @@
 
 Fixtures tests/fixtures/pair_evidence_2609/<case>.json: execution reports written by the cursor-paged executor
 (f32553b) through tests/test_pair_evidence.py's fake server, calls rewritten to a saved 26.09 call's shape (legacy
-source_url, no data_release / api_contract). Cases 2-3 were written with evidence page size 2: the verifier re-derives
-the page size from the registry, so it is patched to 2 here, as it was at write time.
+source_url, no data_release / api_contract). Cases 2-3 were written with evidence page size 2, not the 500 of real
+26.09 runs: the legacy verifier's own page size is patched to 2 for them.
 """
 import json
 from pathlib import Path
 
 import pytest
 
+import execution_coverage
 import operation_registry
 import query_opentargets as ot
 from execution_coverage import EditedCopyError, native_pages
@@ -22,7 +23,7 @@ PAGE_SIZE = {'bounded_default_direct': None, 'complete_two_datasources_indirect'
 
 def load(monkeypatch, case):
     if PAGE_SIZE[case]:
-        monkeypatch.setattr(operation_registry, 'OPEN_TARGETS_PAGE_SIZE', PAGE_SIZE[case])
+        monkeypatch.setattr(execution_coverage, 'LEGACY_EVIDENCE_PAGE_SIZE', PAGE_SIZE[case])
     return json.loads((FIXTURES / f'{case}.json').read_text(encoding='utf-8'))
 
 
@@ -63,6 +64,23 @@ def test_failed_run_keeps_its_fetched_page_only(monkeypatch):
     assert relations(native_pages(report)) == {'ev:call_3': [('chembl-0', 'direct'), ('chembl-1', 'direct')],
                                                'ev:call_4': None}
     assert len(prepare_execution(report).source_records) == 2
+
+
+@pytest.mark.parametrize('case', sorted(PAGE_SIZE))
+def test_legacy_replay_ignores_the_current_registry_page_size(monkeypatch, case):
+    report = load(monkeypatch, case)
+    expected = native_pages(report)
+    monkeypatch.setattr(operation_registry, 'OPEN_TARGETS_PAGE_SIZE', 7)
+    assert native_pages(report) == expected
+
+
+def test_saved_plan_keeps_a_required_field_the_release_retired():
+    spec = {'operation': 'retrieve_datasource_evidence',
+            'collection': {'scope': 'bounded', 'limit': 25, 'required_fields': ['/id', '/pubMedCentralIds', '/unknown']}}
+    assert operation_registry.plan_required_fields(spec, 'open_targets') == (
+        ['/id', '/pubMedCentralIds'], 'Plan_collection_required_fields')
+    capability = operation_registry.collection_capability('retrieve_datasource_evidence', 'open_targets')
+    assert '/pubMedCentralIds' not in capability.fields  # a new Plan still may not require it
 
 
 def test_edited_legacy_copy_is_still_detected(monkeypatch):

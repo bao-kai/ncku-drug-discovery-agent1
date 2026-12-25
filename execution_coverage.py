@@ -143,6 +143,8 @@ def _source_call(calls, ref, step, source, tool):
 
 # Address every saved 26.09 (cursor contract) Open Targets call recorded; it predates data_release / api_contract.
 LEGACY_ENDPOINT = 'https://api.platform.opentargets.org/api/v4/graphql'
+# Evidence page size of every 26.09 executor; not the registry's current one, which may change with a later release.
+LEGACY_EVIDENCE_PAGE_SIZE = 500
 
 
 def _same(a, b):
@@ -318,7 +320,7 @@ def _legacy_pair_evidence_pages(step, result, calls, spec):
     query = spec.evidence_query
     contract = effective_collection(spec)[0]
     limit = contract['applied_limit'] if contract['applied_scope'] == 'bounded' else None
-    size = min(contract['page_size'], limit) if limit is not None else contract['page_size']
+    size = min(LEGACY_EVIDENCE_PAGE_SIZE, limit) if limit is not None else LEGACY_EVIDENCE_PAGE_SIZE
     indirect = bool(query) and query.relation == 'direct_and_indirect'
     datasources = (query.datasource_ids if query else None) or [None]
     collections = result['evidence_collections']

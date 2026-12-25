@@ -74,6 +74,9 @@ def execute_run(run, plan, started, *, organize=True,
     execution and the source-only pair (execution, no preparation), also when the execution did not complete. Status:
     not completed -> blocked_at_execution; completed and organize=False -> terminal 'completed' (the execution report's
     own status, all bare execute-plan records); else running until the organizer attempt commits."""
+    if run.manifest.files.execution is not None or run.manifest.material is not None:
+        # PlanExecutor writes execution.json itself: past the first commit that is sealed evidence, maybe another release.
+        raise ValueError(f'{run.directory} already holds an executed run; execute the Plan as a new run')
     before = perf_counter()
     execution = PlanExecutor().run(plan, run.path(EXECUTION), run_id=run.manifest.run_id,
                                    human_confirmed_context=human_confirmed_context,

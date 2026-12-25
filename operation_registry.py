@@ -542,6 +542,11 @@ _TRIAL_FIELDS = ("/protocolSection/identificationModule", "/protocolSection/stat
 _EVIDENCE_FIELDS = ("/id", "/score", "/datasourceId", "/datatypeId", "/disease/id", "/target/id", "/resourceScore",
                     "/literature", "/urls", "/studyId", "/diseaseFromSource",
                     "/diseaseFromSourceId", "/targetFromSourceId", "/confidence", "/releaseVersion")
+# Pointers an earlier registry offered and the pinned release no longer serves: saved Plans may require them, new Plans
+# may not (absent from CollectionCapability.fields). Kept so a re-organized saved run still reports the requirement.
+RETIRED_FIELDS: dict[tuple[str, str], tuple[str, ...]] = {
+    ("retrieve_datasource_evidence", "open_targets"): ("/pubMedCentralIds",),
+}
 _PUBLICATION_FIELDS = ("/abstractText", "/title", "/pubYear", "/authorString", "/journalTitle", "/pmid", "/doi",
                        "/pubTypeList", "/fullTextUrlList", "/isOpenAccess", "/pmcid", "/inEPMC", "/hasPDF")
 
@@ -656,7 +661,8 @@ def plan_required_fields(spec: dict, source: str) -> tuple[list[str], str]:
         return [], "not_executable_binding"
     declared = (spec.get("collection") or {}).get("required_fields")
     if spec.get("collection"):
-        return [f for f in declared or [] if f in capability.fields], "Plan_collection_required_fields"
+        known = (*capability.fields, *RETIRED_FIELDS.get((spec.get("operation"), source), ()))
+        return [f for f in declared or [] if f in known], "Plan_collection_required_fields"
     return list(capability.default_fields), "registered_binding_default"
 
 

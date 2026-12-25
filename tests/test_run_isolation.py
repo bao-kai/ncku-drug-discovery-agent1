@@ -13,6 +13,8 @@ from test_automatic_followup import trial_execution, report_request
 from test_execution_organization import execution, fake_stream
 from test_executable_inventory import runtime_payload
 from test_plan_execution import fake_graphql
+from test_run_layout import manifest_run
+from run_layout import RunDirectory
 
 
 def test_no_seam_adds_open_targets_calls_to_a_saved_run():
@@ -23,6 +25,18 @@ def test_no_seam_adds_open_targets_calls_to_a_saved_run():
     assert {tool.__module__ for tool in followup.TOOLS.values()} == {'query_clinicaltrials', 'query_europepmc'}, (
         'A follow-up tool outside ClinicalTrials.gov / Europe PMC: an Open Targets one must refuse, before any call, a '
         'run whose earlier Open Targets calls carry another or no data_release')
+
+
+def test_executed_run_is_not_executed_again(monkeypatch, tmp_path):
+    """A second execution would replace the sealed execution.json, possibly with another data release, under its run id."""
+    report = trial_execution()
+    summary = manifest_run(report, tmp_path / 'run')
+    run = RunDirectory.open(summary.parent)
+    before = {p.name: p.read_bytes() for p in summary.parent.iterdir()}
+    monkeypatch.setattr(agent1_workflow, 'PlanExecutor', lambda: pytest.fail('executed'))
+    with pytest.raises(ValueError, match='already holds an executed run'):
+        agent1_workflow.execute_run(run, None, 0.0)
+    assert {p.name: p.read_bytes() for p in summary.parent.iterdir()} == before
 
 
 @pytest.mark.parametrize('foreign_part',['report','group_result'])

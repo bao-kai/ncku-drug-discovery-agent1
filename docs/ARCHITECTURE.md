@@ -183,6 +183,8 @@ new model configuration, confidence scoring or true-model acceptance is added.
 Offline mock/reference tests are not biomedical interpretation validation.
 See [Agent2 initial implementation](AGENT2_INITIAL.md).
 
+Superseded 2026-12-24 (layout 1.1, see the run directory section above) for the two `material_delivery` entries below: a 1.1 run names Agent 2's material by the manifest's `material` pair; `material_delivery` is written only by the bare-file legacy writers and read by the legacy pair rule.
+
 2026-11-29: the material-delivery entry includes Python basic-record indexes.
 Each row references unchanged native fields in the existing preparation, with
 stable snapshot/call/pointer and actual Plan/source/entity/group scope. Group

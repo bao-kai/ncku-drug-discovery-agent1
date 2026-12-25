@@ -7,17 +7,19 @@ source-grounded one-round supplementation is now connected; see
 
 ## Entry points
 
-Execute a Plan, then automatically organize the successfully collected material:
+Execute a Plan into a new empty run directory (layout 1.1, see [ARCHITECTURE](ARCHITECTURE.md)), then automatically organize the successfully collected material:
 
 ```powershell
-.venv\Scripts\python.exe agent.py execute-plan --plan YOUR_PLAN.json --output YOUR_EXECUTION.json --organize
+.venv\Scripts\python.exe agent.py execute-plan --plan YOUR_PLAN.json --run outputs/YOUR_RUN --organize
 ```
 
-Organize an existing execution without repeating its source queries (the follow-up round can still send new Europe PMC / ClinicalTrials.gov requests, see [AUTOMATIC_FOLLOWUP](AUTOMATIC_FOLLOWUP.md)):
+Organize an existing run again without repeating its source queries: each call is a new organizer attempt on the run's base execution; a legacy run directory is converted to layout 1.1 first (the follow-up round can still send new Europe PMC / ClinicalTrials.gov requests, see [AUTOMATIC_FOLLOWUP](AUTOMATIC_FOLLOWUP.md)):
 
 ```powershell
-.venv\Scripts\python.exe agent.py organize-evidence --execution outputs/plan_organization_20261108/execution.json --output outputs/plan_organization_20261108/my_organization.json
+.venv\Scripts\python.exe agent.py organize-evidence --run outputs/YOUR_RUN
 ```
+
+Bare-file forms write the legacy in-place files instead of a run directory: `execute-plan --plan P --output EXECUTION.json [--organize]` and `organize-evidence --execution EXECUTION.json --output ORGANIZATION.json`.
 
 Both use `NVIDIA_API_KEY` in the existing project `.env` and the existing hosted
 model. Each group gets one initial model request, with no hidden SDK retries or

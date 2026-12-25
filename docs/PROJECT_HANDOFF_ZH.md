@@ -103,7 +103,7 @@ kind: reference
 
 ### 如何回查
 
-- 先讀同次 `summary.json` 的狀態與交付入口，再看 Plan、`execution.json`、`organization.json` 和所指準備檔。從失敗步驟或組別追到來源呼叫、原生欄位及模型回覆。不要靠檔名相似跨次拼接。
+- 先讀同次 `summary.json` 的狀態與交付入口。新格式（layout 1.1）執行目錄的 `summary.json` 本身就是清單：`files` 列出 Plan、執行紀錄和最後一次整理（`organization.<r>.json`），`material` 指出 Agent 2 讀的那一對執行紀錄與準備檔；舊格式目錄則看 `execution.json`、`organization.json` 和所指準備檔。從失敗步驟或組別追到來源呼叫、原生欄位及模型回覆。不要靠檔名相似跨次拼接。
 - [Agent2MaterialReader](../agent2_material.py) 以同次執行紀錄重建準備資料，與保存副本逐欄核對。早期缺少標的範圍的紀錄可能被拒。不得手補身分或繞過驗證。重新整理保存資料仍可能呼叫託管模型及外部補查。
 - 本機歷史核對線索如下。這些是各次實驗的報告目錄名稱，位於未納入版本控制的 `outputs/`，新複本可能沒有。不可將其用作程式依賴或當前版本保證。
 

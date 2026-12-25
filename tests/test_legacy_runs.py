@@ -213,3 +213,182 @@ def test_resume_refuses_a_legacy_checkpoint_it_cannot_continue(tmp_path, change,
     with pytest.raises(ValueError, match=message):
         _resume(run)
     assert not list(run.glob('organization.1*'))
+
+
+def _edit(run, name, change):
+    """Rewrite run file `name` (JSON) with change(document) applied in place."""
+    document = json.loads((run / name).read_text(encoding='utf-8'))
+    change(document)
+    (run / name).write_text(json.dumps(document), encoding='utf-8')
+
+
+def _first_group(change):
+    return lambda o: change(o['groups'][0])
+
+
+def _cite_e4(group):  # the saved response cites evidence the recomputed preparation does not hold (reviewer's E4)
+    group['result']['response_text'] = group['result']['response_text'].replace('"E1"', '"E4"')
+
+
+def _other_value(group):  # saved references no longer rebuild from the recomputed records
+    group['result']['structured_output']['source_facts']['E1']['value'] = {'nctId': 'NCT99999999'}
+
+
+def _wrong_id(group):
+    group['group_id'] = group['result']['group_id'] = 'not-a-prepared-group'
+
+
+# Finding 1 (_cite_e4, _other_value): copied results are reverified against the recompute before any write.
+# Finding 3 (empty, _wrong_id): groups must correspond one-to-one to the prepared groups.
+@pytest.mark.parametrize('change,message', [
+    (_first_group(_cite_e4), 'does not hold against the recomputed preparation'),
+    (_first_group(_other_value), 'does not hold against the recomputed preparation'),
+    (lambda o: o['groups'].clear(), 'do not correspond to the prepared groups'),
+    (_first_group(_wrong_id), 'do not correspond to the prepared groups'),
+], ids=['cites-e4', 'other-value', 'no-groups', 'wrong-group-id'])
+def test_resume_refuses_copied_groups_that_do_not_hold(tmp_path, change, message):
+    run = materialize('error-summary-first-pass', tmp_path)
+    _edit(run, 'organization.json', change)
+    with pytest.raises(ValueError, match=message):
+        _resume(run)
+    assert not list(run.glob('organization.1*'))
+
+
+def test_resume_reads_a_legacy_checkpoint_named_like_an_attempt_as_legacy(tmp_path):
+    """Finding 5: a legacy checkpoint is told apart by content, not by its name."""
+    from stage_artifacts import load_organization_attempt
+    run = materialize('error-summary-first-pass', tmp_path)
+    (run / 'organization.json').rename(run / 'organization.9.json')
+    summary = (run / 'summary.json').read_text(encoding='utf-8')
+    (run / 'summary.json').write_text(summary.replace('/organization.json"', '/organization.9.json"'), encoding='utf-8')
+    with pytest.raises(RuntimeError):
+        _resume(run, fail=True)
+    assert load_organization_attempt(run / 'organization.10.json').resumed_from == 'organization.9.json'
+    _resume(run)  # attempt 11 resumes attempt 10, which sealed its own first-pass preparation
+    assert load_organization_attempt(run / 'organization.11.json').resumed_from == 'organization.10.json'
+    assert _read(run / 'summary.json') == RECORDS['F']
+
+
+def _outside(run, name, tmp_path):
+    """Copy of run file `name` outside the run directory -> its absolute path, JSON-escaped for a link."""
+    copy = tmp_path / 'outside' / name
+    copy.parent.mkdir(exist_ok=True)
+    copy.write_bytes((run / name).read_bytes())
+    return str(copy)
+
+
+def test_resume_refuses_a_first_pass_preparation_outside_the_run(tmp_path):
+    """Finding 4: the summary's pair is local, the checkpoint's first-pass preparation is not."""
+    run = materialize('error-summary-first-pass', _dir(tmp_path / 'a'))
+    outside = _outside(run, 'organization.preparation.json', tmp_path)
+    _edit(run, 'organization.json', lambda o: o.update(prepared_input_file=outside))
+    with pytest.raises(ValueError, match='prepared_input_file .* is not a run file of this directory'):
+        _resume(run)
+    assert not list(run.glob('organization.1*'))
+
+
+def test_conversion_refuses_an_organization_outside_the_run(tmp_path):
+    """Finding 4: the legacy pair rule's organization (the checkpoint a resume reads) is a file of the run too."""
+    from run_layout import RunDirectory
+    run = materialize('error-summary-first-pass', _dir(tmp_path / 'a'))
+    outside = _outside(run, 'organization.json', tmp_path)
+    _edit(run, 'summary.json', lambda s: s['delivery'].update(organization_file=outside))
+    before = _files(run)
+    with pytest.raises(ValueError, match='not a run file of this directory'):
+        RunDirectory.open(run)
+    assert _files(run) == before
+
+
+def test_legacy_checkpoint_location_and_source_binding(tmp_path):
+    from stage_artifacts import legacy_checkpoint
+    run = materialize('error-summary-first-pass', _dir(tmp_path / 'a'))
+    assert legacy_checkpoint(run / 'summary.json')[::2] == ('organization.json', 'execution.json')
+    outside = _outside(run, 'organization.json', tmp_path)
+    _edit(run, 'summary.json', lambda s: s['delivery'].update(organization_file=outside))
+    with pytest.raises(ValueError, match='checkpoint .* is not a run file of this directory'):
+        legacy_checkpoint(run / 'summary.json')
+    run = materialize('error-summary-first-pass', _dir(tmp_path / 'b'))  # checkpoint organized from another execution
+    (run / 'other.execution.json').write_bytes((run / 'execution.json').read_bytes())
+    _edit(run, 'organization.json', lambda o: o.update(source_execution_file=str(run / 'other.execution.json')))
+    with pytest.raises(ValueError, match='no first-pass preparation of the base execution recorded'):
+        _resume(run)
+    assert not list(run.glob('organization.1*'))
+
+
+@pytest.mark.parametrize('change,message', [
+    (lambda e: e['manifest'].update(original_question='Another question'), 'differs from the summary question'),
+    (lambda e: e.update(run_id='other-run'), 'belongs to a different run'),
+], ids=['question', 'run-id'])
+def test_conversion_binds_the_base_execution_to_the_run(tmp_path, change, message):
+    """Finding 2: the follow-up pair is valid, the base execution (files.execution, {base, ...} after an organizer
+    error) is not this run's -> refused before any write."""
+    from run_layout import RunDirectory
+    run = materialize('summary-followup-complete', tmp_path)
+    _edit(run, EXECUTION, change)
+    assert _read(run / 'summary.json') == RECORDS['F']  # the legacy pair rule never reads the base
+    before = _files(run)
+    with pytest.raises(ValueError, match=f'not bound to this run .*{message}'):
+        RunDirectory.open(run)
+    assert _files(run) == before
+
+
+def test_conversion_falls_back_to_the_base_pair(tmp_path):
+    """The legacy pair rule reads nothing (organization of another run) -> material {base, null}."""
+    from run_layout import RunDirectory
+    run = materialize('error-summary-first-pass', tmp_path)
+    _edit(run, 'organization.json', lambda o: o.update(source_run_id='other-run'))
+    with pytest.raises(ValueError, match='organization belongs to a different run'):
+        load_linked_run(run / 'summary.json')
+    manifest = RunDirectory.open(run).manifest
+    assert (manifest.files.execution, manifest.material.execution, manifest.material.preparation) == (
+        EXECUTION, EXECUTION, None)
+    assert _read(run / 'summary.json') == 'P'
+
+
+def test_conversion_takes_an_unversioned_question_from_the_base_execution(tmp_path):
+    from run_layout import RunDirectory
+    run = materialize('unversioned-organization-base', tmp_path)
+    _edit(run, 'summary.json', lambda s: s.pop('question'))  # unversioned summaries may lack it
+    question = json.loads((run / EXECUTION).read_text(encoding='utf-8'))['manifest']['original_question']
+    assert RunDirectory.open(run).manifest.question == question
+
+
+def test_conversion_omits_a_stage_the_manifest_model_does_not_accept(tmp_path):
+    from run_layout import RunDirectory
+    run = materialize('unversioned-organization-base', tmp_path)  # 1.0 requires uniprot_calls; unversioned may lack it
+    _edit(run, 'summary.json', lambda s: s['stages']['execution'].pop('uniprot_calls'))  # before UniProt lookups
+    manifest = RunDirectory.open(run).manifest
+    assert manifest.stages.planner is not None and manifest.stages.execution is None
+    legacy = json.loads((run / 'summary.legacy.json').read_text(encoding='utf-8'))
+    assert legacy['stages']['execution']['calls'] == 1  # kept in converted_from only
+
+
+def test_conversion_commits_only_what_the_reader_loads(tmp_path, monkeypatch):
+    """1.1 reader refuses the converted manifest -> nothing committed: the legacy summary stays effective, the sealed
+    copy is reused by the next open."""
+    import run_layout
+    run = materialize('error-summary-first-pass', tmp_path)
+    legacy = (run / 'summary.json').read_bytes()
+
+    def refuse(*args):
+        raise ValueError('reader refused')
+    with monkeypatch.context() as patch:
+        patch.setattr(run_layout, 'check_linked_manifest', refuse)
+        with pytest.raises(ValueError, match='reader refused'):
+            run_layout.RunDirectory.open(run)
+    assert (run / 'summary.json').read_bytes() == legacy
+    assert (run / 'summary.legacy.json').read_bytes() == legacy
+    assert run_layout.RunDirectory.open(run).manifest.files.converted_from == 'summary.legacy.json'
+
+
+def test_conversion_refuses_a_linked_legacy_summary_copy(tmp_path, monkeypatch):
+    # Native symlinks need a privilege on Windows (WinError 1314) -> the link is simulated as in test_run_layout.
+    from run_layout import RunDirectory
+    run = materialize('error-summary-first-pass', tmp_path)
+    (run / 'summary.legacy.json').write_bytes((run / 'summary.json').read_bytes())  # same bytes, but a link entry
+    real = Path.is_symlink
+    monkeypatch.setattr(Path, 'is_symlink', lambda p: p.name == 'summary.legacy.json' or real(p))
+    before = _files(run)
+    with pytest.raises(FileExistsError, match='not this legacy summary'):
+        RunDirectory.open(run)
+    assert _files(run) == before

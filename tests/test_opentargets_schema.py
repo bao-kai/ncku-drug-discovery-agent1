@@ -206,11 +206,13 @@ def _variables_in(val):
 def validate(query):
     """Errors of one operation against the snapshot, as path-prefixed strings."""
     variables, selection = _Parser(query).operation()
-    errors, used = [], set()
+    errors, used, typed = [], set(), set()
     for name, (var_type, _) in variables.items():
         kind = (_TYPES.get(_named(var_type)) or {}).get('kind')
         if kind not in ('SCALAR', 'ENUM', 'INPUT_OBJECT'):
             errors.append(f'variable ${name}: {_show(var_type)} is not an input type of the schema')
+        else:
+            typed.add(name)
 
     def value(where, val, location, location_default):
         if val[0] == 'var':
@@ -293,6 +295,10 @@ def validate(query):
             elif children is not None:
                 select(children, child, where)
 
+    for name, (var_type, default) in variables.items():
+        # Spec "Values of Correct Type": a variable's default literal is an input value of the variable's own type.
+        if default is not None and name in typed:
+            value(f'variable ${name}: default', default, var_type, False)
     select(selection, _SCHEMA['queryType']['name'], '')
     errors.extend(f'variable ${name}: defined but unused' for name in variables if name not in used)
     return set(errors)
@@ -329,11 +335,13 @@ def test_snapshot_is_the_pinned_release():
     # The validator is only meaningful against the pinned release's own schema.
     meta = _probe('meta')
     assert meta['endpoint'] == ot.ENDPOINT
-    assert ot.meta_release(meta['response']['data']['meta']) == (ot.DATA_RELEASE, ot.DATA_NAMESPACE)
+    assert ot.meta_release(meta['response']['data']['meta']) == (ot.DATA_VERSION, ot.DATA_NAMESPACE)
     for name in ('introspection', 'search', 'identity', 'associations'):
         assert _probe(name)['http_status'] == 200 and 'errors' not in _probe(name)['response']
     for name in ('identity', 'associations'):
-        assert ot.meta_release(_probe(name)['response']['data']['meta']) == ('26.12', 'platform2612')
+        assert ot.meta_release(_probe(name)['response']['data']['meta']) == (
+            (('year', '26'), ('month', '12'), ('revision', '')), 'platform2612')
+    assert ot.DATA_RELEASE == '26.12'
 
 
 def test_validator_rejects_legacy_search_variable_type():
@@ -359,6 +367,9 @@ def test_validator_rejects_legacy_search_variable_type():
     ('query { target(ensemblId: "x") }', '.target: object Target needs a selection'),
     ('query { meta { name { x } } }', '.meta.name: leaf String takes no selection'),
     ('query($p: Pagination) { meta { name } }', 'variable $p: Pagination is not an input type of the schema'),
+    ('query($i: Int = "bad") { search(queryString: "x", page: {index: $i, size: 1}) { total } }',
+     'variable $i: default: string literal for Int'),
+    ('query($id: String! = null) { target(ensemblId: $id) { id } }', 'variable $id: default: null for String!'),
 ])
 def test_validator_catches_each_rule(query, error):
     # Failure-only paths of the validator, each broken once, so a pass above is not a validator that accepts all.
@@ -366,8 +377,13 @@ def test_validator_catches_each_rule(query, error):
 
 
 def test_validator_accepts_nullable_variable_with_default_in_non_null_position():
-    # Spec allows it (association query: $pageIndex: Int = 0 -> Page.index: Int!); the 26.12 server ran it (probe 04).
-    assert validate('query($i: Int = 0) { search(queryString: "x", page: {index: $i}) { total } }') == set()
+    # Spec allows it; Target.ensemblId (String!) has no default of its own, so the variable default alone makes it
+    # valid. Without the default the same usage is rejected.
+    assert validate('query($id: String = "ENSG") { target(ensemblId: $id) { id } }') == set()
+    assert validate('query($id: String) { target(ensemblId: $id) { id } }') == {
+        '.target: argument ensemblId: variable $id String not allowed for String!'}
+    assert validate('query($id: String = null) { target(ensemblId: $id) { id } }') == {
+        '.target: argument ensemblId: variable $id String not allowed for String!'}
 
 
 def _search_page(query):
@@ -424,7 +440,11 @@ def _with_meta(**changes):
         if value is None:
             meta.pop(key)
         elif key == 'dataVersion':
-            meta[key].update(value)
+            for component, component_value in value.items():
+                if component_value is None:
+                    meta[key].pop(component)
+                else:
+                    meta[key][component] = component_value
         else:
             meta[key] = value
     return payload
@@ -434,6 +454,9 @@ def _with_meta(**changes):
     _with_meta(dataNamespace='platform2703'),
     _with_meta(dataVersion={'month': '09'}),
     _with_meta(dataVersion={'revision': '1'}),  # a data revision is another release
+    _with_meta(dataVersion={'month': '', 'revision': '12'}),  # joins to "26.12" too: components compared, not a join
+    _with_meta(dataVersion={'revision': None}),  # String! in the schema: absent is no release, not an empty revision
+    _with_meta(dataVersion={'year': 26}),  # non-string component: never coerced
     _with_meta(dataNamespace=None),
     {'data': {k: v for k, v in _probe('identity')['response']['data'].items() if k != 'meta'}},
     {'data': None},

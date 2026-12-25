@@ -17,11 +17,14 @@ from source_http import request, record_failure
 # release at its own address (migration notes "Platform GraphQL API changes", 2026-12-03, e.g.
 # https://api.2612.platform.opentargets.org/graphql); the unversioned https://api.platform.opentargets.org/graphql
 # follows the newest release. Every query selects META_SELECTION; _graphql refuses a response whose meta names
-# another release -> a release flip fails closed, never mixes. Release bump = one commit: ENDPOINT, DATA_RELEASE,
+# another release -> a release flip fails closed, never mixes. Release bump = one commit: ENDPOINT, DATA_VERSION,
 # DATA_NAMESPACE, API_CONTRACT + tests/fixtures/opentargets_<release>/ (introspection snapshot every query is
 # validated against, tests/test_opentargets_schema.py).
 ENDPOINT = "https://api.2612.platform.opentargets.org/graphql"
-DATA_RELEASE = "26.12"  # meta.dataVersion as year.month[.revision]; a data revision is another release
+# meta.dataVersion of the pin, compared component by component (all three String! in the schema): a missing, moved
+# or non-empty component (a data revision) is another release -- never joined first, "26" "" "12" != "26" "12" "".
+DATA_VERSION = (("year", "26"), ("month", "12"), ("revision", ""))
+DATA_RELEASE = ".".join(value for _, value in DATA_VERSION if value)  # label year.month[.revision], recorded per call
 DATA_NAMESPACE = "platform2612"  # meta.dataNamespace
 API_CONTRACT = "opentargets/platform-api-nextgen v26.12.0"  # schema the queries are written for; recorded per call
 DEFAULT_TIMEOUT_SECONDS = 30
@@ -287,22 +290,23 @@ def _graphql(query: str, variables: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
-def meta_release(meta: Any) -> tuple[str | None, str | None]:
-    """(dataVersion as year.month[.revision], dataNamespace) of a response's `meta`; None where absent."""
+def meta_release(meta: Any) -> tuple[tuple[tuple[str, Any], ...], Any]:
+    """(dataVersion as DATA_VERSION-shaped (component, value) pairs, dataNamespace) of a response's `meta`.
+
+    Values unchanged (absent -> None, never coerced), so only an exact per-component match equals the pin."""
     meta = meta if isinstance(meta, dict) else {}
     version = meta.get("dataVersion") if isinstance(meta.get("dataVersion"), dict) else {}
-    parts = [str(version[k]) for k in ("year", "month", "revision") if version.get(k) not in (None, "")]
-    namespace = meta.get("dataNamespace")
-    return (".".join(parts) or None), (namespace if isinstance(namespace, str) else None)
+    return tuple((key, version.get(key)) for key, _ in DATA_VERSION), meta.get("dataNamespace")
 
 
 def _check_release(meta: Any) -> None:
     # Missing meta counts as a mismatch: a response that does not name its release is never taken as the pinned one.
-    release, namespace = meta_release(meta)
-    if (release, namespace) != (DATA_RELEASE, DATA_NAMESPACE):
+    version, namespace = meta_release(meta)
+    if (version, namespace) != (DATA_VERSION, DATA_NAMESPACE):
         raise OpenTargetsError(
-            f"Open Targets data release mismatch at {ENDPOINT}: response meta names release {release} namespace "
-            f"{namespace}, pinned release {DATA_RELEASE} namespace {DATA_NAMESPACE}. No mixing: bump the pin explicitly.")
+            f"Open Targets data release mismatch at {ENDPOINT}: response meta names dataVersion {dict(version)} "
+            f"namespace {namespace!r}, pinned dataVersion {dict(DATA_VERSION)} namespace {DATA_NAMESPACE!r} "
+            f"(release {DATA_RELEASE}). No mixing: bump the pin explicitly.")
 
 
 def _named_type(type_ref: dict[str, Any] | None) -> tuple[str | None, str | None]:

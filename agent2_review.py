@@ -1,0 +1,152 @@
+"""Resolve a delivered claim to its cited source material without using sibling claims."""
+import json
+from pathlib import Path
+
+from agent2_material import Agent2MaterialReader
+from agent2_nim import digest
+from agent2_scope import citation_links
+from agent2_workflow import analysis_context
+from evidence_models import resolve_json_pointer
+
+
+def checked_view(summary, report_path, report):
+    """Reconstruct the same input fingerprint used before the original synthesis."""
+    reader = Agent2MaterialReader(summary)
+    view = reader.select(**report.scope)
+    manifest = json.loads((Path(report_path).parent.parent / 'manifest.json').read_text(encoding='utf8'))
+    identity = {k: manifest[k] for k in ('model_contract', 'extraction_contract', 'synthesis_contract')}
+    identity.update(source_run_id=reader.run_id, question=reader.question, scope=view['scope'],
+                    material_view=digest(dict(view=view, context=analysis_context(reader, view))))
+    if (not reader.preparation or reader.run_id != report.source_run_id or reader.question != report.original_question
+            or digest(identity) != report.input_hash or manifest['input_hash'] != report.input_hash):
+        raise ValueError('Agent 2 report does not match this saved run')
+    return reader, view
+
+
+def _check_originals(report, view, reader):
+    for node in report.graph.values():
+        if 'validated_claims' in node:
+            continue
+        rid, = node['record_ids']
+        if rid not in report.ledger:
+            if node.get('kind') != 'saved_python_derivation':
+                raise ValueError('Missing record in source ledger')
+            index = int(rid[1:]) - 1
+            sid = view['context']['python_results'][index]['reference_id']
+            raw = (reader.execution if 'execution_file' in view['references'][sid]
+                   else reader.preparation.model_dump(mode='json'))
+        else:
+            sid = report.ledger[rid]['snapshot_id']
+            raw = view['materials'][sid]['raw_record']
+        if report.source_references[rid] != view['references'][sid]:
+            raise ValueError('Citation source mismatch')
+
+        def verify_span(span, field):
+            text = resolve_json_pointer(raw, span['field_path'])
+            if (not isinstance(text, str) or not 0 <= span['start'] < span['end'] <= len(text)
+                    or text[span['start']:span['end']] != span[field]):
+                raise ValueError('Citation differs from original text')
+
+        if 'text' in node:
+            verify_span(node, 'text')
+            continue
+        facts = list(node['fact_context'])
+        for item in node['items']:
+            if 'text_finding' in item:
+                for span in item['text_finding']['spans']:
+                    if span['record_id'] != rid:
+                        raise ValueError('Wrong original record')
+                    verify_span(span, 'quote')
+            else:
+                facts.append(item['native_fact'])
+        for fact in facts:
+            for field in fact['fields']:
+                if 'value' in field and digest(field['value']) != digest(resolve_json_pointer(raw, field['pointer'])):
+                    raise ValueError('Citation differs from original field')
+
+
+def _evidence(graph, use, ancestors):
+    loc = use['citation']
+    node = graph[use['reference_id']]
+    if node['id'] != loc['node_id']:
+        raise ValueError('Wrong citation node')
+    choices = citation_links([node]).values()
+    if not any(all(loc.get(k) == v for k, v in choice.items()) for choice in choices):
+        raise ValueError('Unknown citation locator')
+    result = dict(role=use['role'], subject_ids=use['subject_ids'], node_id=node['id'])
+    if loc['kind'] == 'claim':
+        key = (node['id'], loc['claim_id'])
+        if key in ancestors:
+            raise ValueError('Circular claim reference')
+        result['child'] = _packet(graph, *key, ancestors | {key})
+    elif loc['kind'] == 'readback':
+        result['original'] = {k: node[k] for k in ('record_ids', 'field_path', 'start', 'end', 'text')}
+    else:
+        item = node['items'][loc['item_index']]
+        result.update(record=node['card_id'], source=node['source'], anchors=node['anchors'])
+        if loc['kind'] == 'finding':
+            result['original'] = item['text_finding']['spans']
+        else:
+            fact = item['native_fact']
+            result['original'] = fact['fields']
+            if fact['context_fact'] is not None:
+                facts = node['fact_context'] + [p['native_fact'] for p in node['items'] if 'native_fact' in p]
+                context, = [f for f in facts if f['id'] == fact['context_fact']]
+                result['context'] = context['fields']
+    return result
+
+
+def _packet(graph, node_id, claim_id, ancestors):
+    claim = graph[node_id]['validated_claims'][claim_id]
+    return dict(node_id=node_id, claim_id=claim_id, statement=claim['statement'],
+                subjects=claim['subjects'], limitations=claim['limitations'],
+                evidence=[_evidence(graph, use, ancestors) for use in claim['evidence']])
+
+
+def review_packets(summary, report_path):
+    """Review final and retained claims once each, including their exact nested citation paths."""
+    from stage_artifacts import load_agent2_report
+    report = load_agent2_report(report_path)
+    reader, view = checked_view(summary, report_path, report)
+    _check_originals(report, view, reader)
+    root = report.root
+    if not root:
+        raise ValueError('Missing final synthesis')
+    retained = [{k: v for k, v in r.items() if k != 'claim'} for r in root['retained']]
+    if (root | {'retained': retained}) != report.graph[root['id']]:
+        raise ValueError('Missing or inconsistent final synthesis')
+    keys = [(root['id'], cid) for cid in root['validated_claims']]
+    for item in root['retained']:
+        key = (item['node_id'], item['claim_id'])
+        if item['claim'] != report.graph[key[0]]['validated_claims'][key[1]]:
+            raise ValueError('Inconsistent retained claim')
+        keys.append(key)
+    for key in dict.fromkeys(keys):
+        yield _packet(report.graph, *key, {key})
+
+
+def assess_claims(summary, report_path, reviewer):
+    """Keep a separate support decision per claim and per cited use, in citation order."""
+    from evidence_verification import SourceSupportReview
+    from pydantic import BaseModel, ConfigDict
+    from stage_artifacts import load_agent2_report
+
+    class Assessment(BaseModel):
+        model_config = ConfigDict(extra='forbid')
+        claim: SourceSupportReview
+        citations: list[SourceSupportReview]
+
+    report = load_agent2_report(report_path)
+    results = []
+    for packet in review_packets(summary, report_path):
+        response = reviewer(dict(question=report.original_question, scope=report.scope,
+                                 claim=packet), Assessment)
+        assessment = Assessment.model_validate(response)
+        if len(assessment.citations) != len(packet['evidence']):
+            raise ValueError('Review must address each citation exactly once')
+        if any(not item.reason.strip() for item in [assessment.claim, *assessment.citations]):
+            raise ValueError('Review requires a reason')
+        results.append(dict(node_id=packet['node_id'], claim_id=packet['claim_id'],
+                            **assessment.model_dump(mode='json')))
+    return dict(source_run_id=report.source_run_id, input_hash=report.input_hash,
+                report_digest=digest(report.document()), reviews=results, scientific_acceptance='not_validated')

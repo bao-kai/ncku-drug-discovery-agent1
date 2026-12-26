@@ -12,6 +12,17 @@ from stage_artifacts import Agent2Report,save_agent2_report
 from agent2_scope import scope_catalog,validate_claims,citation_links
 
 
+def analysis_context(reader, view):
+    scope=view['scope']
+    context=deepcopy(view['context'])
+    if not scope and reader.preparation is not None:
+        # Zero-record/failed Plan steps also belong to a full-run analysis.
+        context['plan_steps']=deepcopy(reader.preparation.query_context.get('manifest',{}).get('plan_steps',[]))
+        context['collections']=deepcopy(reader.preparation.source_collections)
+        context['plan_material_status']=deepcopy(reader.plan_material_status)
+    return context
+
+
 class Agent2EvidenceWorkflow:
     """One model, staged local processing. No source tools, voting, repair or free recursion."""
     def __init__(self,adapter=None):
@@ -232,12 +243,7 @@ class Agent2EvidenceWorkflow:
     def run(self,reader,output_dir,**scope):
         self.next_field=1
         self.reader=reader;self.view=reader.select(**scope);self.cards={};self.ledger={};self.calls=[]
-        self.context=deepcopy(self.view['context'])
-        if not scope and reader.preparation is not None:
-            # Zero-record/failed Plan steps also belong to a full-run analysis.
-            self.context['plan_steps']=deepcopy(reader.preparation.query_context.get('manifest',{}).get('plan_steps',[]))
-            self.context['collections']=deepcopy(reader.preparation.source_collections)
-            self.context['plan_material_status']=deepcopy(reader.plan_material_status)
+        self.context=analysis_context(reader,self.view)
         self.graph={};self.requests=[];self.readbacks=[];self.readback_outcomes=[];self.level_costs=[];self.halted=False;self.card_states={}
         self.identities=[dict(mention=u.get('mention'),binding={k:v for k,v in u.get('binding',{}).items()
             if k in ('original_mention','status','parent_gene','parent_gene_id','scope')}) for u in self.view['context'].get('identities',[])]

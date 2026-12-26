@@ -1,5 +1,21 @@
 # One-round evidence follow-up
 
+## Agent 2 proposal handoff (2026-12-26)
+
+The separate [feedback API](../evidence_feedback.py) consumes an existing Agent 2 report in its original directory and the unchanged Agent 1 summary. The ordinary run-query and agent2 commands do not invoke it. Proposal numbers start at 1 in report.evidence_requests. Agent 1 checks the input fingerprint, question, proposal text and synthesis dependencies. Candidate IDs come from the existing source catalog, never from generated arguments or instructions.
+
+```python
+from evidence_feedback import proposal_candidates, run_feedback
+
+reader, proposal, candidates = proposal_candidates(summary, report_path, number)
+# Only after selecting a ready catalog ID for the requested material and authorizing the source call:
+result = run_feedback(summary, report_path, number, request_id, empty_output_dir)
+```
+
+A candidate is a possible lookup, not a semantic match. Its origin must be a native record in a referenced input node, a continuation of that record's search, or an explicit original-question identifier. Multiple candidates can refer to different subjects. Compare the proposal with the actual identifier, requested fields and scope before dispatch. Empty, available and attempted choices cause no new call. Unmapped needs stay proposals. One invocation executes one selected lookup. No prose-based search, automatic loop or automatic model rerun.
+
+Use the new directory's summary.json for subsequent analysis. The snapshot preserves the source run ID, appends a call with the proposal origin and rebuilds preparation. Source errors are recorded as incomplete. A returned record alone does not resolve the research question. Duplicate checks apply to the supplied snapshot, not to independent branches of the same earlier snapshot. The existing Plan-driven pass below is unchanged.
+
 ## Current dispatch (2026-11-25)
 
 Source records are saved first. Python compares Plan/source availability and

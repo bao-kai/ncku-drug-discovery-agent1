@@ -1,5 +1,13 @@
 # Agent2：保存證據的分批抽取與綜合
 
+## Citation support review and evidence requests (2026-12-26)
+
+[review_packets(summary, report_path)](../agent2_review.py) reads the saved report in its original run_NNN directory, checks the analysis input against the Agent 1 summary, and follows each final or retained claim through its cited child claims to saved facts, original spans or readback text. It keeps limitations and distinguishes the declared role of each link. A retained claim is reviewed once by node and claim ID. The report and its manifest must stay together.
+
+`assess_claims(summary, report_path, reviewer)` calls the supplied reviewer with the question, scope and claim packet plus the response schema. Return a claim decision and one decision per citation in input order. Each requires a reason. Apply the [acceptance criteria](ACCEPTANCE_CRITERIA.md) to the entire assertion and the specific role of each citation. Use supported for a justified statement or use, unsupported for a mismatch or overstatement, needs_review for ambiguity or insufficient context. A contrary source can be correctly cited as contradiction. An empty set of reviews provides no evidence of support. Keep the returned assessment separate from the report. It carries the report digest and does not change scientific acceptance.
+
+Agent 2 still has no external retrieval tools. [Agent 1 proposal handoff](AUTOMATIC_FOLLOWUP.md#agent-2-proposal-handoff-2026-12-26) describes how a caller can resolve a pending evidence request to a source operation.
+
 ## Extraction absence notes (2026-12-23)
 
 `Extraction` has a batch-level `absent: list[str]` (each note non-empty; default empty) beside `accounts` / `irrelevant` / `unprocessed` / `findings`. The extract instruction: every finding quotes the text it reports; what the supplied units do not contain for the question goes in `absent` as short notes, never as a finding without quotes; `absent` describes only this batch and is not evidence. Findings keep `quotes` min_length 1 and substring verification; a quote-less finding still fails the batch.

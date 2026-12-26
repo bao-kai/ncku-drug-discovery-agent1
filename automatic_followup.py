@@ -215,26 +215,31 @@ def execute_followups(execution, organization, *, non_actionable_flags=None):
             request['status'] = 'round_limit_reached'
             decisions.append(request)
             continue
-        sid = 'followup_' + request['request_id']
-        call = {'call_id': sid + ':call', 'step_id': sid, 'source': request['source'],
-                'tool': request['tool'], 'arguments': request['arguments'],
-                'followup_round': 1, 'origin_flags': request['origin_flags'],
-                'origin_locators': request['origins'], 'started_at': datetime.now(timezone.utc).isoformat()}
-        try:
-            raw = TOOLS[request['tool']](**request['arguments'])
-            if hasattr(raw, 'model_dump'):
-                raw = raw.model_dump(mode='json')
-            call.update(raw_response=raw, source_url=raw['source_url'], status=raw['status'])
-            if raw.get('error'):
-                call['error'] = raw['error']
-        except Exception as exc:
-            call.update(status='error', error=f'{type(exc).__name__}: {exc}')
-        call['finished_at'] = datetime.now(timezone.utc).isoformat()
-        augmented['calls'].append(call)
-        augmented['steps'].append({'step_id': sid, 'operation': request['tool'],
-                                   'status': 'success' if call['status'] in {'success', 'not_found', 'unavailable'} else 'error'})
-        if call['status'] == 'error':
-            augmented['status'] = 'incomplete'
-        request.update(status=call['status'], result_call_id=call['call_id'])
+        append_followup(augmented, request, 1)
         decisions.append(request)
     return augmented, decisions
+
+
+def append_followup(augmented, request, round_number):
+    """Append one ready request selected from the native catalog by the calling workflow."""
+    sid = 'followup_' + request['request_id']
+    call = {'call_id': sid + ':call', 'step_id': sid, 'source': request['source'],
+            'tool': request['tool'], 'arguments': request['arguments'],
+            'followup_round': round_number, 'origin_flags': request['origin_flags'],
+            'origin_locators': request['origins'], 'started_at': datetime.now(timezone.utc).isoformat()}
+    try:
+        raw = TOOLS[request['tool']](**request['arguments'])
+        if hasattr(raw, 'model_dump'):
+            raw = raw.model_dump(mode='json')
+        call.update(raw_response=raw, source_url=raw['source_url'], status=raw['status'])
+        if raw.get('error'):
+            call['error'] = raw['error']
+    except Exception as exc:
+        call.update(status='error', error=f'{type(exc).__name__}: {exc}')
+    call['finished_at'] = datetime.now(timezone.utc).isoformat()
+    augmented['calls'].append(call)
+    augmented['steps'].append({'step_id': sid, 'operation': request['tool'],
+                               'status': 'success' if call['status'] in {'success', 'not_found', 'unavailable'} else 'error'})
+    if call['status'] == 'error':
+        augmented['status'] = 'incomplete'
+    request.update(status=call['status'], result_call_id=call['call_id'])

@@ -52,6 +52,10 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-26 Proposal handoff and claim review (13, 14, 17)
+
+[Agent 1 feedback](docs/AUTOMATIC_FOLLOWUP.md) resolves a selected proposal to native source candidates and saves an augmented snapshot separately. [Agent 2 review](docs/AGENT2_COMPLETE_EVIDENCE.md) traces final and retained claims and records reviewer decisions separately from mechanical completion. Existing commands unchanged. Offline mocks only. Activation policy and reviewer choice remain open.
+
 ## 2026-12-26 Evidence handoff and acceptance review (01–04, 12)
 
 [Acceptance criteria](docs/ACCEPTANCE_CRITERIA.md) now separate execution, citation tracing and proposed scientific review for both agents. Q6 adds a synthetic saved-run check for incompatible expression units, zero versus null and unqueried safety sources. The cross-source audit identifies gaps requiring human review, including disease-specific stage and semantic support. Keep Organizer labels outside Agent 2 pending evidence of reviewer benefit. No runtime changes, live calls or scientific sign-off.

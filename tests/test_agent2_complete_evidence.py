@@ -23,7 +23,7 @@ def claim_response(data,statement='Integrated source observations with limitatio
     for node_id in data['nodes']:
         choices=[(key,value) for key,value in data['citation_links'].items() if value['node_id']==node_id]
         selected.append(next((key for key,value in choices if value['kind']=='finding'),choices[0][0]))
-    return dict(claims={'C1':dict(statement=statement,
+    return dict(claims={'C1':dict(support_decision='supported',support_reason='The cited observation matches the stated scope.',statement=statement,
         subjects=[dict(id='fixture_subject',kind='unknown')],
         evidence=[dict(link_id=key,applies_to=[0],role='comparison') for key in selected],limitations=['Limited source observation'])},summary_claims={'C1':True})
 
@@ -642,14 +642,14 @@ def test_hosted_request_sends_and_records_the_batch_response_format(stage,payloa
     assert json.dumps(sent['json_schema']['schema'],ensure_ascii=False,separators=(',',':')) in counted[0]  # capacity counts the schema
 
 
-# sha256 of the serialized request/contract built by the pre-hosted adapter (commit efa8091) for _stage_payloads()'s
-# first unit/node, counter=len: ordinary mode must stay byte-identical so earlier ordinary dirs and ablations compare.
+# Frozen ordinary messages: extraction and adapter contract from efa8091, synthesis
+# updated for inline support decisions and typed lookup selection.
 _ORDINARY_BYTES={'extract':'f0c08272ab73f7a50a42abc32644380d165492bd69838986007c594396c09e47',
-                 'synthesize':'05a049766f54a195bf01a92b6fecbcfb07fa8ef7ad266d9d9b8c9ea876a07754',
+                 'synthesize':'9097a0e984f88d18d917976b143fd80df993db6b415eee29e5e6a63411ad233a',
                  'contract':'149e50159b3b877b9f6fc215059c68e1da53cff38a42320523bab826abe26fa2'}
 
 
-def test_ordinary_mode_sends_no_response_format_and_keeps_earlier_request_bytes(tmp_path):
+def test_ordinary_mode_sends_no_response_format_and_matches_pinned_request_bytes(tmp_path):
     import hashlib
     def sha(value):return hashlib.sha256(json.dumps(value,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
     adapter=NimAgent2Adapter(NIM(mode=ORDINARY_JSON),counter=len,output_mode=ORDINARY_JSON)

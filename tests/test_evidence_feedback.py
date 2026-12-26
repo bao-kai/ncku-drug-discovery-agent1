@@ -141,3 +141,115 @@ def test_wrong_snapshot_and_available_material_never_dispatch(tmp_path, monkeypa
     execution['calls'][0]['raw_response']['records'][0]['protocolSection']['statusModule']['overallStatus'] = 'UNKNOWN'
     with pytest.raises(ValueError, match='does not match'):
         proposal_candidates(persist_material_run(execution, other), path, 1)
+
+
+@pytest.mark.parametrize('mode', ['ok', 'failed', 'invalid'])
+def test_automatic_round_after_plan_followup(tmp_path, monkeypatch, mode):
+    import automatic_followup
+    from test_automatic_followup import publication
+
+    execution = trial_execution()
+    execution['calls'][0]['followup_round'] = 1
+    summary = persist_material_run(execution, tmp_path)
+    calls = []
+    rounds = []
+
+    def lookup(pmid):
+        calls.append(pmid)
+        if mode == 'failed':
+            raise RuntimeError('Unavailable')
+        return publication(pmid)
+
+    monkeypatch.setitem(automatic_followup.TOOLS, 'get_publication_by_pmid', lookup)
+
+    def respond(data, client):
+        if 'nodes' not in data:
+            return
+        options = data['followup_options']
+        rounds.append(len(options))
+        need = dict(requested_material='Publication abstract', reason='Missing outcome',
+                    references={key: True for key in data['nodes']})
+        if options:
+            assert 'pending until Agent 1 returns data' in client.requests[-1]['messages'][0]['content']
+            key, = options
+            assert options[key]['identifiers'] == {'pmid': '456'}
+            need['request_id'] = 'invented' if mode == 'invalid' else key
+        return dict(**claim_response(data), evidence_requests=[need, need])
+
+    out = tmp_path / 'analysis'
+    final = runner(NIM(respond), 262144).run_saved(summary, out)
+    directory = out / 'run_001' / 'feedback'
+    if mode == 'invalid':
+        assert final['status'] == 'incomplete' and not calls and not directory.exists()
+        return
+    assert calls == ['456']
+    assert rounds == ([1] if mode == 'failed' else [1, 0])
+    augmented = Agent2MaterialReader(directory / 'summary.json')
+    assert [c['followup_round'] for c in augmented.execution['calls']] == [1, 2]
+    assert len(augmented.execution['calls'][-1]['origin_flags']) == 2
+    assert len(Agent2MaterialReader(summary).execution['calls']) == 1
+    assert (directory / 'analysis').exists() == (mode == 'ok')
+    assert final['root']['validated_claims']['C1']['support_decision'] == 'supported'
+    saved = load_agent2_report(Path(final['artifacts']) / 'report.json')
+    feedback = saved.material_status['agent2_feedback']
+    assert feedback['reanalyzed'] == (mode == 'ok')
+    assert list(feedback['outcomes'].values()) == ['success' if mode == 'ok' else 'error']
+    assert final['evidence_requests'][0]['status'] == 'proposed_not_executed'
+
+
+def test_inline_judgment_without_reviewer(tmp_path):
+    def respond(data, client):
+        if 'nodes' in data:
+            answer = claim_response(data)
+            answer['claims']['C1'].update(support_decision='needs_review', support_reason='Missing population')
+            answer['summary_claims'] = {}
+            return answer
+    client = NIM(respond)
+    summary = persist_material_run(trial_execution(), tmp_path)
+    report = runner(client).run_saved(summary, tmp_path / 'analysis')
+    assert report['root']['validated_claims']['C1']['support_reason'] == 'Missing population'
+    assert report['root']['result']['summary_claims'] == {}
+    assert [c['stage'] for c in report['calls']].count('synthesize') == 1
+    assert all(c['stage'] in ('extract', 'synthesize') for c in report['calls'])
+
+
+def test_two_distinct_requests_in_one_pass_with_partial_failure(tmp_path, monkeypatch):
+    import automatic_followup
+    from test_automatic_followup import publication
+    execution = trial_execution()
+    execution['manifest']['original_question'] += ' Compare with PMID 789.'
+    summary = persist_material_run(execution, tmp_path)
+    calls = []
+
+    def lookup(pmid):
+        calls.append(pmid)
+        if pmid == '789':
+            raise RuntimeError('Second source request failed')
+        return publication(pmid)
+
+    def respond(data, client):
+        if 'nodes' in data:
+            return dict(**claim_response(data), evidence_requests=[
+                dict(request_id=key, requested_material='Abstract', reason='Compare reports',
+                     references={node: True for node in data['nodes']}) for key in data['followup_options']])
+
+    monkeypatch.setitem(automatic_followup.TOOLS, 'get_publication_by_pmid', lookup)
+    final = runner(NIM(respond), 262144).run_saved(summary, tmp_path / 'flow')
+    assert sorted(calls) == ['456', '789']
+    feedback = final['material_status']['agent2_feedback']
+    assert sorted(feedback['outcomes'].values()) == ['error', 'success']
+    assert feedback['reanalyzed'] and not final['evidence_requests']
+    assert list(review_packets(feedback['snapshot'], Path(final['artifacts']) / 'report.json'))
+
+
+@pytest.mark.parametrize('decision', ['unsupported', 'needs_review'])
+def test_summary_rejects_unsubstantiated_conclusion(tmp_path, decision):
+    def respond(data, client):
+        if 'nodes' in data:
+            answer = claim_response(data)
+            answer['claims']['C1'].update(support_decision=decision, support_reason='No outcome reported')
+            return answer
+    summary = persist_material_run(trial_execution(), tmp_path)
+    report = runner(NIM(respond)).run_saved(summary, tmp_path / 'flow')
+    assert report['status'] == 'incomplete'
+    assert 'lacks semantic support' in report['error']['causes'][0]['message']

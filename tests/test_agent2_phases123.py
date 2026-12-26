@@ -18,7 +18,7 @@ NATIVE={'R1':[dict(id='G1',kind='gene')],'R2':[dict(id='G2',kind='gene')],'R3':[
 
 
 def research(subjects=None,evidence=None,not_used=None):
-    return dict(claims={'C1':dict(statement='Observation in its declared scope',
+    return dict(claims={'C1':dict(support_decision='supported',support_reason='The cited observation matches the stated scope.',statement='Observation in its declared scope',
         subjects=subjects or [dict(id='G1',kind='gene')],
         evidence=evidence or [dict(link_id='L0',applies_to=[0],role='support')],
         limitations=['Source scope only'])},summary_claims={'C1':True},
@@ -120,7 +120,7 @@ def test_unlinked_subject_and_unknown_source_are_not_confirmed():
 
 
 def test_hierarchical_child_selection_preserves_real_citations_and_limitations():
-    base=research();base['claims']['C2']=dict(statement='Second observation',subjects=[dict(id='G2',kind='gene')],
+    base=research();base['claims']['C2']=dict(support_decision='supported',support_reason='The cited observation matches the stated scope.',statement='Second observation',subjects=[dict(id='G2',kind='gene')],
         evidence=[dict(link_id='L1',applies_to=[0],role='support')],limitations=['Second limitation'])
     base['not_used']=[dict(references={'R3':True},reason='Not used')]
     first=validate_claims(Synthesis(**base),source_nodes(),CAT,NATIVE)

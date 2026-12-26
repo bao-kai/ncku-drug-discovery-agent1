@@ -52,6 +52,10 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-26 Inline semantic support and one Agent 2 feedback round (13, 14, 17A)
+
+Full saved Agent 2 runs may now spend source quota on a distinct Agent 1 round and NIM quota on one full reanalysis when new records arrive. Existing Agent 1 Plan follow-up unchanged. [Dispatch and outcomes](docs/AUTOMATIC_FOLLOWUP.md) and [claim checks](docs/AGENT2_COMPLETE_EVIDENCE.md). Claim support is assessed during synthesis without another reviewer call. Use a fresh output directory. This supersedes the pending activation decision below. Offline mocks only, live behavior and scientific quality unverified.
+
 ## 2026-12-26 Proposal handoff and claim review (13, 14, 17)
 
 [Agent 1 feedback](docs/AUTOMATIC_FOLLOWUP.md) resolves a selected proposal to native source candidates and saves an augmented snapshot separately. [Agent 2 review](docs/AGENT2_COMPLETE_EVIDENCE.md) traces final and retained claims and records reviewer decisions separately from mechanical completion. Existing commands unchanged. Offline mocks only. Activation policy and reviewer choice remain open.

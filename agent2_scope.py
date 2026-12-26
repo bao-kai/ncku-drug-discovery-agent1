@@ -77,6 +77,8 @@ def validate_claims(response,nodes,catalog,record_subjects):
     by_id={n['id']:n for n in nodes};links_by_id=citation_links(nodes);used=set();normalized={};pending=set();dispositions={}
     if not set(response.summary_claims)<=response.claims.keys():raise ValueError('Unknown summary claim reference')
     for cid,claim in response.claims.items():
+        if cid in response.summary_claims and claim.support_decision != 'supported':
+            raise ValueError('Summary claim lacks semantic support')
         if not cid.strip():raise ValueError('Empty claim identifier')
         subjects={s.id:s for s in claim.subjects}
         if len(subjects)!=len(claim.subjects):raise ValueError('Duplicate claim subject')

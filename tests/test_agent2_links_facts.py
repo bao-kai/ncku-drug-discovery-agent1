@@ -95,7 +95,7 @@ def test_text_locators_roundtrip_multiple_windows_after_cache_and_readback(tmp_p
         if 'text_units' in data:return None
         links=data['citation_links'];reread=any(v['kind']=='readback' for v in links.values())
         evidence=[dict(link_id=k,applies_to=[0],role='comparison') for k,v in links.items() if v['kind'] in ('finding','claim','readback')]
-        return dict(claims={'C':dict(statement='Source context',subjects=[dict(id='unknown',kind='unknown')],evidence=evidence,limitations=['Source only'])},
+        return dict(claims={'C':dict(support_decision='supported',support_reason='The cited observation matches the stated scope.',statement='Source context',subjects=[dict(id='unknown',kind='unknown')],evidence=evidence,limitations=['Source only'])},
             summary_claims={'C':True},readbacks={} if reread else {'original':dict(record_id='R000001',field_path='/abstractText',start=0,end=len('source observation'))})
     client=NIM(respond);flow=runner(client,262144)
     for attempt in range(2):

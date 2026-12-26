@@ -270,3 +270,14 @@ class Agent2MaterialReader:
                     material_delivery=deepcopy(self.delivery),
                     candidate_snapshot_ids=list(request.snapshot_ids),
                     requested_material_satisfied='unassessed; candidate presence is not scientific sufficiency')
+
+
+def analysis_context(reader, view):
+    scope=view['scope']
+    context=deepcopy(view['context'])
+    if not scope and reader.preparation is not None:
+        # Zero-record/failed Plan steps also belong to a full-run analysis.
+        context['plan_steps']=deepcopy(reader.preparation.query_context.get('manifest',{}).get('plan_steps',[]))
+        context['collections']=deepcopy(reader.preparation.source_collections)
+        context['plan_material_status']=deepcopy(reader.plan_material_status)
+    return context

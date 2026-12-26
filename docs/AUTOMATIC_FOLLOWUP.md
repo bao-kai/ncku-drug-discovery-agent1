@@ -2,7 +2,15 @@
 
 ## Agent 2 proposal handoff (2026-12-26)
 
-The separate [feedback API](../evidence_feedback.py) consumes an existing Agent 2 report in its original directory and the unchanged Agent 1 summary. The ordinary run-query and agent2 commands do not invoke it. Proposal numbers start at 1 in report.evidence_requests. Agent 1 checks the input fingerprint, question, proposal text and synthesis dependencies. Candidate IDs come from the existing source catalog, never from generated arguments or instructions.
+The full `agent2` command and unscoped `Agent2EvidenceWorkflow.run_saved` first analyze the saved material. The Agent 1 Plan pass remains independent. [lookup_options](../evidence_feedback.py) offers ready lookups for native NCT, PMID and PMCID identifiers and the next page of an existing search. Each synthesis batch sees only options linked to its nodes or explicit question identifiers. Agent 2 supplies the missing material, reason, references and optional request_id. Python rejects unknown or unrelated IDs before any retrieval. No free-text arguments are executed.
+
+After a completed first analysis, Agent 1 executes all distinct selected IDs once as a single round, preserving every proposal origin. One round can mean multiple source calls. Already available or attempted lookups are excluded. No new source call occurs for an unbound proposal, an incomplete analysis or a scoped analysis. The initial report captures proposals as of synthesis. `feedback/requests.json` records actual outcomes. The snapshot at `feedback/summary.json` preserves the original run ID and separate call history. The original Agent 1 run stays unchanged.
+
+New records trigger one full analysis of the augmented snapshot under `feedback/analysis/`. No further automatic lookup follows it. When nothing new is delivered the initial answer stands. In either case see the returned report's `material_status.agent2_feedback` for outcomes and paths if a pass ran. Source failure does not mean negative evidence. The analysis status concerns selected material only. Rerunning from the original summary starts a separate analysis and can repeat calls.
+
+### Explicit lookup API
+
+The separate [feedback API](../evidence_feedback.py) consumes an existing Agent 2 report in its original directory and the unchanged Agent 1 summary. Proposal numbers start at 1 in report.evidence_requests. Agent 1 checks the input fingerprint, question, proposal text and synthesis dependencies. Candidate IDs come from the existing source catalog, never from generated arguments or instructions.
 
 ```python
 from evidence_feedback import proposal_candidates, run_feedback

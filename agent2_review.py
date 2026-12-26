@@ -5,7 +5,7 @@ from pathlib import Path
 from agent2_material import Agent2MaterialReader
 from agent2_nim import digest
 from agent2_scope import citation_links
-from agent2_workflow import analysis_context
+from agent2_material import analysis_context
 from evidence_models import resolve_json_pointer
 
 

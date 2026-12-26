@@ -10,17 +10,7 @@ from run_records import error_record
 from schemas import Agent2RequestDraft,EvidenceRequest
 from stage_artifacts import Agent2Report,save_agent2_report
 from agent2_scope import scope_catalog,validate_claims,citation_links
-
-
-def analysis_context(reader, view):
-    scope=view['scope']
-    context=deepcopy(view['context'])
-    if not scope and reader.preparation is not None:
-        # Zero-record/failed Plan steps also belong to a full-run analysis.
-        context['plan_steps']=deepcopy(reader.preparation.query_context.get('manifest',{}).get('plan_steps',[]))
-        context['collections']=deepcopy(reader.preparation.source_collections)
-        context['plan_material_status']=deepcopy(reader.plan_material_status)
-    return context
+from agent2_material import analysis_context
 
 
 class Agent2EvidenceWorkflow:
@@ -30,7 +20,12 @@ class Agent2EvidenceWorkflow:
 
     def run_saved(self,summary_path,output_dir,**scope):
         from agent2_material import Agent2MaterialReader
-        return self.run(Agent2MaterialReader(summary_path),output_dir,**scope)
+        from evidence_feedback import finish_feedback
+        reader=Agent2MaterialReader(summary_path)
+        report=self.run(reader,output_dir,**scope)
+        if scope or not report['evidence_requests'] or report['status']!='completed_selected_scope':
+            return report
+        return finish_feedback(self,reader,report)
 
     def _payload(self,**data):
         return dict(question=self.view['original_question'],scope=self.view['scope'],
@@ -112,7 +107,8 @@ class Agent2EvidenceWorkflow:
 
     def _node_payload(self,nodes):
         calls={self.view['references'].get(self.record_map.get(r,''),{}).get('call_id') for n in nodes for r in n['record_ids']}
-        return self._payload(nodes={n['id']:self._model_node(n) for n in nodes},
+        from evidence_feedback import batch_options
+        return self._payload(followup_options=batch_options(self.lookups,nodes),nodes={n['id']:self._model_node(n) for n in nodes},
             citation_links=citation_links(nodes),python_availability=dict(
             plan_status=self.context.get('plan_material_status',[]),
             collections=[c for c in self.context.get('collections',[]) if c.get('datasource_id') in calls],
@@ -160,6 +156,13 @@ class Agent2EvidenceWorkflow:
         ids={n['id'] for n in nodes}
         normalized=validate_claims(response,nodes,self.subject_catalog,self.record_subjects)
         if any(not set(need.references)<=ids for need in response.evidence_requests):raise ValueError('Unknown research request reference')
+        from evidence_feedback import batch_options
+        options=batch_options(self.lookups,nodes)
+        for need in response.evidence_requests:
+            if need.request_id is None:continue
+            option=options.get(need.request_id)
+            if not option or not (option['from_question'] or set(option['nodes']).intersection(need.references)):
+                raise ValueError('Unknown or unrelated follow-up option')
         requests=[]
         for r in response.readbacks.values():
             if r.record_id not in self.record_map:raise ValueError('Unknown original record readback reference')
@@ -187,7 +190,7 @@ class Agent2EvidenceWorkflow:
                 originals=sorted({r for n in group for r in n['record_ids']})
                 retained=[entry for n in group for entry in n.get('retained',[]) ]
                 retained.extend(dict(node_id=nid,claim_id=k,scope='Retained for review, not automatically cited')
-                    for k,v in validated['claims'].items() if v['limitations'] or any(e['role']=='contradict' for e in v['evidence']))
+                    for k,v in validated['claims'].items() if v['support_decision']!='supported' or v['limitations'] or any(e['role']=='contradict' for e in v['evidence']))
                 inherited_needs=[n for child in group for n in child.get('pending_research_needs',[])]
                 inherited_needs.extend(n.model_dump() for n in result.evidence_requests)
                 node=dict(id=nid,record_ids=originals,result=result.model_dump(mode='json'),retained=retained,
@@ -241,6 +244,7 @@ class Agent2EvidenceWorkflow:
         return nodes
 
     def run(self,reader,output_dir,**scope):
+        from evidence_feedback import lookup_options
         self.next_field=1
         self.reader=reader;self.view=reader.select(**scope);self.cards={};self.ledger={};self.calls=[]
         self.context=analysis_context(reader,self.view)
@@ -249,6 +253,7 @@ class Agent2EvidenceWorkflow:
             if k in ('original_mention','status','parent_gene','parent_gene_id','scope')}) for u in self.view['context'].get('identities',[])]
         out=Path(output_dir);out.mkdir(parents=True,exist_ok=True)
         self.record_map={f'R{i+1:06d}':sid for i,sid in enumerate(self.view['materials'])}
+        self.lookups=lookup_options(reader,self.record_map,self.view) if not scope else []
         alias_materials={rid:self.view['materials'][sid] for rid,sid in self.record_map.items()}
         self.subject_catalog,self.record_subjects=scope_catalog(alias_materials,self.context.get('identities',[]))
         references={rid:self.view['references'][sid] for rid,sid in self.record_map.items()}
@@ -413,6 +418,7 @@ class Agent2EvidenceWorkflow:
         for origin,need in self.requests:
             draft=Agent2RequestDraft(requested_material=need.requested_material,reason=need.reason,evidence_refs=list(need.references))
             proposal=EvidenceRequest(**draft.model_dump(),local_material=reader.local_request_status(draft,self.view['scope'])).model_dump()
+            if need.request_id is not None:proposal['request_id']=need.request_id
             proposal['origin_node']=origin;proposals.append(proposal)
         delivered_root=deepcopy(root)
         if delivered_root is not None:

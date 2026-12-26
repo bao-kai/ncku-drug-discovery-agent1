@@ -1,5 +1,11 @@
 # Agent2：保存證據的分批抽取與綜合
 
+## Inline claim support and automatic feedback (2026-12-26)
+
+Every synthesis response now includes a nonempty `support_reason` and a `support_decision` for each claim. The existing model compares wording, subject, indication, conditions, contrary evidence and qualifications within the same request. `supported` permits summary selection. `unsupported` and `needs_review` are retained for inspection. Selecting either as a supported summary fails validation. Python checks structure, identity and reference scope, not the truth of the judgment. No separate reviewer model runs. Older reports remain readable. The synthesis request changed, so start a new output directory.
+
+Full saved runs can ask Agent 1 for one [automatic follow-up round](AUTOMATIC_FOLLOWUP.md#agent-2-proposal-handoff-2026-12-26). Local original-text readback remains distinct. `run(reader, ...)` is the single-analysis primitive. The optional review API below is independent of inline decisions.
+
 ## Citation support review and evidence requests (2026-12-26)
 
 [review_packets(summary, report_path)](../agent2_review.py) reads the saved report in its original run_NNN directory, checks the analysis input against the Agent 1 summary, and follows each final or retained claim through its cited child claims to saved facts, original spans or readback text. It keeps limitations and distinguishes the declared role of each link. A retained claim is reviewed once by node and claim ID. The report and its manifest must stay together.

@@ -71,6 +71,8 @@ class CitationUse(StageModel):
 
 
 class ResearchClaim(StageModel):
+    support_decision: Literal['supported','unsupported','needs_review']
+    support_reason: str = Field(min_length=1)
     statement: str = Field(min_length=1)
     subjects: list[ClaimSubject] = Field(min_length=1)
     evidence: list[CitationUse] = Field(min_length=1)
@@ -91,6 +93,7 @@ class OriginalReadback(StageModel):
 
 
 class ResearchNeed(StageModel):
+    request_id: str | None = None
     requested_material: str = Field(min_length=1)
     reason: str = Field(min_length=1)
     references: dict[str,Literal[True]] = Field(default_factory=dict)

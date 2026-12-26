@@ -45,6 +45,22 @@ def proposal_candidates(summary, report_path, number):
 
 def run_feedback(summary, report_path, number, request_id, output_dir):
     """Execute one selected lookup in a separate snapshot of the same run."""
+    reader, proposal, candidates = proposal_candidates(summary, report_path, number)
+    request = next((item for item in candidates if item['request_id'] == request_id), None)
+    if request is None or request['status'] != 'ready':
+        raise ValueError('Lookup not linked to this proposal, already available or already attempted')
+    request['origin_flags'] = [_origin(number, proposal)]
+    _snapshot(reader, [request], output_dir)
+    return request
+
+
+def _origin(number, proposal):
+    return dict(proposal_number=number, origin_node=proposal['origin_node'],
+                requested_material=proposal['requested_material'], reason=proposal['reason'],
+                evidence_refs=proposal['evidence_refs'])
+
+
+def _snapshot(reader, requests, output_dir):
     import json
     from time import perf_counter
     from automatic_followup import append_followup
@@ -53,17 +69,11 @@ def run_feedback(summary, report_path, number, request_id, output_dir):
     from stage_artifacts import RunManifest
 
     started = perf_counter()
-    reader, proposal, candidates = proposal_candidates(summary, report_path, number)
-    request = next((item for item in candidates if item['request_id'] == request_id), None)
-    if request is None or request['status'] != 'ready':
-        raise ValueError('Lookup not linked to this proposal, already available or already attempted')
     run = RunDirectory.create(output_dir)
     execution = reader.execution
-    request['origin_flags'] = [dict(proposal_number=number, origin_node=proposal['origin_node'],
-                                    requested_material=proposal['requested_material'], reason=proposal['reason'],
-                                    evidence_refs=proposal['evidence_refs'])]
     previous = max((c.get('followup_round') or 0 for c in execution['calls']), default=0)
-    append_followup(execution, request, previous + 1)
+    for request in requests:
+        append_followup(execution, request, previous + 1)
     run.seal('execution.json', json.dumps(execution, ensure_ascii=False))
     preparation = prepare_execution(execution)
     run.seal('preparation.json', preparation.model_dump_json())
@@ -80,4 +90,74 @@ def run_feedback(summary, report_path, number, request_id, output_dir):
         if reader.summary.get(field) is not None:
             manifest[field] = reader.summary[field]
     run.commit(manifest)
-    return request
+
+
+def lookup_options(reader, record_map, view):
+    """Bind each ready source lookup to saved records once, before batching."""
+    from collections import defaultdict
+    if any('proposal_number' in flag for call in reader.execution['calls']
+           for flag in (call.get('origin_flags') or [])):
+        return []
+    by_call = defaultdict(list)
+    for rid, sid in record_map.items():
+        ref = view['references'][sid]
+        by_call[ref['call_id']].append((ref['native_pointer'], rid))
+    options = []
+    for item in followup_catalog(reader.execution):
+        if item['status'] != 'ready':
+            continue
+        records = set()
+        question = False
+        for loc in item['origins']:
+            if loc.get('reference_scope') == 'manifest':
+                question = True
+                continue
+            pointer = loc['json_pointer']
+            for path, rid in by_call[loc['call_id']]:
+                if pointer.startswith(path + '/') or pointer in ('/next_page_token', '/next_cursor_mark'):
+                    records.add(rid)
+        if records or question:
+            options.append((item, records, question))
+    return options
+
+
+def batch_options(options, nodes):
+    result = {}
+    for item, records, question in options:
+        refs = [n['id'] for n in nodes if records.intersection(n['record_ids'])]
+        if refs or question:
+            result[item['request_id']] = dict(nodes=refs, from_question=question,
+                material=item['material'], source=item['source'],
+                identifiers={k: v for k, v in item['arguments'].items() if k in ('pmid', 'pmcid', 'nct_id')})
+    return result
+
+
+def finish_feedback(workflow, reader, report):
+    """One external pass for the whole analysis. Reanalysis never dispatches recursively."""
+    from pathlib import Path
+    from agent2_nim import save
+    from agent2_material import Agent2MaterialReader
+
+    directory = Path(report['artifacts']) / 'feedback'
+    catalog = {item['request_id']: item for item, _, _ in workflow.lookups}
+    selected = {}
+    for number, proposal in enumerate(report['evidence_requests'], 1):
+        key = proposal.get('request_id')
+        if key is None:
+            continue
+        request = selected.setdefault(key, dict(catalog[key], origin_flags=[]))
+        request['origin_flags'].append(_origin(number, proposal))
+    if not selected:
+        return report
+    _snapshot(reader, selected.values(), directory)
+    save(directory / 'requests.json', list(selected.values()))
+    from stage_artifacts import save_agent2_report
+    updated = Agent2MaterialReader(directory / 'summary.json')
+    fresh = set(updated.records) - set(reader.records)
+    final = workflow.run(updated, directory / 'analysis') if fresh else report
+    final['material_status']['agent2_feedback'] = dict(
+        requests_file=str(directory / 'requests.json'), initial_report=str(directory.parent / 'report.json'),
+        snapshot=str(directory / 'summary.json'), reanalyzed=bool(fresh),
+        outcomes={key: item['status'] for key, item in selected.items()})
+    save_agent2_report(final, Path(final['artifacts']) / 'report.json')
+    return final

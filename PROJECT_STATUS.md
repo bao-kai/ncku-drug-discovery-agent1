@@ -56,7 +56,7 @@ This section is rewritten in place, not appended; the dated sections below are t
 
 The [hosted Planner](docs/MODEL_CONFIGURATION.md) accepts `NIM_PLANNER_MODEL=glm-flash` for NVIDIA-hosted GLM 5.3 Flash. Set `ultra` or omit the setting to restore the previous 550B model on the next launch. Other roles stay independent. No automatic fallback. Ultra returned HTTP 404 in this account. Lightning did not pass the synthetic Agent 2 citation checks and was not adopted.
 
-GLM generated executable direct pair evidence and cross-indication phase plans. The phase plan needed a retry after a length cutoff. Only planning was exercised, without executing these queries. Corrected UTF-8 test artifacts are local under `outputs/live-07-alternatives-20261227/glm-utf8/`. Discard earlier Planner attempts with garbled input.
+GLM passed executable checks for direct pair evidence, cross-indication phase selection and ChEMBL on-demand records. The ChEMBL plan also selected Open Targets for drug retrieval. The phase plan needed a retry after a length cutoff. Only planning was exercised, without executing these queries. Corrected UTF-8 test artifacts are local under `outputs/live-07-alternatives-20261227/glm-utf8/`. Discard earlier Planner attempts with garbled input.
 
 ## 2026-12-26 Candidate phases (19), report writes (33) and experiment groups (23)
 

@@ -478,6 +478,9 @@ def parse_args() -> argparse.Namespace:
     run_query = subparsers.add_parser("run-query", help="Hosted NIM natural language -> executable Plan -> tools -> organization and one-round follow-up")
     run_query.add_argument("--question", required=True)
     run_query.add_argument("--output-dir", required=True)
+    for command in (run_query, agent2):
+        command.add_argument("--experiment-group",
+                             help="Label an isolated run under OUTPUT_DIR/GROUP with settings and result in experiment.json")
     subparsers.add_parser("setup-tokenizer", help="Download the commit-pinned Nemotron tokenizer.json and verify its SHA256 (needed by Agent 2)")
     return parser.parse_args()
 
@@ -506,13 +509,14 @@ def main() -> None:
     if args.command == 'run-query':
         import os
         from agent1_workflow import run_query
+        from experiment_runs import run_grouped
         from model_roles import nim_client
         key = os.getenv('NVIDIA_API_KEY', '').strip()
         if not key:
             raise ValueError('Set NVIDIA_API_KEY in the project .env')
         with nim_client(('planner', 'organizer'), key) as client:
-            result = run_query(args.question, client, args.output_dir)
-        console.print(f"{result['status']}; {args.output_dir}")
+            output_dir, result = run_grouped(args, lambda out: run_query(args.question, client, out))
+        console.print(f"{result['status']}; {output_dir}")
         if result['status'] != 'references_validated':
             raise SystemExit(1)
         return
@@ -714,14 +718,16 @@ def main() -> None:
         import os
         from agent2_nim import NimAgent2Adapter
         from agent2_workflow import Agent2EvidenceWorkflow
+        from experiment_runs import run_grouped
         from model_roles import nim_client
         key = os.getenv('NVIDIA_API_KEY', '').strip()
         if not key:
             raise ValueError('Set NVIDIA_API_KEY in the project .env')
         with nim_client(('agent2',), key) as client:
             adapter = NimAgent2Adapter(client, output_mode=args.output_mode)
-            report = Agent2EvidenceWorkflow(adapter).run_saved(args.summary, args.output_dir)
-        console.print(f"{report['status']}; {args.output_dir}; {Path(report['artifacts']) / 'report.json'}",
+            workflow = Agent2EvidenceWorkflow(adapter)
+            output_dir, report = run_grouped(args, lambda out: workflow.run_saved(args.summary, out))
+        console.print(f"{report['status']}; {output_dir}; {Path(report['artifacts']) / 'report.json'}",
                       markup=False, highlight=False)  # paths may hold [..]: never Rich markup
         if report['status'] != 'completed_selected_scope':
             raise SystemExit(1)

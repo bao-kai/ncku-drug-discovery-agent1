@@ -52,6 +52,10 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-26 Opposing evidence (16) and team review drafts (18, 20, 21)
+
+[Agent 2](docs/AGENT2_COMPLETE_EVIDENCE.md) now groups opposing citations within the same claim and subject. Synthesis carries the comparability assessment and rationale into later levels. Use a fresh analysis directory. Offline mocks only. [Clinical stage, approval and interpretation proposals](docs/DECISIONS_REQUIRED.md#proposed-review-rules-for-expert-approval-18-20-21) require research-team review and do not change clinical filtering or ranking.
+
 ## 2026-12-26 Inline semantic support and one Agent 2 feedback round (13, 14, 17A)
 
 Full saved Agent 2 runs may now spend source quota on a distinct Agent 1 round and NIM quota on one full reanalysis when new records arrive. Existing Agent 1 Plan follow-up unchanged. [Dispatch and outcomes](docs/AUTOMATIC_FOLLOWUP.md) and [claim checks](docs/AGENT2_COMPLETE_EVIDENCE.md). Claim support is assessed during synthesis without another reviewer call. Use a fresh output directory. This supersedes the pending activation decision below. Offline mocks only, live behavior and scientific quality unverified.

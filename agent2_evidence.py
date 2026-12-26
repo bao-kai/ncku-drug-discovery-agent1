@@ -65,6 +65,7 @@ class ClaimSubject(StageModel):
 
 
 class CitationUse(StageModel):
+    comparison_scope: Literal['comparable','different','unclear'] | None = None
     link_id: str = Field(min_length=1)
     applies_to: list[StrictInt] = Field(min_length=1)
     role: Literal['support','contradict','background','indirect','comparison','unconfirmed']

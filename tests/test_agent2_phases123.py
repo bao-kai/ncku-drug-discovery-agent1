@@ -84,6 +84,7 @@ def test_joint_claims_cover_inputs_without_turning_unused_into_citations():
     assert result['cited_record_ids']==['R1','R2']
     assert result['dispositions']['R3']['status']=='not_selected'
     assert result['claims']['C1']['evidence'][1]['role']=='contradict'
+    assert 'opposing_evidence' not in result['claims']['C1']
 
 
 @pytest.mark.parametrize('damage',['missing','unknown','overlap','duplicate'])
@@ -197,3 +198,60 @@ def test_partial_cache_reuse_keeps_text_states_and_distinct_unit_ids(tmp_path):
     ids=[u for row in second['ledger'].values() for u in row['units']]
     assert len(ids)==len(set(ids))==4
     assert second['reused_cards']==['R000001'] and second['status']=='completed_selected_scope'
+
+
+@pytest.mark.parametrize('scope', ['comparable', 'different', 'unclear', None])
+def test_opposing_sources_keep_scope_and_original_links_across_levels(scope):
+    nodes = source_nodes()
+    nodes[0]['source'] = 'clinicaltrials_gov'
+    nodes[1]['source'] = 'europe_pmc'
+    catalog = dict(CAT, ALIAS=CAT['G1'])
+    native = dict(NATIVE, R2=NATIVE['R1'])
+    data = research(subjects=[dict(id='G1', kind='gene'), dict(id='ALIAS', kind='gene')],
+                    evidence=[dict(link_id='L0', applies_to=[0], role='support'),
+                              dict(link_id='L1', applies_to=[1], role='contradict', comparison_scope=scope)],
+                    not_used=[dict(references={'R3': True}, reason='Different question')])
+    data['claims']['C1'].update(support_decision='needs_review', support_reason='Check population and timing')
+    data['summary_claims'] = {}
+    first = validate_claims(Synthesis(**data), nodes, catalog, native)
+    claim = first['claims']['C1']
+    assert claim['opposing_evidence'] == {'G1': {'support': [0], 'contradict': [1]}}
+    assert claim['evidence'][0]['source_records'] == ['R1']
+    assert claim['evidence'][1]['source_records'] == ['R2']
+    assert claim['evidence'][1]['comparison_scope'] == (scope or 'unclear')
+    child = dict(id='N1', record_ids=['R1','R2','R3'], validated_claims=first['claims'])
+    parent = validate_claims(Synthesis(**research(not_used=[])), [child], catalog, native)
+    inherited, = parent['claims']['C1']['inherited_qualifications']
+    assert inherited['reference_id'] == 'N1' and inherited['claim_id'] == 'C1'
+    assert inherited['comparison_scopes'] == {'1': scope or 'unclear'}
+    assert inherited['support_reason'] == 'Check population and timing'
+    assert inherited['support_decision'] == 'needs_review'
+    assert inherited['opposing_evidence'] == claim['opposing_evidence']
+
+
+def test_opposing_findings_survive_saved_report_and_review(tmp_path):
+    from agent2_review import review_packets
+    reader = papers(tmp_path, ['An observed difference', 'No difference at a later time'])
+
+    def respond(data, client):
+        if 'nodes' not in data:
+            return
+        answer = claim_response(data)
+        claim = answer['claims']['C1']
+        claim['evidence'][0]['role'] = 'support'
+        claim['evidence'][1].update(role='contradict', comparison_scope='different')
+        claim.update(limitations=[], support_reason='The reports used different follow-up times.',
+                     support_decision='needs_review')
+        answer['summary_claims'] = {}
+        return answer
+
+    report = runner(NIM(respond), 262144).run(reader, tmp_path/'out', source='europe_pmc')
+    assert report['status'] == 'completed_selected_scope'
+    assert report['root']['result']['summary_claims'] == {}
+    retained, = report['root']['retained']
+    packet, = review_packets(reader.summary_path, Path(report['artifacts'])/'report.json')
+    assert packet['opposing_evidence'] == retained['claim']['opposing_evidence']
+    support, contrary = packet['evidence']
+    assert support['record'] != contrary['record']
+    assert contrary['comparison_scope'] == 'different'
+    assert support['role'] == 'support' and contrary['role'] == 'contradict'

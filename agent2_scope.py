@@ -72,6 +72,18 @@ def citation_links(nodes):
     return links
 
 
+def _opposing_evidence(evidence, catalog):
+    """Pair roles only within a claim and canonical subject. Indices address this claim's evidence."""
+    groups = {}
+    for index, use in enumerate(evidence):
+        if use['role'] not in ('support', 'contradict'):
+            continue
+        for name in dict.fromkeys(catalog.get(s, {}).get('id', s) for s in use['subject_ids']):
+            group = groups.setdefault(name, {'support': [], 'contradict': []})
+            group[use['role']].append(index)
+    return {name: group for name, group in groups.items() if group['support'] and group['contradict']}
+
+
 def validate_claims(response,nodes,catalog,record_subjects):
     """Normalize real citation lineage separately from whole-batch dependencies."""
     by_id={n['id']:n for n in nodes};links_by_id=citation_links(nodes);used=set();normalized={};pending=set();dispositions={}
@@ -104,6 +116,11 @@ def validate_claims(response,nodes,catalog,record_subjects):
                     inherited.extend(deepcopy(old.get('inherited_qualifications',[])))
                     inherited.append(dict(reference_id=ref,claim_id=child_id,limitations=old['limitations'],
                         original_roles=sorted({e['role'] for e in old['evidence']})))
+                    if old.get('opposing_evidence'):
+                        inherited[-1].update(opposing_evidence=deepcopy(old['opposing_evidence']),
+                            comparison_scopes={str(i): e['comparison_scope'] for i,e in enumerate(old['evidence'])
+                                               if e['role']=='contradict'},
+                            support_reason=old['support_reason'], support_decision=old['support_decision'])
             else:
                 origins=list(node['record_ids'])
                 links=[]
@@ -131,6 +148,8 @@ def validate_claims(response,nodes,catalog,record_subjects):
             evidence.append(dict(reference_id=ref,claim_ids=claim_ids,subject_ids=subject_ids,role=use.role,
                 citation=locator,source_entities={r:deepcopy(record_subjects.get(r,[])) for r in cited},
                 source_records=cited,scope_checks=checks))
+            if use.role == 'contradict':
+                evidence[-1]['comparison_scope'] = use.comparison_scope or 'unclear'
         linked={s for e in evidence for s in e['subject_ids']}
         subject_dispositions={}
         for s in subjects:
@@ -142,6 +161,9 @@ def validate_claims(response,nodes,catalog,record_subjects):
         inherited=list({digest(q):q for q in inherited}.values())
         normalized[cid]=dict(**claim.model_dump(exclude={'evidence'}),evidence=evidence,inherited_qualifications=inherited,
                              subject_dispositions=subject_dispositions)
+        opposing = _opposing_evidence(evidence, catalog)
+        if opposing:
+            normalized[cid]['opposing_evidence'] = opposing
     unused=[]
     for group in response.not_used:
         for ref in group.references:

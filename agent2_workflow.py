@@ -132,6 +132,9 @@ class Agent2EvidenceWorkflow:
                     item.update(statement=claim['statement'],subjects=claim['subjects'],limitations=claim['limitations'],
                         roles=sorted({e['role'] for e in claim['evidence']}),
                         scope_checks=[c for e in claim['evidence'] for c in e['scope_checks']])
+                    if claim.get('opposing_evidence'):
+                        item.update(support_reason=claim['support_reason'],support_decision=claim['support_decision'],
+                                    comparison_scopes=[e['comparison_scope'] for e in claim['evidence'] if e['role']=='contradict'])
                 view['retained'].append(item)
         return view
 

@@ -1,5 +1,13 @@
 # Agent2：保存證據的分批抽取與綜合
 
+## Opposing evidence within a claim (2026-12-26)
+
+During synthesis Agent 2 describes comparability on each contrary citation with `comparison_scope` (comparable, different or unclear). Missing scope is treated as unclear. The existing support_reason explains conditions and counterevidence. No additional model call is made for this check. Use a new output directory after the synthesis contract change.
+
+[validate_claims](../agent2_scope.py) groups support and contradict uses of the same subject within a single claim. Known aliases use their canonical ID, otherwise the declared ID is used. `opposing_evidence[subject].support` and `.contradict` are zero-based indices into that claim's evidence, not counts of studies. Follow the citation locators back to the original source records. Mixed roles on different subjects do not create a pair. Pairing records the model's stated roles and does not establish comparable conditions or scientific disagreement.
+
+When a later synthesis cites that claim, its inherited qualifications keep the child node and claim IDs, both sets of indices, comparison scopes, support decision and rationale. Resolve the indices against the child, never against the parent. Contrary claims remain in the retained review list even if a later synthesis omits them. [Review packets](../agent2_review.py) preserve the roles, grouping and original evidence. A contradiction the model never identified is not independently discovered by Python. Review separate claims and evidence outside the selected records manually.
+
 ## Inline claim support and automatic feedback (2026-12-26)
 
 Every synthesis response now includes a nonempty `support_reason` and a `support_decision` for each claim. The existing model compares wording, subject, indication, conditions, contrary evidence and qualifications within the same request. `supported` permits summary selection. `unsupported` and `needs_review` are retained for inspection. Selecting either as a supported summary fails validation. Python checks structure, identity and reference scope, not the truth of the judgment. No separate reviewer model runs. Older reports remain readable. The synthesis request changed, so start a new output directory.

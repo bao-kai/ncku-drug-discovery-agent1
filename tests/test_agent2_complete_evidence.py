@@ -643,9 +643,9 @@ def test_hosted_request_sends_and_records_the_batch_response_format(stage,payloa
 
 
 # Frozen ordinary messages: extraction and adapter contract from efa8091, synthesis
-# updated for inline support decisions and typed lookup selection.
+# updated for citation comparability and compact synthesis schema text.
 _ORDINARY_BYTES={'extract':'f0c08272ab73f7a50a42abc32644380d165492bd69838986007c594396c09e47',
-                 'synthesize':'9097a0e984f88d18d917976b143fd80df993db6b415eee29e5e6a63411ad233a',
+                 'synthesize':'9b8edce8d51f88241332a8a5d7903ba404b0fda95206a76e5fc6ca3290f2b344',
                  'contract':'149e50159b3b877b9f6fc215059c68e1da53cff38a42320523bab826abe26fa2'}
 
 

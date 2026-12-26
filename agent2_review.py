@@ -74,6 +74,8 @@ def _evidence(graph, use, ancestors):
     if not any(all(loc.get(k) == v for k, v in choice.items()) for choice in choices):
         raise ValueError('Unknown citation locator')
     result = dict(role=use['role'], subject_ids=use['subject_ids'], node_id=node['id'])
+    if 'comparison_scope' in use:
+        result['comparison_scope'] = use['comparison_scope']
     if loc['kind'] == 'claim':
         key = (node['id'], loc['claim_id'])
         if key in ancestors:
@@ -99,6 +101,7 @@ def _evidence(graph, use, ancestors):
 def _packet(graph, node_id, claim_id, ancestors):
     claim = graph[node_id]['validated_claims'][claim_id]
     return dict(node_id=node_id, claim_id=claim_id, statement=claim['statement'],
+                opposing_evidence=claim.get('opposing_evidence', {}),
                 subjects=claim['subjects'], limitations=claim['limitations'],
                 evidence=[_evidence(graph, use, ancestors) for use in claim['evidence']])
 

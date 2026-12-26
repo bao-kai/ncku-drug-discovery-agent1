@@ -231,7 +231,13 @@ def test_candidate_phase_executor_requires_open_targets_and_replays(monkeypatch)
 
     p = runtime_payload()
     p['entities'][0]['entity_id'] = 'D'
-    p['plan_steps'][5]['ranking'].update(primary_metric='max_candidate_phase', secondary_metrics=[])
+    rank = p['plan_steps'][-1]
+    rank['ranking'].update(primary_metric='max_candidate_phase', secondary_metrics=[])
+    rank['depends_on'] = ['phase_filter']
+    p['plan_steps'].insert(-1, dict(step_id='phase_filter', operation='filter_targets',
+        description='Select candidates with an observed numeric phase of at least 2 across indications.',
+        depends_on=['step_5'], entity_refs=['disease_1'], sources=[], outputs=['filtered_targets'],
+        filters={'all': [dict(field='max_candidate_phase', operator='gte', value=2)]}))
     p['plan_steps'][2]['sources'] = ['chembl']
     assert any('max_candidate_phase requires' in x['problem'] for x in runtime_findings(QueryManifestV2.model_validate(p)))
     p['plan_steps'][2]['sources'] = ['open_targets']
@@ -247,4 +253,6 @@ def test_candidate_phase_executor_requires_open_targets_and_replays(monkeypatch)
     assert report['status'] == 'completed'
     assert len(report['calls']) == 4
     assert report['steps'][-1]['result']['targets'][0]['max_candidate_phase'] == 2
-    assert selection_audits(report)[0]['stored_audit'] == 'verified'
+    assert [entry['stored_audit'] for entry in selection_audits(report)] == ['verified', 'verified']
+    report['steps'][-1]['result']['targets'][0]['max_candidate_phase'] = 4
+    assert selection_audits(report)[-1]['state'] == 'evaluation_error'

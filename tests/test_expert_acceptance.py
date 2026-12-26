@@ -151,3 +151,35 @@ def test_threshold_mention_alone_is_not_a_confirmed_filter(monkeypatch, tmp_path
     audit, = [r['result'] for r in view['context']['python_results'] if r['reference_id'].startswith('python:selection_audit:')]
     origin = audit['predicates'][0]['condition_origin']
     assert origin['state'] == 'not_recorded' and not origin['findings']
+
+
+def test_q6_expression_scope_and_missing_safety_survive_delivery(tmp_path):
+    from test_plan_local_material import expression_execution
+    from target_evidence_inventory import rank_expression_material
+
+    execution = expression_execution()
+    execution['manifest']['original_question'] = 'Compare normal tissue expression and safety evidence for target T.'
+    call, = execution['calls']
+    expression = call['raw_response']['target']['baselineExpression']
+    rows = expression['rows']
+    rows.append(dict(rows[0], unit='FPKM', median=90))
+    expression['count'] = len(rows)
+    material = [dict(record=row, source_ref=call['call_id'], pointer=f'/target/baselineExpression/rows/{i}')
+                for i, row in enumerate(rows)]
+    execution['steps'][0]['result']['expression_ranking'] = rank_expression_material(material, 'descending')
+    execution['manifest']['plan_steps'].append(dict(step_id='safety', operation='retrieve_safety_evidence',
+                                                   sources=['clinicaltrials_gov', 'europe_pmc']))
+    reader = read_saved(execution, tmp_path)
+    view = reader.select()
+    assert len(view['materials']) == 4
+    groups = [entry['result'] for entry in view['context']['python_results']]
+    assert len(groups) == 2
+    assert {g['scope']['unit']: [(r['source_median'], r['position']) for r in g['rows']]
+            for g in groups} == {'TPM': [(4, 1), (0, 2), (None, None)], 'FPKM': [(90, 1)]}
+    for group in groups:
+        for row in group['rows']:
+            original = resolve_json_pointer(call['raw_response'], row['pointer'])
+            assert (original['unit'], original['median']) == (group['scope']['unit'], row['source_median'])
+    safety = [s for s in reader.plan_material_status if s['step_id'] == 'safety']
+    assert {s['source'] for s in safety} == {'clinicaltrials_gov', 'europe_pmc'}
+    assert all(s['state'] == 'not_queried' and s['completion'] == 'not_met' for s in safety)

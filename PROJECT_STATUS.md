@@ -52,6 +52,10 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-26 Evidence handoff and acceptance review (01–04, 12)
+
+[Acceptance criteria](docs/ACCEPTANCE_CRITERIA.md) now separate execution, citation tracing and proposed scientific review for both agents. Q6 adds a synthetic saved-run check for incompatible expression units, zero versus null and unqueried safety sources. The cross-source audit identifies gaps requiring human review, including disease-specific stage and semantic support. Keep Organizer labels outside Agent 2 pending evidence of reviewer benefit. No runtime changes, live calls or scientific sign-off.
+
 ## 2026-12-25 Legacy agent1/chat Open Targets paths ported to 26.12; runtime introspection retired (req:25, migration slice S5, D3 port)
 
 - `query_opentargets.get_datasource_evidence_records` (`agent1`, `evidence`, `chat` via `get_disease_target_evidence`) sends `PAIR_EVIDENCE_QUERY` (fixed selection, `[Datasource!]!`, page number) on a new legacy tool pager `_page_rows` (no run ledger; `LEGACY_TOOL_PAGE_SIZE` 500 or `max_records` when smaller). Signature, `max_records` bound and returned keys unchanged; `evidence_fields` = top-level selected fields, `collection_warnings` always empty. Fails closed: malformed page, changed count, rows past the count, empty or short page before the count, disease/target/datasource identity, repeated or missing evidence id -> `OpenTargetsError`; Code 62 propagates as `OpenTargetsQuerySizeError`; datasource outside `EVIDENCE_DATASOURCES` -> `ValueError` before any call.

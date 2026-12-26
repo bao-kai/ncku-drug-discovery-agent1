@@ -12,7 +12,7 @@ Since 2026-12-19 the tokenizer is a declared dependency: `tokenizers==0.23.3` in
 
 ## Hosted NIM roles (`model_roles.py`)
 
-Since 2026-12-19 every hosted NVIDIA NIM role is one entry in `model_roles.ROLES`: model, endpoint, generation parameters, output mode, `max_attempts` (client requests per logical completion; a second only after a qualifying service 503), SDK timeout, SDK retries (always 0). Changing a model is an edit to that role's entry only.
+Since 2026-12-19 every hosted NVIDIA NIM role is one entry in `model_roles.ROLES`: model, endpoint, generation parameters, output mode, `max_attempts` (client requests per logical completion; a second only after a qualifying service 503), SDK timeout, SDK retries (always 0). The table lists defaults. The hosted Planner in `agent.py run-query` reads `NIM_PLANNER_MODEL` at startup. Set it in the project's `.env` to `glm-flash` for `z-ai/glm-5.3-flash` without Nemotron's thinking parameter. Set it to `ultra` or remove it to restore the original model and parameters. Existing process environment variables take precedence. Restart the command after a change. Library users set the environment before importing model_roles. No automatic failover. Other roles, including Agent 2, stay independent.
 
 | Role | Model | Output mode | Max attempts | Caller |
 |---|---|---|---|---|

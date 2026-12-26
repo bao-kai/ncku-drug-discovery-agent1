@@ -8,6 +8,7 @@ Local LangChain paths (`model_factory.get_chat_model`, env-driven Ollama/Anthrop
 """
 from __future__ import annotations
 
+import os
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
@@ -36,12 +37,23 @@ class NimRole:
                     sdk_retries=self.sdk_retries, timeout=deepcopy(self.timeout))
 
 
+def _planner_role():
+    selection = os.getenv('NIM_PLANNER_MODEL', '').strip() or 'ultra'
+    if selection == 'glm-flash':
+        return NimRole('planner', 'z-ai/glm-5.3-flash',
+                       {'stream': True, 'temperature': 1, 'top_p': 0.95, 'max_tokens': 16384},
+                       ORDINARY_JSON, 1)
+    if selection != 'ultra':
+        raise ValueError('NIM_PLANNER_MODEL must be ultra or glm-flash')
+    return NimRole('planner', 'nvidia/nemotron-3-ultra-550b-a55b',
+                   {'temperature': 1, 'top_p': 0.95, 'max_tokens': 16384,
+                    'extra_body': {'chat_template_kwargs': {'enable_thinking': True}}, 'stream': True},
+                   ORDINARY_JSON, 1)
+
+
 ROLES = {r.name: r for r in (
     # Natural-language -> Plan JSON; repair is the planner workflow's own bounded loop, not a transport retry.
-    NimRole('planner', 'nvidia/nemotron-3-ultra-550b-a55b',
-            {'temperature': 1, 'top_p': 0.95, 'max_tokens': 16384,
-             'extra_body': {'chat_template_kwargs': {'enable_thinking': True}}, 'stream': True},
-            ORDINARY_JSON, 1),
+    _planner_role(),
     # Per-packet evidence selection. NIM guide: thinking off for structured output.
     NimRole('organizer', 'nvidia/nemotron-3.5-lightning-30b-a3b',
             {'temperature': 1, 'top_p': 0.95, 'max_tokens': 16384, 'stream': True,

@@ -39,7 +39,7 @@ This section is rewritten in place, not appended; the dated sections below are t
 - `agent1-planned`: no per-source collection policy yet ([DECISIONS_REQUIRED](docs/DECISIONS_REQUIRED.md)).
 - 19 saved `summary.json` files without `run_id` (pre-handoff generation) are not linked runs: rejected with `ArtifactVersionError` (before: `KeyError`).
 - Layout 1.1 resume (`resume_organization` of a 1.1 working attempt) requires the first-pass preparation byte-equal to its recompute: once `prepare_execution` output changes between code versions, every such resume is refused (re-organize instead).
-- Planner prompt changed without its live planner check (Open Targets migration S2 drug scope kept `bounded` for this reason; S3 re-pinned the golden with the 26.12 pair-evidence text, dated section 2026-12-25 S3): check owed when the NIM planner model (404) is reachable.
+- Original Ultra 550B Planner check still pending (GLM checks below) (Open Targets migration S2 drug scope kept `bounded` for this reason; S3 re-pinned the golden with the 26.12 pair-evidence text, dated section 2026-12-25 S3): check owed when the NIM planner model (404) is reachable.
 - Open Targets 26.12 (pinned, migration S1-S5): every path is offline-tested only, no live run since the migration; a pair-evidence datasource whose scope exceeds about 24k evidence ids fails closed on the source (`source_query_size_limit`; AD/APP `europepmc`). Other planned datasources continue, with no fallback for the oversized collection.
 - Confidence scores stay `null` until the research team defines a method.
 - Evidence paths under `outputs/` cited in docs are local run artifacts, absent from a clone.
@@ -51,6 +51,12 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Move shared handler logic of `plan_execution.PlanExecutor` into the operation registry (follow-up to G2).
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
+
+## 2026-12-27 Reversible hosted Planner selection (07)
+
+The [hosted Planner](docs/MODEL_CONFIGURATION.md) accepts `NIM_PLANNER_MODEL=glm-flash` for NVIDIA-hosted GLM 5.3 Flash. Set `ultra` or omit the setting to restore the previous 550B model on the next launch. Other roles stay independent. No automatic fallback. Ultra returned HTTP 404 in this account. Lightning did not pass the synthetic Agent 2 citation checks and was not adopted.
+
+GLM generated executable direct pair evidence and cross-indication phase plans. The phase plan needed a retry after a length cutoff. Only planning was exercised, without executing these queries. Corrected UTF-8 test artifacts are local under `outputs/live-07-alternatives-20261227/glm-utf8/`. Discard earlier Planner attempts with garbled input.
 
 ## 2026-12-26 Candidate phases (19), report writes (33) and experiment groups (23)
 

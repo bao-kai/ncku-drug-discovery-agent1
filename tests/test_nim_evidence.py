@@ -18,6 +18,25 @@ ORGANIZER = nim_role('organizer')
 from test_evidence_followup import saved_run
 
 
+def test_planner_switch_preserves_ultra_and_isolates_other_roles(monkeypatch):
+    import model_roles
+    monkeypatch.delenv('NIM_PLANNER_MODEL', raising=False)
+    original = model_roles._planner_role()
+    assert original.model == 'nvidia/nemotron-3-ultra-550b-a55b'
+    assert original.parameters()['extra_body']['chat_template_kwargs']['enable_thinking']
+    monkeypatch.setenv('NIM_PLANNER_MODEL', 'glm-flash')
+    alternate = model_roles._planner_role()
+    assert alternate.model == 'z-ai/glm-5.3-flash'
+    assert alternate.parameters() == {'stream': True, 'temperature': 1, 'top_p': 0.95, 'max_tokens': 16384}
+    assert alternate.record() == original.record()
+    assert nim_role('agent2').model == original.model
+    monkeypatch.setenv('NIM_PLANNER_MODEL', 'ultra')
+    assert model_roles._planner_role() == original
+    monkeypatch.setenv('NIM_PLANNER_MODEL', 'unknown')
+    with pytest.raises(ValueError, match='NIM_PLANNER_MODEL'):
+        model_roles._planner_role()
+
+
 def chunk(content=None, reasoning=None, finish=None):
     return SimpleNamespace(choices=[SimpleNamespace(
         delta=SimpleNamespace(content=content, reasoning_content=reasoning),

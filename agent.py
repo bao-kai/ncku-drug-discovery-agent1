@@ -19,6 +19,8 @@ from rich.markdown import Markdown
 from uuid import uuid4
 from datetime import datetime, timezone
 
+from run_records import write_text
+
 
 load_dotenv()
 console = Console()
@@ -173,7 +175,7 @@ def emit_json(content: str, output_path: str | None) -> None:
     if output_path:
         path = Path(output_path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content + "\n", encoding="utf-8")
+        write_text(path, content + "\n")
         console.print(f"Saved JSON to {path.resolve()}")
         return
     console.print_json(content)
@@ -570,12 +572,10 @@ def main() -> None:
             output_path = Path(args.output)
             output_path.parent.mkdir(parents=True, exist_ok=True)
             report_path = output_path.with_suffix(".report.json")
-            report_path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+            write_text(report_path, report.model_dump_json(indent=2))
             console.print(f"Saved diagnostics: {report_path}")
             if report.final_plan is not None:
-                output_path.write_text(
-                    report.final_plan.model_dump_json(indent=2), encoding="utf-8"
-                )
+                write_text(output_path, report.final_plan.model_dump_json(indent=2))
                 console.print(f"Saved Plan: {output_path}")
         else:
             console.print_json(report.model_dump_json())
@@ -640,10 +640,10 @@ def main() -> None:
             output_path = Path(args.output)
             output_path.parent.mkdir(parents=True, exist_ok=True)
             report_path = output_path.with_suffix(".report.json")
-            report_path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+            write_text(report_path, report.model_dump_json(indent=2))
             console.print(f"Saved diagnostics: {report_path}")
             if content is not None:
-                output_path.write_text(content, encoding="utf-8")
+                write_text(output_path, content)
                 console.print(f"Saved Plan: {output_path}")
         else:
             console.print_json(report.model_dump_json(indent=2))

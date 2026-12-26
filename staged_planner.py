@@ -29,6 +29,7 @@ from planner_acceptance import (
     build_acceptance_rubric,
     evaluate_plan,
 )
+from run_records import write_text
 from schemas import (
     PlannedEntityV2,
     QueryCharacteristicsV2,
@@ -342,7 +343,7 @@ class StagedNaturalLanguagePlanner:
             if checkpoint_path:
                 path = Path(checkpoint_path)
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+                write_text(path, report.model_dump_json(indent=2))
             return report
 
         try:

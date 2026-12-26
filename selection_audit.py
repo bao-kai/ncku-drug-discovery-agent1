@@ -10,9 +10,9 @@ from decimal import Decimal
 from types import SimpleNamespace
 import json
 
-from operation_registry import BOOLEAN_FILTER_FIELDS, METRIC_ALIASES, NUMERIC_FILTER_OPERATORS, POCKET_EVIDENCE_FIELD, PREDICTED_POCKET_FIELD
+from operation_registry import BOOLEAN_FILTER_FIELDS, CANDIDATE_PHASE, METRIC_ALIASES, NUMERIC_FILTER_OPERATORS, POCKET_EVIDENCE_FIELD, PREDICTED_POCKET_FIELD
 from run_records import same_json
-from target_evidence_inventory import predicate_state, rank_inventory, row_selection_state, validate_numeric_filters
+from target_evidence_inventory import max_candidate_phase, predicate_state, rank_inventory, row_selection_state, validate_numeric_filters
 
 FILTER_AUDIT_METHOD = 'filter_predicate_audit_v1'
 RANK_AUDIT_METHOD = 'rank_order_audit_v1'
@@ -32,6 +32,11 @@ def value_sources(row, field):
     """Native field -> (derivation, [{call_id, json_pointer, ...}]): where the value the predicate read came from."""
     if field == 'overall_association_score':
         return 'native', [dict(call_id=row.get('source_ref'), json_pointer=f"{row.get('pointer')}/score")]
+    if field == CANDIDATE_PHASE:
+        return ('highest explicit PHASE_1 to PHASE_4 among retrieved candidate maxClinicalStage rows across indications only',
+                [dict(call_id=p['source_ref'], json_pointer=_drug_rows_pointer(p), truncated=p.get('truncated'),
+                      stages=[record.get('maxClinicalStage') for record in p['records']])
+                 for p in row.get('drug_evidence', [])])
     if field == 'known_drug_count':
         return ('distinct native drug.id across returned rows; lower bound when a packet is truncated',
                 [dict(call_id=p['source_ref'], json_pointer=_drug_rows_pointer(p), truncated=p.get('truncated'))
@@ -56,7 +61,7 @@ def _reason(field, state, value, sources):
         if not sources:
             return 'tractability_flags_not_returned'
         return 'conflicting_source_flags' if any(len(v) > 1 for v in values.values()) else 'source_flags_unknown'
-    if field == 'known_drug_count' and not sources:
+    if field in ('known_drug_count', CANDIDATE_PHASE) and not sources:
         return 'drug_material_not_collected'
     return 'native_value_missing'
 
@@ -217,6 +222,16 @@ def verify_value_sources(audit, calls):
                 for s in sources:
                     if not same_json(read(s), s['value']):raise ValueError(f'Pocket flag differs at {s}')
                     checked += 1
+            elif field == CANDIDATE_PHASE:
+                records = []
+                for source in sources:
+                    page = read(source)
+                    if [record.get('maxClinicalStage') for record in page] != source['stages']:
+                        raise ValueError('Candidate stages differ from cited rows')
+                    records.extend(page)
+                if not same_json(max_candidate_phase(records), value):
+                    raise ValueError('Candidate phase differs from cited rows')
+                checked += len(sources)
             elif field == 'known_drug_count' and value is not None:
                 ids = {r.get('drug', {}).get('id') for s in sources for r in read(s)}
                 if len(ids) != value:raise ValueError(f"Drug count {value} differs from cited rows ({len(ids)})")

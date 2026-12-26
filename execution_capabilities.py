@@ -3,6 +3,7 @@ import json
 import query_opentargets as ot
 from target_evidence_inventory import validate_numeric_filters
 from operation_registry import (
+    CANDIDATE_PHASE,
     CHEMBL_QUERY_OPERATIONS,
     COMPARISON_REQUEST_OPERATIONS,
     EXACT_PAIR_OPERATIONS,
@@ -182,15 +183,14 @@ def runtime_findings(plan, human_confirmed_context=None):
                 issue(problem)
         if s.operation in SEARCH_OPERATIONS and not s.entity_refs:
             issue('Search requires explicit entity_refs')
-        uses_drug_count = False
+        drug_metrics = set()
         if s.operation == 'filter_targets':
             try:
                 validate_numeric_filters(s.filters)
             except ValueError as exc:
                 issue(str(exc))
             else:
-                uses_drug_count = any(predicate['field'] == 'known_drug_count'
-                                      for predicate in s.filters['all'])
+                drug_metrics.update(p['field'] for p in s.filters['all'])
         elif s.filters:
             issue('filters have no executable binding')
         if s.operation == 'stratify_target_evidence_layers':
@@ -200,16 +200,18 @@ def runtime_findings(plan, human_confirmed_context=None):
             issue('aggregation has no executable binding for this operation')
         if s.ranking:
             metrics = {s.ranking.primary_metric, *s.ranking.secondary_metrics}
-            uses_drug_count = uses_drug_count or 'known_drug_count' in metrics
+            drug_metrics.update(metrics)
             expression_ranking=(s.operation=='retrieve_normal_tissue_expression' and
                                 s.ranking.primary_metric=='expression_median' and not s.ranking.secondary_metrics)
             if not expression_ranking and (s.operation != 'rank_targets' or metrics - set(RANKING_METRICS)):
                 issue(f'executable ranking metrics: {sorted(RANKING_METRICS)}; no tractability_score is defined')
-        if uses_drug_count and not any(
+        drug_metrics.intersection_update({'known_drug_count', CANDIDATE_PHASE})
+        if drug_metrics and not any(
             by_id[d].operation == 'retrieve_target_drugs' and 'open_targets' in by_id[d].sources
             for d in ancestors[s.step_id]
         ):
-            issue('known_drug_count requires upstream retrieve_target_drugs from open_targets')
+            for metric in sorted(drug_metrics):
+                issue(f'{metric} requires upstream retrieve_target_drugs from open_targets')
         if s.operation == 'rank_targets' and not s.ranking:
             issue('rank_targets requires ranking')
         if s.operation in RESOLVE_OPERATIONS and not s.entity_refs:
@@ -282,7 +284,10 @@ def runtime_contract_prompt():
         'and accepts ranking with metrics ' + _english_list(ranking_metrics) + '. '
         'known_drug_count is the count of distinct native Open Targets drug.id values in the retrieved target drug rows, '
         'across all reported indications, not disease-specific approval. Truncated results are observed lower bounds. '
-        'For both filtering and ranking this metric requires upstream retrieve_target_drugs with open_targets. Missing data stays unknown, not zero. '
+        'max_candidate_phase is the highest explicit numeric phase (PHASE_1 through PHASE_4) in retrieved Open Targets '
+        'candidate maxClinicalStage rows per target across indications. Never use it for indication-specific or trial '
+        'phase, approval, or molecule-level maximum. Mixed and non-phase labels are not ordered. '
+        'For both filtering and ranking these two metrics require upstream retrieve_target_drugs with open_targets. Missing data stays unknown, not zero. '
         'No scalar tractability_score is defined; retain native label/modality/value without scoring it. '
         '\nFor stratify_target_evidence_layers use EXACTLY aggregation=' + json.dumps(INVENTORY_AGGREGATION) + '. '
         'This registered method preserves every disease-target candidate, left-joins source records by native target ID, '

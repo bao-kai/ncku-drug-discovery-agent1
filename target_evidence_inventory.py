@@ -4,7 +4,7 @@ import json
 import math
 import operator
 
-from operation_registry import BOOLEAN_FILTER_FIELDS, METRIC_ALIASES, NUMERIC_FILTER_FIELDS, NUMERIC_FILTER_OPERATORS, POCKET_EVIDENCE_FIELD, PREDICTED_POCKET_FIELD
+from operation_registry import BOOLEAN_FILTER_FIELDS, CANDIDATE_PHASE, METRIC_ALIASES, NUMERIC_FILTER_FIELDS, NUMERIC_FILTER_OPERATORS, POCKET_EVIDENCE_FIELD, PREDICTED_POCKET_FIELD
 
 # Registered operator name -> executed comparison; keys equal NUMERIC_FILTER_OPERATORS (tested).
 _COMPARE = {'gt': operator.gt, 'gte': operator.ge}
@@ -27,13 +27,25 @@ def validate_numeric_filters(filters):
             raise ValueError('Numeric filter threshold must be finite and must not be bool')
 
 
+def max_candidate_phase(records):
+    # Candidate rows span indications. Approval, mixed phases and other labels have no numeric order.
+    phases = {f'PHASE_{number}': number for number in range(1, 5)}
+    return max((phases[r['maxClinicalStage']] for r in records if r.get('maxClinicalStage') in phases),
+               default=None)
+
+
+def _candidate_phase(row):
+    records = (record for packet in row.get('drug_evidence', []) for record in packet['records'])
+    return max_candidate_phase(records)
+
+
 def predicate_state(row, predicate):
     """One validated predicate on one row -> (True | False | None=undeterminable, native field, native value).
 
     Sole comparison path: filter_inventory and the selection audit both call it. Invalid native value -> ValueError.
     """
     field=METRIC_ALIASES.get(predicate['field'],predicate['field'])
-    value=row.get(field)
+    value = _candidate_phase(row) if field == CANDIDATE_PHASE else row.get(field)
     if field in BOOLEAN_FILTER_FIELDS:
         if value is not None and not isinstance(value,bool):
             raise ValueError('Invalid native pocket evidence flag')
@@ -54,7 +66,11 @@ def filter_inventory(rows, filters):
     validate_numeric_filters(filters)
     selected=[]; unknown=[]
     for row in rows:
-        state=row_selection_state([predicate_state(row,p)[0] for p in filters['all']])
+        checks = [predicate_state(row, p) for p in filters['all']]
+        state = row_selection_state([check[0] for check in checks])
+        for _, field, value in checks:
+            if field == CANDIDATE_PHASE:
+                row = {**row, field: value}
         if state=='included': selected.append(deepcopy(row))
         elif state=='undetermined': unknown.append(deepcopy(row))
     return dict(targets=selected,unknown_targets=unknown,
@@ -151,7 +167,10 @@ def target_inventory(upstream):
 def rank_inventory(rows, ranking):
     """Lexicographic requested metrics; unknowns last, stable native-ID tie break."""
     result = sorted(rows, key=lambda r: (r['disease_id'], r['target_id']))
-    for metric in reversed([ranking.primary_metric, *ranking.secondary_metrics]):
+    metrics = [ranking.primary_metric, *ranking.secondary_metrics]
+    if CANDIDATE_PHASE in metrics:
+        result = [{**row, CANDIDATE_PHASE: _candidate_phase(row)} for row in result]
+    for metric in reversed(metrics):
         field = METRIC_ALIASES.get(metric, metric)
         present = [r for r in result if r.get(field) is not None]
         missing = [r for r in result if r.get(field) is None]

@@ -191,3 +191,60 @@ def test_real_executor_stratifies_and_ranks_without_extra_queries(monkeypatch):
     assert last['known_drug_count'] == 1
     assert last['drug_evidence'][0]['source_ref'] == report['calls'][2]['call_id']
     assert last['tractability_evidence'][0]['records'][0]['value'] is True
+
+
+def test_candidate_phase_filter_rank_and_provenance():
+    from selection_audit import filter_audit, verify_value_sources
+    from target_evidence_inventory import filter_inventory
+
+    def material(target, *labels):
+        return dict(target_id=target, source_ref=target, pointer='/target/drugAndClinicalCandidates',
+                    truncated=True, records=[dict(drug=dict(id=target, maximumClinicalStage='PHASE_4'),
+                                                  maxClinicalStage=label) for label in labels])
+
+    packets = [material('A', 'PHASE_1', 'PHASE_2'), material('B', 'PHASE_3'),
+               material('C', 'APPROVAL', 'PHASE_2_3', None, 'WITHDRAWN')]
+    rows = target_inventory([dict(targets=[candidate(t) for t in 'ABCD'], target_material=packets)])
+    field = 'max_candidate_phase'
+    predicate = dict(field=field, operator='gte', value=2)
+    filters = dict(all=[predicate])
+    selected = filter_inventory(rows, filters)
+    assert [r[field] for r in selected['targets']] == [2, 3]
+    assert [r['target_id'] for r in selected['unknown_targets']] == ['C', 'D']
+    audit = filter_audit(rows, filters, step_id='f')
+    calls = [dict(call_id=p['source_ref'], raw_response=dict(target=dict(
+        drugAndClinicalCandidates=dict(rows=p['records'])))) for p in packets]
+    assert verify_value_sources(audit, calls) == 3
+    predicate['operator'] = 'gt'
+    assert [r['target_id'] for r in filter_inventory(rows, filters)['targets']] == ['B']
+    for direction, order in [('ascending', 'ABCD'), ('descending', 'BACD')]:
+        spec = RankingSpecV2(primary_metric=field, direction=direction, secondary_metrics=[])
+        assert [r['target_id'] for r in rank_inventory(rows, spec)] == list(order)
+    packets[0]['records'][0]['maxClinicalStage'] = 'PHASE_4'
+    with pytest.raises(ValueError, match='Candidate stages'):
+        verify_value_sources(audit, calls)
+
+
+def test_candidate_phase_executor_requires_open_targets_and_replays(monkeypatch):
+    from filter_assessment import selection_audits
+    import plan_execution as execution
+
+    p = runtime_payload()
+    p['entities'][0]['entity_id'] = 'D'
+    p['plan_steps'][5]['ranking'].update(primary_metric='max_candidate_phase', secondary_metrics=[])
+    p['plan_steps'][2]['sources'] = ['chembl']
+    assert any('max_candidate_phase requires' in x['problem'] for x in runtime_findings(QueryManifestV2.model_validate(p)))
+    p['plan_steps'][2]['sources'] = ['open_targets']
+
+    def graphql(query, variables):
+        data = fake_graphql(query, variables)
+        if 'drugAndClinicalCandidates' in query:
+            data['target']['drugAndClinicalCandidates']['rows'][0]['maxClinicalStage'] = 'PHASE_2'
+        return data
+
+    monkeypatch.setattr(execution.ot, '_graphql', graphql)
+    report = PlanExecutor().run(QueryManifestV2.model_validate(p))
+    assert report['status'] == 'completed'
+    assert len(report['calls']) == 4
+    assert report['steps'][-1]['result']['targets'][0]['max_candidate_phase'] == 2
+    assert selection_audits(report)[0]['stored_audit'] == 'verified'

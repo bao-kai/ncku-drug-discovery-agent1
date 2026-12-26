@@ -474,8 +474,9 @@ def repair_area(operation: str) -> RepairArea | None:
 # filter_targets executes. METRIC_REQUIREMENTS: plan-time review metric -> required upstream capability,
 # wider than the executable sets (clinical_phase, safety_risk, ... are reviewable, not executable).
 # Tuples: order = the order runtime_contract_prompt renders them in (golden prompt bytes depend on it).
-RANKING_METRICS = ("association_score", "overall_association_score", "known_drug_count")
-NUMERIC_FILTER_FIELDS = ("overall_association_score", "association_score", "known_drug_count")
+CANDIDATE_PHASE = "max_candidate_phase"
+RANKING_METRICS = ("association_score", "overall_association_score", "known_drug_count", CANDIDATE_PHASE)
+NUMERIC_FILTER_FIELDS = ("overall_association_score", "association_score", "known_drug_count", CANDIDATE_PHASE)
 # Numeric filter operator -> comparison it executes. gt strict, gte inclusive: never substituted for each other.
 NUMERIC_FILTER_OPERATORS = {"gt": ">", "gte": ">="}
 # Executable metric alias -> native field it reads (ranking and filtering alike).
@@ -494,6 +495,7 @@ METRIC_REQUIREMENTS: dict[str, str] = {
     "datasource_score": "disease_target_association",
     "drug_count": "target_drug_evidence",
     "known_drug_count": "target_drug_evidence",
+    CANDIDATE_PHASE: "target_drug_evidence",
     "clinical_phase": "clinical_stage_evidence",
     "highest_clinical_stage": "clinical_stage_evidence",
     "safety_risk": "safety_evidence",

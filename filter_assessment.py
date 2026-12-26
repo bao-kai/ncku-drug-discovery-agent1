@@ -102,6 +102,9 @@ def selection_audits(execution,stored_only=False):
                     saved=[(r['disease_id'],r['target_id']) for r in step['result']['targets']]
                     ranked=rank_inventory(rows,SimpleNamespace(**{**spec['ranking'],'secondary_metrics':spec['ranking'].get('secondary_metrics') or []}))
                     if saved!=[(r['disease_id'],r['target_id']) for r in ranked]:raise ValueError('Saved ranking differs from upstream source evaluation')
+                    for original, expected in zip(step['result']['targets'], ranked):
+                        if 'max_candidate_phase' in expected and original.get('max_candidate_phase') != expected['max_candidate_phase']:
+                            raise ValueError('Saved candidate phase differs from upstream source evaluation')
                     audit=ranking_audit(ranked,spec['ranking'],step_id=sid,input_population=step['result'].get('input_population'))
                 if 'selection_audit' in step['result']:verify_audit(step['result']['selection_audit'],audit)
                 entry.update(state='audited',value_checks=verify_value_sources(audit,execution['calls']),
@@ -166,6 +169,7 @@ def filter_answer(execution,organization,execution_file):
     lines=[execution['manifest']['original_question'],'',f'流程狀態：{status}。']
     for a in assessments:
         names={'overall_association_score':'關聯分數','association_score':'關聯分數',
+            'max_candidate_phase':'???????????????????Phase 1?4?',
             'known_drug_count':'已取回的原生藥物數','small_molecule_pocket_evidence':'來源小分子口袋證據（預測或共結晶）',
             'predicted_small_molecule_pocket':'來源預測小分子口袋'}
         stated={'gt':'嚴格大於 ','gte':'大於或等於 '}

@@ -278,7 +278,8 @@ def _replayed_pair_evidence_pages(step, result, calls, spec, pair):
     rows, collections = [], []
     replay = _SavedEvidenceCalls(step, saved, calls)
     try:
-        replay._evidence_pages(spec, disease, target, rows, collections)
+        replay._evidence_pages(spec, disease, target, rows, collections,
+                               continue_on_size=result.get('size_limit_policy') == 'continue_other_datasources')
         failed = False
     except Exception:
         failed = True

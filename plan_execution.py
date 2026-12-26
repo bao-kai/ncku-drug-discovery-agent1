@@ -439,7 +439,7 @@ class PlanExecutor:
     def _pair_evidence(self, s, entities, upstream):
         """Open Targets disease.evidences of one verified pair: one collection per datasource (`_evidence_pages`).
 
-        Only explicit, upstream-verified disease + target IDs; never discovered candidates. A failed collection stops
+        Only explicit, upstream-verified disease + target IDs; never discovered candidates. A size limit permits other datasources to finish. Other errors stop
         the step: partial_result keeps fetched pages, the failed collection (`failed`; a failed call in
         `failed_call_id`; a source size failure in `failure_reason`) and unqueried datasources (`not_queried`).
         """
@@ -456,14 +456,16 @@ class PlanExecutor:
                       'another disease are labelled indirect by that source contract; the descendant set is not '
                       're-verified here and indirect rows are never counted as direct.',
                       'A datasource whose scope exceeds the source query size (about 24k evidence ids, descendants '
-                      'included) fails on the source (failure_reason source_query_size_limit); no fallback.',
+                      'included) fails on that source (source_query_size_limit); other datasources continue.',
                       'Open Targets ' + ot.DATA_RELEASE + ' data at ' + ot.ENDPOINT + '; fixed field selection written '
                       'for ' + ot.API_CONTRACT + '; unselected native fields are absent from the raw response, not empty.',
                       'Target records are gene-level (Ensembl gene); they never satisfy an isoform or variant request.']}
         try:
-            self._evidence_pages(s, disease, target, rows, collections)
+            self._evidence_pages(s, disease, target, rows, collections, continue_on_size=True)
         except Exception as exc:
             # Every failure here follows a source call (_call records it first): states stay with the step.
+            if any(c['failure_reason'] == 'source_query_size_limit' for c in collections):
+                result['size_limit_policy'] = 'continue_other_datasources'
             raise PartialStepError(exc, result) from exc
         return result
 
@@ -476,9 +478,9 @@ class PlanExecutor:
                              'no discovered candidates or Cartesian product')
         return diseases[0]['id'], targets[0]
 
-    def _evidence_pages(self, s, disease, target, rows, collections):
+    def _evidence_pages(self, s, disease, target, rows, collections, *, continue_on_size):
         """Every evidence collection of one pair, one per datasource in request order (omitted = every
-        ot.EVIDENCE_DATASOURCES value), each on the shared pager; the first failed collection stops the rest
+        ot.EVIDENCE_DATASOURCES value), each on the shared pager; the first non-size failure stops the rest
         (`not_queried`). execution_coverage replays this method over saved calls to verify a saved copy."""
         spec = getattr(s, 'evidence_query', None)
         relation = spec.relation if spec else 'direct'
@@ -494,6 +496,7 @@ class PlanExecutor:
                 raise PaginationError('Disease identity mismatch')
             return record.get('evidences')
 
+        size_failure = None
         for collection in collections:
             def select(row, collection=collection):
                 # direct request: rows of another or no disease are examined (counted) but never collection rows.
@@ -511,9 +514,13 @@ class PlanExecutor:
                               {'efoId': disease, 'ensemblId': target, 'datasourceIds': [collection['datasource_id']]},
                               'evidences', native, lambda row, c=collection: self._evidence_identity(c, row), keep,
                               select)
-            except ot.OpenTargetsQuerySizeError:
-                collection['failure_reason'] = 'source_query_size_limit'  # D1: fail closed, no narrower fallback
-                raise
+            except ot.OpenTargetsQuerySizeError as exc:
+                collection['failure_reason'] = 'source_query_size_limit'
+                if not continue_on_size:  # Replay of snapshots saved before size failures were isolated.
+                    raise
+                size_failure = size_failure or exc
+        if size_failure is not None:
+            raise size_failure  # keep all successful rows, but never claim complete coverage
 
     @staticmethod
     def _evidence_identity(collection, row):

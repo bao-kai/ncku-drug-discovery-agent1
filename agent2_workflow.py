@@ -247,6 +247,14 @@ class Agent2EvidenceWorkflow:
         return nodes
 
     def run(self,reader,output_dir,**scope):
+        return self._analyze(reader,output_dir,scope)
+
+    def analyze_feedback(self,reader,output_dir):
+        # Only the immediately preceding, completed in-memory pass can supply these cards.
+        previous=(self.extraction_context,self.extraction_keys,self.cards,self.ledger)
+        return self._analyze(reader,output_dir,{},previous)
+
+    def _analyze(self,reader,output_dir,scope,previous=None):
         from evidence_feedback import lookup_options
         self.next_field=1
         self.reader=reader;self.view=reader.select(**scope);self.cards={};self.ledger={};self.calls=[]
@@ -268,6 +276,15 @@ class Agent2EvidenceWorkflow:
             material_view=digest(dict(view=self.view,context=self.context)),model_contract=self.adapter.contract,
             extraction_contract=digest(self.adapter.request('extract',self._payload(),Extraction)),
             synthesis_contract=digest(self.adapter.request('synthesize',self._payload(),Synthesis)))
+        # Coverage counts and file paths change on append. They are not extraction inputs
+        # about an individual record. Rebuild all coverage and synthesis from the new view.
+        context=self._payload()
+        context.pop('workflow_status')
+        self.extraction_context=digest([reader.run_id,self.adapter.contract,
+            self.adapter.request('extract',context,Extraction)])
+        self.extraction_keys={}
+        if previous and previous[0]!=self.extraction_context:
+            previous=None
         fingerprint=digest(identity)
         source_files={k:self.view['material_delivery'].get(k) for k in ('preparation_file','execution_file')}
         source_files.update(summary_file=str(reader.summary_path),organization_file=reader.organization_path)
@@ -293,6 +310,21 @@ class Agent2EvidenceWorkflow:
             self.ledger[rid]=dict(snapshot_id=self.record_map[rid],native_card='ready',extraction='pending' if texts else 'not_required',
                                   synthesis='pending',citation_status='not_cited',units={},unclassified_fields=card['unclassified_text_fields'],source_status=material.get('group_scopes',{}))
             cache_path=cache/f'{key[:16]}.json'
+            # Preserve field IDs, source identity, exact raw values and the record's group scope.
+            source={k:v for k,v in references[rid].items() if k not in ('execution_file','preparation_file')}
+            self.extraction_keys[rid]=digest([rid,self.next_field,source,material])
+            if previous and previous[1].get(rid)==self.extraction_keys[rid]:
+                old=previous[2][rid]
+                state=previous[3][rid]
+                if state['extraction'] in ('completed','reused','not_required'):
+                    card['findings']=deepcopy(old['findings'])
+                    if 'extraction_artifacts' in old:
+                        card['extraction_artifacts']=list(old['extraction_artifacts'])
+                    self.cards[rid]=card
+                    self.ledger[rid].update(units=deepcopy(state['units']),extraction='reused')
+                    self.next_field+=len(texts)
+                    reused.append(rid)
+                    continue
             if cache_path.exists():
                 cached=json.loads(cache_path.read_text(encoding='utf8'))
                 if cached['cache_key']!=key:raise ValueError('Completed-card cache key collision')
@@ -361,7 +393,7 @@ class Agent2EvidenceWorkflow:
             card['text_dispositions']=deepcopy(row['units'])
             save(self.run_dir/'cards'/f'{rid}.json',card)
             cache_path=cache/f'{cache_keys[rid][:16]}.json'
-            if row['extraction'] in ('completed','not_required') and not cache_path.exists():
+            if row['extraction'] in ('completed','not_required','reused') and not cache_path.exists():
                 save(cache_path,dict(cache_key=cache_keys[rid],card_hash=digest(card),card=card,
                      unit_states=deepcopy(row['units']),unit_states_hash=digest(row['units'])))
         # Existing Python derivations are structured cards, not another model extraction task.

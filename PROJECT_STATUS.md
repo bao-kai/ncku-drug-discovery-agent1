@@ -40,7 +40,7 @@ This section is rewritten in place, not appended; the dated sections below are t
 - 19 saved `summary.json` files without `run_id` (pre-handoff generation) are not linked runs: rejected with `ArtifactVersionError` (before: `KeyError`).
 - Layout 1.1 resume (`resume_organization` of a 1.1 working attempt) requires the first-pass preparation byte-equal to its recompute: once `prepare_execution` output changes between code versions, every such resume is refused (re-organize instead).
 - Planner prompt changed without its live planner check (Open Targets migration S2 drug scope kept `bounded` for this reason; S3 re-pinned the golden with the 26.12 pair-evidence text, dated section 2026-12-25 S3): check owed when the NIM planner model (404) is reachable.
-- Open Targets 26.12 (pinned, migration S1-S5): every path is offline-tested only, no live run since the migration; a pair-evidence datasource whose scope exceeds about 24k evidence ids fails closed on the source (`source_query_size_limit`; AD/APP `europepmc`), no fallback.
+- Open Targets 26.12 (pinned, migration S1-S5): every path is offline-tested only, no live run since the migration; a pair-evidence datasource whose scope exceeds about 24k evidence ids fails closed on the source (`source_query_size_limit`; AD/APP `europepmc`). Other planned datasources continue, with no fallback for the oversized collection.
 - Confidence scores stay `null` until the research team defines a method.
 - Evidence paths under `outputs/` cited in docs are local run artifacts, absent from a clone.
 
@@ -52,9 +52,15 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-26 Incremental feedback (15), pair-evidence size failures (22) and review agreement
+
+- [Agent 2 feedback](docs/AUTOMATIC_FOLLOWUP.md) reuses completed, unchanged extractions within the same run and synthesizes all cards again. The one-round limit is unchanged.
+- [Pair evidence](docs/PLAN_TOOL_EXECUTION.md) continues remaining planned datasources after a size limit. The step stays partially failed. Saved runs without the new policy marker retain their original replay semantics. Offline tests only. Oversized collections remain unavailable.
+- The project owner accepted [review rules 18, 20 and 21](docs/DECISIONS_REQUIRED.md#accepted-review-rules-18-20-21). Clinical filtering and ranking (19) remain separate.
+
 ## 2026-12-26 Opposing evidence (16) and team review drafts (18, 20, 21)
 
-[Agent 2](docs/AGENT2_COMPLETE_EVIDENCE.md) now groups opposing citations within the same claim and subject. Synthesis carries the comparability assessment and rationale into later levels. Use a fresh analysis directory. Offline mocks only. [Clinical stage, approval and interpretation proposals](docs/DECISIONS_REQUIRED.md#proposed-review-rules-for-expert-approval-18-20-21) require research-team review and do not change clinical filtering or ranking.
+[Agent 2](docs/AGENT2_COMPLETE_EVIDENCE.md) now groups opposing citations within the same claim and subject. Synthesis carries the comparability assessment and rationale into later levels. Use a fresh analysis directory. Offline mocks only. [Clinical stage, approval and interpretation proposals](docs/DECISIONS_REQUIRED.md#accepted-review-rules-18-20-21) require research-team review and do not change clinical filtering or ranking.
 
 ## 2026-12-26 Inline semantic support and one Agent 2 feedback round (13, 14, 17A)
 

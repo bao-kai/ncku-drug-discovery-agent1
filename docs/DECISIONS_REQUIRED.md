@@ -25,9 +25,9 @@ Engineering contributors must not silently decide these items.
 - Definitions of tractability, clinical maturity, selectivity, and acceptable ADMET evidence.
 - Sources required for approval claims.
 
-## Proposed review rules for expert approval (18, 20, 21)
+## Accepted review rules (18, 20, 21)
 
-These are draft interpretations for the six [expert cases](ACCEPTANCE_CRITERIA.md). They change no runtime filters, weights, ranking, source priorities or approval status. Review against the original question and the source version actually retrieved.
+The project owner accepted these interpretation rules on 2026-12-26 for the six [expert cases](ACCEPTANCE_CRITERIA.md). This records project agreement only. Expert validation and the specific scope decisions below remain open. The rules change no runtime filters, weights, ranking, source priorities or approval status. Review against the original question and the source version actually retrieved.
 
 ### 18. Clinical development stage
 

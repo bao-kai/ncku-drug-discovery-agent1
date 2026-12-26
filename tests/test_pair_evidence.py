@@ -234,21 +234,22 @@ def test_direct_and_indirect_keeps_the_page_prefix_with_relation_labels(monkeypa
     assert labels['eva-nodisease-0'] == ('undetermined', 'row_disease_missing', None)
 
 
-def test_source_size_limit_fails_the_collection_explicitly_and_stops_the_step(monkeypatch):
+def test_source_size_limit_keeps_later_datasources_and_fails_the_step(monkeypatch):
     calls = []
     report = run(monkeypatch, pair_plan({'scope': 'complete'}, {'datasource_ids': ['eva', 'europepmc', 'impc']}),
-                 server(evidence(1, 'eva'), calls=calls, size_limited={'europepmc'}))
+                 server(evidence(1, 'eva') + evidence(1, 'impc'), calls=calls, size_limited={'europepmc'}))
     record = step(report)
     assert record['status'] == 'error' and record['error'] == 'OpenTargetsQuerySizeError: ' + CODE_62
-    assert [c['datasourceIds'] for c in calls] == [['eva'], ['europepmc']]  # no retry, no narrower fallback
+    assert [c['datasourceIds'] for c in calls] == [['eva'], ['europepmc'], ['impc']]  # no retry, no narrower fallback
     eva, europepmc, impc = record['partial_result']['evidence_collections']
-    failed_call = report['calls'][-1]
+    failed_call = report['calls'][-2]
     assert (eva['pagination_state'], eva['failure_reason']) == ('complete', None)
     assert (europepmc['pagination_state'], europepmc['failure_reason'], europepmc['failed_call_id'],
             europepmc['source_refs'], europepmc['truncated']) == (
         'failed', 'source_query_size_limit', failed_call['call_id'], [], True)
-    assert (impc['pagination_state'], impc['source_refs'], impc['failure_reason']) == ('not_queried', [], None)
+    assert impc['pagination_state'] == 'complete'
     assert records(report) == {eva['source_ref']: [('/disease/evidences/rows/0', 'eva-0', 'direct')],
+                               impc['source_ref']: [('/disease/evidences/rows/0', 'impc-0', 'direct')],
                                failed_call['call_id']: None}
     assert report['status'] == 'incomplete' and ledger_row(report)['collection_state'] == 'partial_failed'
 
@@ -489,3 +490,34 @@ def test_excluded_last_row_neither_truncates_nor_escapes_counting(monkeypatch):
     assert [p['row_offsets'] for p in collection['pages']] == [[0], [0]]  # page size = limit 2
     assert [e['state'] for e in coverage(report)] == ['collected', 'collected']
     assert ledger_row(report)['collection_state'] == 'complete'
+
+
+def test_pre_isolation_size_failure_replays_without_querying_later_source(monkeypatch):
+    # Reproduce the pre-change writer: raise immediately after the failed call, no policy field.
+    executor = execution.PlanExecutor
+    original = executor._evidence_pages
+    with monkeypatch.context() as patch:
+        def old_pages(self, *args, **kwargs):
+            return original(self, *args, continue_on_size=False)
+        patch.setattr(executor, '_evidence_pages', old_pages)
+        report = run(patch, pair_plan({'scope': 'complete'}, {'datasource_ids': ['eva', 'impc']}),
+                     server([], calls=[], size_limited={'eva'}))
+    partial = step(report)['partial_result']
+    partial.pop('size_limit_policy')
+    first, last = partial['evidence_collections']
+    assert last['pagination_state'] == 'not_queried'
+    assert records(report) == {first['failed_call_id']: None}
+    partial['size_limit_policy'] = 'continue_other_datasources'
+    with pytest.raises(ValueError, match='Saved evidence collections end'):
+        records(report)
+
+
+def test_multiple_size_failures_preserve_later_pages(monkeypatch):
+    calls = []
+    report = run(monkeypatch, pair_plan({'scope': 'complete'}, {'datasource_ids': ['eva','europepmc','impc']}),
+                 server(evidence(3, 'impc'), calls=calls, size_limited={'eva','europepmc'}), page_size=2)
+    assert [c['pageIndex'] for c in calls] == [0, 0, 0, 1]
+    collections = step(report)['partial_result']['evidence_collections']
+    assert [c['pagination_state'] for c in collections] == ['failed','failed','complete']
+    assert [None if page is None else len(page) for page in records(report).values()] == [None,None,2,1]
+    assert ledger_row(report)['collection_state'] == 'partial_failed'

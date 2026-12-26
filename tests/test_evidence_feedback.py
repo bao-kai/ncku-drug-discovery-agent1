@@ -150,9 +150,12 @@ def test_automatic_round_after_plan_followup(tmp_path, monkeypatch, mode):
 
     execution = trial_execution()
     execution['calls'][0]['followup_round'] = 1
+    execution['calls'][0]['raw_response']['records'][0]['protocolSection']['descriptionModule'] = {
+        'briefSummary': 'Original observation'}
     summary = persist_material_run(execution, tmp_path)
     calls = []
     rounds = []
+    extracts = []
 
     def lookup(pmid):
         calls.append(pmid)
@@ -164,6 +167,7 @@ def test_automatic_round_after_plan_followup(tmp_path, monkeypatch, mode):
 
     def respond(data, client):
         if 'nodes' not in data:
+            extracts.append([u['text'] for u in data['text_units']])
             return
         options = data['followup_options']
         rounds.append(len(options))
@@ -184,6 +188,13 @@ def test_automatic_round_after_plan_followup(tmp_path, monkeypatch, mode):
         return
     assert calls == ['456']
     assert rounds == ([1] if mode == 'failed' else [1, 0])
+    if mode == 'ok':
+        assert len(extracts) == 2 and 'Original observation' in extracts[0]
+        assert 'Original observation' not in extracts[1] and 'Native abstract' in extracts[1]
+        assert final['reused_cards'] == ['R000001']
+        assert final['ledger']['R000001']['extraction'] == 'reused'
+        assert set(final['root']['cited_record_ids']) == {'R000001', 'R000002'}
+        assert Path(final['source_references']['R000001']['execution_file']).parent == directory
     augmented = Agent2MaterialReader(directory / 'summary.json')
     assert [c['followup_round'] for c in augmented.execution['calls']] == [1, 2]
     assert len(augmented.execution['calls'][-1]['origin_flags']) == 2
@@ -253,3 +264,23 @@ def test_summary_rejects_unsubstantiated_conclusion(tmp_path, decision):
     report = runner(NIM(respond)).run_saved(summary, tmp_path / 'flow')
     assert report['status'] == 'incomplete'
     assert 'lacks semantic support' in report['error']['causes'][0]['message']
+
+
+def test_changed_text_invalidates_only_affected_card(tmp_path):
+    first, second = tmp_path/'first', tmp_path/'second'
+    first.mkdir()
+    second.mkdir()
+    initial = papers(first, ['Unchanged', 'Old result'])
+    updated = papers(second, ['Unchanged', 'New result'])
+    flow = runner(NIM(), 262144)
+    before = flow.run(initial, tmp_path/'analysis')
+    after = flow.analyze_feedback(updated, tmp_path/'feedback')
+    assert before['status'] == after['status'] == 'completed_selected_scope'
+    ids = {rid for rid in before['ledger'] if before['ledger'][rid]['units']}
+    assert len(ids) == 2
+    plan = json.loads((Path(after['artifacts'])/'text_plan.json').read_text(encoding='utf8'))
+    assert {u['text'] for u in plan} == {'Study report 1', 'New result'}
+    assert len(ids.intersection(after['reused_cards'])) == 1
+    assert all(Path(ref['execution_file']).parent == second for rid,ref in after['source_references'].items()
+               if rid in ids)
+    assert list(review_packets(updated.summary_path, Path(after['artifacts'])/'report.json'))

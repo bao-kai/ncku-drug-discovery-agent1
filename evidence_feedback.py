@@ -154,7 +154,7 @@ def finish_feedback(workflow, reader, report):
     from stage_artifacts import save_agent2_report
     updated = Agent2MaterialReader(directory / 'summary.json')
     fresh = set(updated.records) - set(reader.records)
-    final = workflow.run(updated, directory / 'analysis') if fresh else report
+    final = workflow.analyze_feedback(updated, directory / 'analysis') if fresh else report
     final['material_status']['agent2_feedback'] = dict(
         requests_file=str(directory / 'requests.json'), initial_report=str(directory.parent / 'report.json'),
         snapshot=str(directory / 'summary.json'), reanalyzed=bool(fresh),

@@ -65,6 +65,8 @@ Evidence-stage import layers, bottom -> top (enforced by `tests/test_import_laye
 
 Only an absent `schema_version` key means unversioned; any other value (an explicit `null` included) raises `ArtifactVersionError` naming file, found and supported versions, and so does a prior-version document its adapter does not accept. A present key holds no `null` except manifest `material` (nothing deliverable yet) and `material.preparation` (source-only partial); legacy `1.0` documents also admit organization `source_execution_file` and summary delivery `execution_file` (organized without a saved execution path), and there keys a prior version may lack are required.
 
+Standalone CLI JSON outputs, `plan-query` and `plan-query-staged` diagnostics and plans, and staged planner checkpoints use `run_records.write_text` for atomic replacement per file. A report and plan are published independently. An interruption between writes can leave different generations.
+
 ### Run directory (layout 1.1)
 
 A run directory is write-once files plus one mutable pointer: `summary.json`, the `RunManifest` (run identity, status, stages, and the names of the effective files). `run_layout.RunDirectory` is its only writer, built by `create` (new or empty directory) or `open` (existing run; directory resolved to an absolute path once):

@@ -29,9 +29,9 @@ unchanged; it is not the V2 execution entry.
 | retrieve_safety_evidence | `text_search` | europe_pmc, clinicaltrials_gov | Europe PMC candidate literature with safety topic terms and/or ClinicalTrials.gov records searched by entity constraints only |
 | retrieve_negative_publications | `text_search` | europe_pmc | Europe PMC candidate literature with negative/failure topic terms; not certified negative findings |
 | retrieve_publications | `text_search` | europe_pmc | Europe PMC candidate literature, entity constraints only, no topic terms |
-| filter_targets | `target_inventory` | none | Retrieved candidate rows only: `filters={"all":[...]}` with numeric `gt` (strict `>`) or `gte` (inclusive `>=`) on overall_association_score/association_score/known_drug_count and `is_true` on predicted_small_molecule_pocket/small_molecule_pocket_evidence; unknown stays unknown; see [Numeric filter operators](#numeric-filter-operators) |
+| filter_targets | `target_inventory` | none | Retrieved candidate rows only: `filters={"all":[...]}` with numeric `gt` (strict `>`) or `gte` (inclusive `>=`) on overall_association_score/association_score/known_drug_count/max_candidate_phase and `is_true` on predicted_small_molecule_pocket/small_molecule_pocket_evidence; unknown stays unknown; see [Numeric filter operators](#numeric-filter-operators) |
 | stratify_target_evidence_layers | `target_inventory` | none | Native-ID source inventory via target_translation_layer method source_evidence_inventory_v1; no efficacy classification |
-| rank_targets | `target_inventory` | none | Retrieved association_score/overall_association_score and native Open Targets distinct known_drug_count; missing last |
+| rank_targets | `target_inventory` | none | Retrieved association_score/overall_association_score and native Open Targets known_drug_count or max_candidate_phase; missing last |
 | compare_evidence_types | `comparison_request` | none | Saves the explicit research-evidence comparison request and its per-target input scope; no call, no count; see [Research-evidence comparison request](#research-evidence-comparison-request) |
 
 The operation table describes more research capabilities than this executable
@@ -49,6 +49,14 @@ Plan can run or that the research question has been answered.
 executor and organization/follow-up. The shared runtime capability contract is
 applied during planning in that entry. See `GTC_EXECUTABLE_WORKFLOW.md` for count
 definitions, the repaired PDAC test, and the remaining unmapped follow-up gaps.
+
+## Candidate phase selection
+
+Use `max_candidate_phase` on `filter_targets` and `rank_targets` only for the highest **explicit numbered phase observed across indications** per target. Both require upstream `retrieve_target_drugs` from Open Targets. Example predicate for a question asking for at least Phase 2 across indications: `{"field":"max_candidate_phase","operator":"gte","value":2}`. There is no default cutoff.
+
+Only candidate row `maxClinicalStage` labels `PHASE_1` through `PHASE_4` contribute numbers. Other labels (including approval, mixed or withdrawn) remain in source material without a numeric conversion. With no numbered observation the filter is undetermined and ranking places it last. Selection audits retain per-page labels, truncation and raw row references. Only retrieved rows contribute, even for incomplete collections.
+
+The disease that selected a target does not restrict its drug rows. Do not use this metric to answer indication-specific, trial-level, approval or molecule-level questions. See [review rules](DECISIONS_REQUIRED.md#accepted-review-rules-18-20-21).
 
 ## Numeric filter operators
 

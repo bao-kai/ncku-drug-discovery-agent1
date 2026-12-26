@@ -40,7 +40,7 @@ The project owner accepted these interpretation rules on 2026-12-26 for the six 
 
 For Q2, if a drug has a high overall maximum and a Phase 2 trial in the requested indication, report both observations at their own scopes. The trial alone does not establish the maximum for that indication. Keep mixed phases as recorded. Missing, not applicable, preclinical and withdrawn are distinct. Do not silently convert them into a numeric order. See [ClinicalTrials.gov protocol definitions](https://www.clinicaltrials.gov/policy/protocol-definitions).
 
-**Decision needed.** Agree on acceptable indication mappings and how mixed phases qualify for a question with a threshold. Item 19 (filtering and ranking) remains separate.
+**Decision needed.** Agree on acceptable indication mappings and how mixed phases qualify for a question with a threshold. Item 19 supports [explicit candidate phases across indications](PLAN_TOOL_EXECUTION.md#candidate-phase-selection) only. It leaves mixed labels unordered.
 
 ### 20. Regulatory approval
 

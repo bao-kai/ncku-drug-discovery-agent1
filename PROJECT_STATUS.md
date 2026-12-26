@@ -52,6 +52,12 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-26 Candidate phases (19), report writes (33) and experiment groups (23)
+
+- [Candidate phase selection](docs/PLAN_TOOL_EXECUTION.md#candidate-phase-selection) adds `max_candidate_phase` for filtering and ranking over retrieved Open Targets candidate rows across indications. Original labels, missing values and source scope remain auditable. No indication-specific inference or approval ranking. The planner prompt fixture was updated. Live validation is still pending.
+- [Report writes](docs/ARCHITECTURE.md) replace each CLI JSON report, plan and staged planner checkpoint atomically. A report and plan are separate writes.
+- [Experiment groups](docs/EXPERIMENT_GROUPS.md) give `run-query` and `agent2` optional isolated trial directories and settings/result records. Labels do not turn ablations on or off.
+
 ## 2026-12-26 Incremental feedback (15), pair-evidence size failures (22) and review agreement
 
 - [Agent 2 feedback](docs/AUTOMATIC_FOLLOWUP.md) reuses completed, unchanged extractions within the same run and synthesizes all cards again. The one-round limit is unchanged.

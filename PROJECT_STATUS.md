@@ -52,6 +52,10 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-27 Optional finding labels in Agent 2 extraction (45-7-04 through 07)
+
+The existing classification switch now enables [quoted finding labels](docs/AGENT2_COMPLETE_EVIDENCE.md#finding-classification-during-extraction-2026-12-27-45-7-04-through-07) in both output modes. Use a new directory for enabled runs. Invalid labels are isolated, overlapping copies merge at the same positions, and synthesis still receives plain findings. Changed extraction prompts and capacity estimates can affect batching and answers. Offline checks cover traceability and isolation only. No live semantics or hosted grammar acceptance claimed.
+
 ## 2026-12-27 Opt-in Agent 2 native study classification (45-7-01 through 03)
 
 `agent2 --research-classification` adds source-backed study types to local record cards. Default off. Extraction and synthesis requests stay unchanged. The enabled contract has a separate input hash for resume and review. See [classification fields and switch](docs/AGENT2_COMPLETE_EVIDENCE.md#native-study-classification-2026-12-27). Finding labels are vocabulary only at this stage.

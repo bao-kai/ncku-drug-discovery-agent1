@@ -1,8 +1,8 @@
 """Python native cards, textual positions and strict stage contracts for one Agent2."""
 import re
 from copy import deepcopy
-from typing import Annotated,ClassVar,Literal
-from pydantic import BaseModel,ConfigDict,Field,StrictInt,field_validator
+from typing import Annotated,Any,ClassVar,Literal
+from pydantic import BaseModel,ConfigDict,Field,StrictInt,WithJsonSchema,field_validator
 from agent2_nim import digest
 from research_classification import EVIDENCE_TYPES
 
@@ -41,10 +41,10 @@ class ExtractionWire(StageModel):
             raise ValueError('Disposition keys must be exact unit ids')
         return value
 
-    def decode(self):
+    def decode(self, schema=None):
         groups={status:{} for status in ('read','irrelevant','unprocessed')}
         for key,disposition in self.dispositions.items():groups[disposition.status][key]=disposition.account
-        return Extraction(accounts=groups['read'],findings=self.findings,absent=self.absent,
+        return (schema or Extraction)(accounts=groups['read'],findings=self.findings,absent=self.absent,
                           irrelevant=groups['irrelevant'],unprocessed=groups['unprocessed'])
 
 
@@ -192,10 +192,44 @@ def fact_items(card):
         context_fact=fact['context_fact'])) for fid,fact in card['facts'].items()]
 
 
-NATIVE_STUDY_CONTRACT = 'native_study_types_v1'
+CLASSIFICATION_CONTRACT = 'finding_labels_v1'
 NATIVE_STUDY_TYPES = ('original_research', 'review', 'systematic_review', 'meta_analysis',
                'trial_registration', 'database_record', 'undetermined')
 RESEARCH_SETTINGS = ('human', 'animal_in_vivo', 'ex_vivo', 'in_vitro', 'in_silico')
+
+
+def _label_schema(vocabulary):
+    # Constrain generation, but leave individual label validation to Python after finding validation.
+    return WithJsonSchema(dict(type='array', items=dict(type='object', additionalProperties=False,
+        required=['label', 'unit_id', 'quote'], properties=dict(
+            label=dict(type='string', enum=list(vocabulary)), unit_id=dict(type='string'), quote=dict(type='string')))))
+
+
+class ClassifiedFinding(TextFinding):
+    # Require explicit arrays when generating, tolerate omissions when reading model replies.
+    model_config = ConfigDict(json_schema_extra={'required': ['quotes', 'evidence_types', 'settings']})
+    evidence_types: Annotated[Any, _label_schema(EVIDENCE_TYPES)] = Field(default_factory=list)
+    settings: Annotated[Any, _label_schema(RESEARCH_SETTINGS)] = Field(default_factory=list)
+
+
+class ClassifiedWire(ExtractionWire):
+    findings: list[ClassifiedFinding] = Field(default_factory=list)
+
+    def decode(self):
+        return super().decode(ClassifiedExtraction)
+
+
+class ClassifiedExtraction(Extraction):
+    hosted_wire: ClassVar[type[StageModel]] = ClassifiedWire
+    findings: list[ClassifiedFinding] = Field(default_factory=list)
+    label_instruction: ClassVar[str] = (
+        'For each finding, supply evidence_types and settings arrays. Use only explicit evidence for that finding. '
+        'Each label needs a unit_id and the shortest sufficient verbatim quote from a read unit of the same record in this batch. '
+        'Registration alone does not establish clinical evidence. Labels are interpretations, not support decisions. '
+        'A different sentence may establish the setting. Do not infer from publication type or other records. '
+        'Use [] when not established here; this does not imply absence. ')
+
+
 _PUBLICATION_TYPES = {
     'review': 'review', 'review-article': 'review', 'systematic review': 'systematic_review',
     'systematic-review': 'systematic_review', 'meta-analysis': 'meta_analysis', 'clinical trial': 'original_research',
@@ -325,6 +359,50 @@ def quote_positions(text,quote):
     return found
 
 
+def _quote_spans(unit, quote):
+    return [dict(record_id=unit['record_id'], field_path=unit['field_path'],
+                 start=unit['start'] + start, end=unit['start'] + end, quote=unit['text'][start:end])
+            for start, end in quote_positions(unit['text'], quote)]
+
+
+LABEL_VOCABULARIES = {'evidence_types': EVIDENCE_TYPES, 'settings': RESEARCH_SETTINGS}
+
+
+def _classify_finding(finding, record_id, units, accounts):
+    classified = dict(evidence_types={}, settings={}, rejected=[])
+    for field, vocabulary in LABEL_VOCABULARIES.items():
+        if field not in finding.model_fields_set:
+            classified['rejected'].append(dict(field=field, reason='missing_field'))
+            continue
+        items = getattr(finding, field)
+        if not isinstance(items, list):
+            classified['rejected'].append(dict(field=field, reason='expected_list'))
+            continue
+        for i, item in enumerate(items):
+            reason = 'invalid_label_shape'
+            if (isinstance(item, dict) and set(item) == {'label', 'unit_id', 'quote'}
+                    and all(isinstance(v, str) for v in item.values())):
+                label, key, quote = item['label'], item['unit_id'], item['quote']
+                if label not in vocabulary:
+                    reason = 'unknown_label'
+                elif key not in units:
+                    reason = 'outside_batch'
+                elif key not in accounts:
+                    reason = 'unit_not_read'
+                elif units[key]['record_id'] != record_id:
+                    reason = 'different_record'
+                elif not any(c.isalnum() for c in quote) or not (spans := _quote_spans(units[key], quote)):
+                    reason = 'quote_not_found'
+                else:
+                    saved = classified[field].setdefault(label, [])
+                    for span in spans:
+                        if span not in saved:
+                            saved.append(span)
+                    continue
+            classified['rejected'].append(dict(field=field, index=i, reason=reason))
+    return classified
+
+
 def validate_extraction(response,units):
     by_id={u['unit_id']:u for u in units}
     groups=[response.accounts,response.irrelevant,response.unprocessed]
@@ -339,24 +417,39 @@ def validate_extraction(response,units):
         for key,quote in finding.quotes.items():
             if key not in by_id or not quote:raise ValueError('Unknown text reference or empty quote')
             if key not in response.accounts:raise ValueError('A finding cannot cite an irrelevant or unprocessed unit')
-            unit=by_id[key];matches=[]
-            for start,end in quote_positions(unit['text'],quote):
-                matches.append(dict(record_id=unit['record_id'],field_path=unit['field_path'],
-                    start=unit['start']+start,end=unit['start']+end,quote=unit['text'][start:end]))
+            matches = _quote_spans(by_id[key], quote)
             if not matches:raise ValueError('Quote is not a substring of its original text unit (whitespace runs aside)')
             spans.extend(matches)  # Preserve ambiguity, never guess which identical phrase was intended.
-        row=finding.model_dump(exclude={'quotes'});row['spans']=spans;result.append(row)
+        row=finding.model_dump(exclude={'quotes', 'evidence_types', 'settings'});row['spans']=spans;result.append(row)
         if len({s['record_id'] for s in spans})!=1:
             raise ValueError('One extracted finding cannot mix different source records; comparison is a later stage')
+        if isinstance(finding, ClassifiedFinding):
+            row['classification'] = _classify_finding(finding, spans[0]['record_id'], by_id, response.accounts)
     return result
 
 
 def exact_findings(rows):
-    result=[];seen=set()
+    # Absolute finding positions identify overlapping copies. Classification never creates a new finding.
+    unique = {}
     for row in rows:
-        key=digest(row)
-        if key not in seen:seen.add(key);result.append(row)
-    return result  # Same original positions only; no semantic or cross-record deduplication.
+        key = digest({k: v for k, v in row.items() if k != 'classification'})
+        if key not in unique:
+            unique[key] = deepcopy(row)
+        elif 'classification' in row:
+            saved = unique[key]['classification']
+            for field in ('evidence_types', 'settings'):
+                for label, spans in row['classification'][field].items():
+                    target = saved[field].setdefault(label, [])
+                    target.extend(span for span in spans if span not in target)
+            for item in row['classification']['rejected']:
+                if item not in saved['rejected']:
+                    saved['rejected'].append(deepcopy(item))
+    for row in unique.values():
+        if 'classification' in row:
+            for field, vocabulary in LABEL_VOCABULARIES.items():
+                labels = row['classification'][field]
+                row['classification'][field] = {k: labels[k] for k in vocabulary if k in labels}
+    return list(unique.values())
 
 
 def source_links(materials):

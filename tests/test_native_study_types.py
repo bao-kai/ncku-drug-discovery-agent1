@@ -76,7 +76,13 @@ def test_local_only_switch_resume_review_and_cache(material_run, tmp_path):
     assert not on.requests
     out = tmp_path/'classified'
     report = flow.run_saved(material_run, out)
-    assert off.requests and off.requests == on.requests
+    assert off.requests and len(off.requests) == len(on.requests)
+    for old, new in zip(off.requests, on.requests):
+        if 'text_units' in json.loads(old['messages'][1]['content']):
+            assert 'evidence_types' in new['messages'][0]['content']
+            assert old['messages'][1] == new['messages'][1]
+        else:
+            assert old == new
     assert report['input_hash'] != plain['input_hash']
     path = Path(report['artifacts'])/'report.json'
     checked_view(material_run, path, load_agent2_report(path))

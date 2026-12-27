@@ -34,7 +34,7 @@ class Agent2ModelError(RuntimeError):
         super().__init__('Agent2 model call did not produce a complete valid response')
 
 
-def _output_example(payload,hosted=False):
+def _output_example(payload,hosted=False,classified=False):
     """Planning proxy only. Never sent to the model or substituted for its answer."""
     if 'text_units' in payload:
         # Reserve a complete quote and a short finding per unit. This scales
@@ -43,6 +43,11 @@ def _output_example(payload,hosted=False):
         findings=[dict(subject='Reported study population',conditions='Study arm and endpoint',
             result='Observed result under the reported conditions',limitations='Limited to the study population',
             quotes={u['unit_id']:u['text']}) for u in units]
+        if classified:
+            for finding, unit in zip(findings, units):
+                support = dict(unit_id=unit['unit_id'], quote=unit['text'][:160])
+                finding.update(evidence_types=[dict(label='functional', **support)],
+                               settings=[dict(label='animal_in_vivo', **support)])
         if hosted:return dict(dispositions={u['unit_id']:dict(status='read',account=account) for u in units},findings=findings)
         return dict(accounts={u['unit_id']:account for u in units},findings=findings,irrelevant={},unprocessed={})
     if 'nodes' in payload:
@@ -87,7 +92,11 @@ def wire_schema(stage,payload,schema):
     if stage=='extract':
         units=[u['unit_id'] for u in payload.get('text_units',[])]
         wire['properties']['dispositions']=dict(_closed(wire['properties']['dispositions'],units),required=units)
-        quotes=wire['$defs']['TextFinding']['properties']
+        finding_type = wire['properties']['findings']['items']['$ref'].split('/')[-1]
+        quotes=wire['$defs'][finding_type]['properties']
+        for name in ('evidence_types', 'settings'):
+            if name in quotes and units:
+                quotes[name]['items']['properties']['unit_id']['enum'] = units
         quotes['quotes']=_closed(quotes['quotes'],units)
     elif stage=='synthesize':
         nodes=list(payload.get('nodes',{}));links=list(payload.get('citation_links',{}))
@@ -154,6 +163,7 @@ class NimAgent2Adapter:
                                 'Select request_id only from matching followup_options for referenced nodes '
                                 'or the question, else null. ' if payload.get('followup_options')
                                 else 'No source lookup available; leave request_id null. ')
+        stage_instruction += getattr(schema, 'label_instruction', '')
         message_schema=shown.model_json_schema()
         if stage=='synthesize':
             # Omit redundant display titles from the prompt, keeping the full wire contract.
@@ -181,10 +191,11 @@ class NimAgent2Adapter:
             request['response_format']=dict(type='json_schema',json_schema=dict(name='agent2_'+stage,schema=wire_schema(stage,payload,schema)))
         return request
 
-    def capacity(self,request):
+    def capacity(self,request, *, schema=None):
         count=self.counter(json.dumps(request,ensure_ascii=False,separators=(',',':'))) if self.counter is not None else None
         reserve=request['max_tokens']
-        example=_output_example(json.loads(request['messages'][-1]['content']),hosted='response_format' in request)
+        example=_output_example(json.loads(request['messages'][-1]['content']),hosted='response_format' in request,
+                                classified=bool(getattr(schema, 'label_instruction', None)))
         estimate=self.counter(json.dumps(example,ensure_ascii=False,separators=(',',':'))) if self.counter is not None and example is not None else None
         status='estimated_within_project_bound'
         if count is None or (example is not None and estimate is None):
@@ -200,11 +211,11 @@ class NimAgent2Adapter:
                     included='Full serialized request (messages, instructions/schema text, response_format when hosted) plus output reserve; not measured usage')
 
     def fits(self,stage,payload,schema):
-        return self.capacity(self.request(stage,payload,schema))['status']=='estimated_within_project_bound'
+        return self.capacity(self.request(stage,payload,schema), schema=schema)['status']=='estimated_within_project_bound'
 
     def complete(self,stage,payload,schema,directory):
         directory=Path(directory);directory.mkdir(exist_ok=False,parents=True)
-        request=self.request(stage,payload,schema);capacity=self.capacity(request)
+        request=self.request(stage,payload,schema);capacity=self.capacity(request, schema=schema)
         save(directory/'request.json',request);save(directory/'capacity.json',capacity)
         if capacity['status']!='estimated_within_project_bound':
             raise CapacityError(capacity['status'])

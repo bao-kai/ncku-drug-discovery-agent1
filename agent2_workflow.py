@@ -4,7 +4,7 @@ from pathlib import Path
 import json
 
 from agent2_nim import NimAgent2Adapter,CapacityError,Agent2ModelError,digest,save
-from agent2_evidence import (NATIVE_STUDY_CONTRACT,Extraction,Synthesis,native_card,source_links,validate_extraction,exact_findings,fact_index,fact_items)
+from agent2_evidence import (CLASSIFICATION_CONTRACT,LABEL_VOCABULARIES,ClassifiedExtraction,Extraction,Synthesis,native_card,source_links,validate_extraction,exact_findings,fact_index,fact_items)
 from evidence_models import resolve_json_pointer
 from run_records import error_record
 from schemas import Agent2RequestDraft,EvidenceRequest
@@ -17,6 +17,7 @@ class Agent2EvidenceWorkflow:
     """One model, staged local processing. No source tools, voting, repair or free recursion."""
     def __init__(self,adapter=None, *, research_classification=False):
         self.research_classification = research_classification
+        self.extraction_schema = ClassifiedExtraction if research_classification else Extraction
         self.adapter=adapter or NimAgent2Adapter()
 
     def run_saved(self,summary_path,output_dir,**scope):
@@ -37,7 +38,7 @@ class Agent2EvidenceWorkflow:
     def _call(self,stage,payload,schema):
         if self.halted:raise RuntimeError('Earlier model stage failed; no further model calls')
         row=dict(stage=stage,number=len(self.calls)+1,status='planned',input_hash=digest(payload),
-                 capacity=self.adapter.capacity(self.adapter.request(stage,payload,schema)))
+                 capacity=self.adapter.capacity(self.adapter.request(stage,payload,schema), schema=schema))
         self.calls.append(row);folder=self.run_dir/'model_calls'/f'{len(self.calls):05d}_{stage}'
         row['artifact']=str(folder)
         if row['capacity']['status']!='estimated_within_project_bound':
@@ -68,23 +69,23 @@ class Agent2EvidenceWorkflow:
         texts=[dict(t,field_number=i) for i,t in enumerate(texts,self.next_field)]
         self.next_field+=len(texts)
         whole=[self._unit(t,0,len(t['text'])) for t in texts]
-        if self.adapter.fits('extract',self._text_payload(whole),Extraction):return [whole]
+        if self.adapter.fits('extract',self._text_payload(whole),self.extraction_schema):return [whole]
         units=[]
         for text in texts:
             full=self._unit(text,0,len(text['text']))
-            if self.adapter.fits('extract',self._text_payload([full]),Extraction):units.append(full);continue
+            if self.adapter.fits('extract',self._text_payload([full]),self.extraction_schema):units.append(full);continue
             start=0
             while start<len(text['text']):
                 lo,hi,best=start+1,len(text['text']),None
                 while lo<=hi:
                     mid=(lo+hi)//2;candidate=self._unit(text,start,mid)
-                    if self.adapter.fits('extract',self._text_payload([candidate]),Extraction):best=mid;lo=mid+1
+                    if self.adapter.fits('extract',self._text_payload([candidate]),self.extraction_schema):best=mid;lo=mid+1
                     else:hi=mid-1
                 if best is None:raise CapacityError('Even one original text character plus scope/instructions cannot fit; no truncation')
                 units.append(self._unit(text,start,best))
                 if best==len(text['text']):break
                 start=best-min(64,(best-start)//8)  # Strict progress, original offsets and overlap retained.
-        return self._pack(units,lambda group:self._text_payload(group),Extraction,'extract')
+        return self._pack(units,lambda group:self._text_payload(group),self.extraction_schema,'extract')
 
     def _pack(self,items,payload,schema,stage):
         groups=[];start=0
@@ -146,7 +147,9 @@ class Agent2EvidenceWorkflow:
             text_dispositions=card.get('text_dispositions',{}),
             unclassified_text_fields=card.get('unclassified_text_fields',[]),
             record_ids=[rid],extraction_status=card['text_status'],part_scope='Same original record; parts are not independent studies')
-        parts=fact_items(card)+[dict(text_finding=x,finding_index=i) for i,x in enumerate(card['findings'])]
+        # Finding classifications remain local until claim-level propagation is implemented.
+        parts=fact_items(card)+[dict(text_finding={k:v for k,v in x.items() if k!='classification'},finding_index=i)
+                               for i,x in enumerate(card['findings'])]
         facts={p['native_fact']['id']:p['native_fact'] for p in parts if 'native_fact' in p}
         def positioned(group,name):
             present={p['native_fact']['id'] for p in group if 'native_fact' in p}
@@ -276,19 +279,19 @@ class Agent2EvidenceWorkflow:
         # keeps the dir resumable.
         identity=dict(source_run_id=reader.run_id,question=self.view['original_question'],scope=self.view['scope'],
             material_view=digest(dict(view=self.view,context=self.context)),model_contract=self.adapter.contract,
-            extraction_contract=digest(self.adapter.request('extract',self._payload(),Extraction)),
+            extraction_contract=digest(self.adapter.request('extract',self._payload(),self.extraction_schema)),
             synthesis_contract=digest(self.adapter.request('synthesize',self._payload(),Synthesis)))
         # Coverage counts and file paths change on append. They are not extraction inputs
         # about an individual record. Rebuild all coverage and synthesis from the new view.
         context=self._payload()
         context.pop('workflow_status')
         self.extraction_context=digest([reader.run_id,self.adapter.contract,
-            self.adapter.request('extract',context,Extraction)])
+            self.adapter.request('extract',context,self.extraction_schema)])
         self.extraction_keys={}
         if previous and previous[0]!=self.extraction_context:
             previous=None
         if self.research_classification:
-            identity['research_classification'] = NATIVE_STUDY_CONTRACT
+            identity['research_classification'] = CLASSIFICATION_CONTRACT
         fingerprint=digest(identity)
         source_files={k:self.view['material_delivery'].get(k) for k in ('preparation_file','execution_file')}
         source_files.update(summary_file=str(reader.summary_path),organization_file=reader.organization_path)
@@ -340,7 +343,14 @@ class Agent2EvidenceWorkflow:
                 if cached['card'].get('study_classification') != card.get('study_classification'):
                     raise ValueError('Cached study classification differs from native fields')
                 for f in cached['card']['findings']:
-                    for span in f['spans']:
+                    spans = list(f['spans'])
+                    if self.research_classification:
+                        for field, vocabulary in LABEL_VOCABULARIES.items():
+                            for label, support in f['classification'][field].items():
+                                if label not in vocabulary or not support:
+                                    raise ValueError('Invalid cached finding label')
+                                spans.extend(support)
+                    for span in spans:
                         original=resolve_json_pointer(material['raw_record'],span['field_path'])
                         if span['record_id']!=rid or original[span['start']:span['end']]!=span['quote']:
                             raise ValueError('Cached quote differs from original source positions')
@@ -361,7 +371,7 @@ class Agent2EvidenceWorkflow:
                     self.ledger[rid].update(extraction='capacity_blocked',error=str(exc))
         # Complete source records are packed together when possible; long records retain segment ownership.
         try:
-            batches=self._pack(plan,lambda groups:self._text_payload([u for group in groups for u in group]),Extraction,'extract') if plan else []
+            batches=self._pack(plan,lambda groups:self._text_payload([u for group in groups for u in group]),self.extraction_schema,'extract') if plan else []
         except CapacityError as exc:
             batches=[]
             for row in self.ledger.values():
@@ -371,7 +381,7 @@ class Agent2EvidenceWorkflow:
             units=[u for group in batch for u in group]
             if self.halted:break
             try:
-                parsed=self._call('extract',self._text_payload(units),Extraction)
+                parsed=self._call('extract',self._text_payload(units),self.extraction_schema)
                 findings=validate_extraction(parsed,units)
                 self.calls[-1]['absent']=list(parsed.absent)  # batch-scoped audit notes; never reach cards or synthesis
                 save(self.run_dir/'model_calls.json',self.calls)  # _call saved the row before absent -> resave, an interrupted run keeps it

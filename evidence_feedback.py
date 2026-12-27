@@ -75,7 +75,7 @@ def _snapshot(reader, requests, output_dir):
     for request in requests:
         append_followup(execution, request, previous + 1)
     run.seal('execution.json', json.dumps(execution, ensure_ascii=False))
-    preparation = prepare_execution(execution)
+    preparation = prepare_execution(execution, model_inputs=False)
     run.seal('preparation.json', preparation.model_dump_json())
     elapsed = perf_counter() - started
     manifest = dict(schema_version=RunManifest.CURRENT, run_id=reader.run_id,

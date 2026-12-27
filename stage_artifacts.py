@@ -522,6 +522,10 @@ class ManifestStages(_Model):
 
 
 class ManifestDelivery(_Model):
+    status: Literal['ready', 'empty'] | None = None
+    record_count: int | None = None
+    plan_material_status: list[dict[str, Any]] | None = None
+    followup: dict[str, Any] | None = None
     NULLABLE = frozenset()
     analysis_step_ids: list[str]
     scope: str

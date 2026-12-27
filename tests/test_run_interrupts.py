@@ -42,7 +42,7 @@ RECORD_SETS = {(1, '939d0bc7'): 'B', (2, '5b7d6ed5'): 'F'}
 # attempt's own files only when the attempt ends). Setup of a / b / c / d leaves attempt 1, the last phase is attempt 2.
 # PMID 456 timeout / not_found on both attempts: the follow-up pair holds the base record only.
 SPEC = {
-    'initial': 'N+P+(B1)+(F1)+', 'execute-plan': 'N+P+(B1)+(F1)+',
+    'initial': 'N+P+(B1)+(F1)+', 'execute-plan': 'N+P+(B0)+(F0)+',
     'a': '(B1)+(F2)+', 'b': '(B1)+(F2)+', 'c': '(F1)+(F2)+', 'd': '(F1)+(F2)+',
     'd-timeout': '(B1)+(B2)+', 'd-not_found': '(B1)+(B2)+',
     # Converted: legacy summary, conversion commit (legacy pair, same record set), attempt 1 (Q4 b as any organized run).

@@ -124,7 +124,7 @@ def test_two_fresh_queries_share_client_but_not_messages_or_source_records(monke
     monkeypatch.setattr(agent1_workflow,'stream_nim_completion',planner)
     monkeypatch.setattr(plan_execution.ot,'_graphql',graphql)
     monkeypatch.setattr(evidence_organizer,'stream_nim_completion',organizer)
-    results=[agent1_workflow.run_query('Find targets for SYNTHETIC_'+m,client,tmp_path/m) for m in ('ALPHA','BETA')]
+    results=[agent1_workflow.run_query('Find targets for SYNTHETIC_'+m,client,tmp_path/m, legacy_organizer=True) for m in ('ALPHA','BETA')]
     assert all(r['status']=='references_validated' for r in results)
     for index,other in ((0,'BETA'),(1,'ALPHA')):
         assert 'SYNTHETIC_'+other not in json.dumps(planner_messages[index]['messages'])

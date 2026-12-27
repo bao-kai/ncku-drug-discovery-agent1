@@ -165,7 +165,8 @@ def already_assessed_filter_input(assessed,decision):
 def filter_answer(execution,organization,execution_file):
     """Render evaluated result facts; never turn bounded absence into database-wide absence."""
     assessments=organization.get('assessed_filters',[])
-    status='資料流程與引用檢查完成' if organization['status']=='references_validated' else '流程未完成'
+    status = {'completed': '資料整理與交付完成', 'references_validated': '資料流程與引用檢查完成'}.get(
+        organization['status'], '流程未完成')
     lines=[execution['manifest']['original_question'],'',f'流程狀態：{status}。']
     for a in assessments:
         names={'overall_association_score':'關聯分數','association_score':'關聯分數',

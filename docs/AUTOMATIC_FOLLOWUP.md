@@ -1,5 +1,9 @@
 # One-round evidence follow-up
 
+## Python delivery (2026-12-27)
+
+Agent 1 commits the original verified pair before issuing Plan lookups. Python uses the existing question identifiers and Plan-required missing abstracts, deduplicates requests and dispatches at most one round. Other gaps such as truncation remain visible without expanding retrieval. Inspect `summary.json` under `delivery.followup` and the effective execution for actual outcomes. A lookup attempt alone does not resolve a gap. The optional Organizer appendix cannot request another round. Organizer-driven supplementation below describes the legacy path.
+
 ## Agent 2 proposal handoff (2026-12-26)
 
 The full `agent2` command and unscoped `Agent2EvidenceWorkflow.run_saved` first analyze the saved material. The Agent 1 Plan pass remains independent. [lookup_options](../evidence_feedback.py) offers ready lookups for native NCT, PMID and PMCID identifiers and the next page of an existing search. Each synthesis batch sees only options linked to its nodes or explicit question identifiers. Agent 2 supplies the missing material, reason, references and optional request_id. Python rejects unknown or unrelated IDs before any retrieval. No free-text arguments are executed.

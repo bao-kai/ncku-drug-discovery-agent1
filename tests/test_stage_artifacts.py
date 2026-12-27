@@ -75,13 +75,13 @@ def _workflow(monkeypatch, tmp_path, case, path=None):
             raise _HardStop
         monkeypatch.setattr(bridge._RunAttempt, 'save', stop)
         with pytest.raises(_HardStop):
-            workflow.run_query(payload['original_question'], object(), path)
+            workflow.run_query(payload['original_question'], object(), path, legacy_organizer=True)
         monkeypatch.setattr(bridge._RunAttempt, 'save', real)
     elif case == 'failed':
         with pytest.raises(RuntimeError, match='Organizer interrupted'):
-            workflow.run_query(payload['original_question'], object(), path)
+            workflow.run_query(payload['original_question'], object(), path, legacy_organizer=True)
     else:
-        workflow.run_query(payload['original_question'], object(), path)
+        workflow.run_query(payload['original_question'], object(), path, legacy_organizer=True)
     return path, seen
 
 

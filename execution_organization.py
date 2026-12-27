@@ -29,7 +29,7 @@ from local_material import (
     basic_record_inventory, gap_availability_report, local_enabled, plan_followup_report, plan_gap_followup,
     plan_status, python_expression_group, required_fields,
 )
-from research_comparison import plan_comparisons
+from research_comparison import plan_comparison_steps, plan_comparisons
 from run_layout import RunDirectory
 from run_records import error_record, same_json, write_text
 from stage_artifacts import (LegacyOrganizationReport, OrganizationReport, check_execution, execution_text,
@@ -82,7 +82,7 @@ def _executed_filters(execution):
             for s in execution['steps'] if s['status']=='success' and s.get('operation')=='filter_targets']
 
 
-def prepare_execution(execution: dict, *, pre_contract: bool = False) -> EvidencePreparation:
+def prepare_execution(execution: dict, *, pre_contract: bool = False, model_inputs=True) -> EvidencePreparation:
     """pre_contract: exact recompute of the writer before the Plan collection contract (per-call truncation and
     coverage, no unrecorded filter population); only for executions without it, so readers can verify old saved copies.
     """
@@ -255,8 +255,9 @@ def prepare_execution(execution: dict, *, pre_contract: bool = False) -> Evidenc
     preparation.query_context['execution_coverage'] = coverage_index(execution, records, groups, pre_contract)
     preparation.query_context['local_material_contract']='plan_scoped_v1'
     preparation.query_context['followup_candidates']=planned_candidates(execution)
-    preparation.model_inputs = [selection_input(preparation, g, preparation.research_question)[0] for g in groups
-                                if not python_expression_group(preparation,g)]
+    if model_inputs:
+        preparation.model_inputs = [selection_input(preparation, g, preparation.research_question)[0] for g in groups
+                                    if not python_expression_group(preparation,g)]
     verify_execution_preparation(preparation, execution, pre_contract)
     return preparation
 
@@ -584,6 +585,84 @@ def _complete(execution, report, store, first_pass):
     return report
 
 
+def deliver_material(run, execution, started):
+    """Publish verified native records before dispatch. A failed second write leaves the base pair readable."""
+    if execution['run_id'] != run.manifest.run_id:
+        raise ValueError('Delivery execution belongs to a different run')
+    base = prepare_execution(execution, model_inputs=False)
+    ledger = plan_status(execution, base)
+    groups = [dict(group_id=g.group_id) for g in base.groups]
+    dispatch = plan_followup_report(execution, dict(groups=groups, source_run_id=execution['run_id']), base)
+    pending = any(g['_planned_flags'] for g in dispatch['groups'])
+
+    def publish(current, prepared, source, name, followup, final):
+        run.seal(name, prepared.model_dump_json(indent=2))
+        doc = run.manifest.document()
+        doc['material'] = dict(execution=source, preparation=name)
+        count = len(prepared.source_records)
+        doc['delivery'].update(status='ready' if count else 'empty', record_count=count,
+                               plan_material_status=plan_status(current, prepared), followup=followup)
+        doc['status'] = 'running'
+        if final:
+            doc['status'] = ('incomplete' if current['status'] != 'completed' else
+                             'completed' if count else 'no_material')
+            filters = prepared.query_context['assessed_filters']
+            if filters:
+                run.seal('answer.md', filter_answer(current, dict(status=doc['status'], assessed_filters=filters), source))
+                doc['files']['answer'] = 'answer.md'
+        doc['elapsed_seconds'] = round(perf_counter() - started, 3)
+        run.commit(doc)
+
+    followup = dict(status='pending' if pending else 'not_needed', network_calls=0,
+                    requests=[], plan_gaps=plan_gap_followup(ledger, []))
+    publish(execution, base, run.manifest.files.execution, 'preparation.json', followup, not pending)
+    if pending:
+        augmented, requests = execute_followups(execution, dispatch)
+        prepared = prepare_execution(augmented, model_inputs=False)
+        followup.update(status='one_round_finished', requests=requests,
+                        network_calls=len(augmented['calls']) - len(execution['calls']),
+                        plan_gaps=plan_gap_followup(ledger, requests))
+        run.seal('followup.execution.json', execution_text(augmented))
+        publish(augmented, prepared, 'followup.execution.json', 'followup.preparation.json', followup, True)
+
+
+def _appendix(run, execution, name, client, started):
+    """Analyze the base Plan once without changing material, dispatching again or changing delivery status."""
+    store = _RunAttempt(run, name, started)
+    preparation = prepare_execution(execution, model_inputs=False)
+    link = store.write_preparation('.preparation.json', preparation)
+    report = _first_pass_report(execution, preparation, link, store)
+    for group in preparation.groups:
+        try:
+            result = run_prepared_group(preparation, group.group_id, client)
+            verification = verify_evidence_result(preparation, result)
+        except Exception as exc:
+            result = dict(source_run_id=execution['run_id'], group_id=group.group_id,
+                          status='organizer_error', error=error_record(exc))
+            verification = dict(status='failed', automated_checks=[])
+        report['groups'].append(dict(group_id=group.group_id, result=result, verification=verification))
+    report['status'] = _first_pass_status(execution, report['groups'])
+    report['followup'] = run.manifest.delivery.followup
+    try:
+        comparisons = plan_comparisons(execution, preparation, report)
+    except Exception as exc:
+        comparisons = [dict(step_id=step['step_id'], status='not_run', error=error_record(exc))
+                       for step in plan_comparison_steps(execution)]
+    if comparisons:
+        report['target_comparisons'] = comparisons
+        if any(c['status'] != 'compared' for c in comparisons):
+            report['status'] = 'incomplete'
+    run.seal(store.name, organization_text(report))
+    doc = run.manifest.document()
+    doc['files']['organization'] = store.name
+    doc['stages']['organization'] = dict(status=report['status'], attempt=store.attempt,
+        groups=len(report['groups']), elapsed_seconds=round(perf_counter() - store.started, 3))
+    if started is not None:
+        doc['elapsed_seconds'] = round(perf_counter() - started, 3)
+    run.commit(doc)
+    return report
+
+
 def organize_execution(execution, client, output_path=None, *, execution_path=None, run_started=None):
     """Prepare, organize all material groups once each, verify and save progress.
 
@@ -596,6 +675,8 @@ def organize_execution(execution, client, output_path=None, *, execution_path=No
             raise TypeError('A layout 1.1 run names its own files: organize_execution(run, client)')
         run = execution
         execution, name = _base_execution(run)
+        if run.manifest.delivery and run.manifest.delivery.status:
+            return _appendix(run, execution, name, client, run_started)
         store = _RunAttempt(run, name, run_started)
         return store.run_attempt(lambda: _organize(
             execution, client, store, lambda report: _finish_followup(execution, report, client, store)))

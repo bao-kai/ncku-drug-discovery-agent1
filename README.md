@@ -8,6 +8,12 @@ is replaced by local Ollama by default.
 
 What runs today, current contracts, blockers and open decisions: the "Current state" section of [PROJECT_STATUS.md](PROJECT_STATUS.md). Every doc, current reference vs dated record: [docs index](docs/README.md). The notes below describe the evidence workflow as of their dates.
 
+Since 2026-12-27, ordinary `run-query` and `execute-plan --run` deliver material through Python.
+Check `delivery.status` for record availability and `delivery.plan_material_status` for coverage.
+Agent 2 interprets the raw evidence. The hosted Organizer runs separately on explicit request
+or for a Plan containing `compare_evidence_types`. Its status is under `stages.organization`.
+[Run layout and legacy switch](docs/ARCHITECTURE.md#run-directory-layout-11).
+
 As of 2026-11-25, Python compares saved source material with Plan requirements
 and dispatches only grounded missing-material lookups. Organizer prose does not
 expand the research scope. Normal-tissue expression measurements and existing
@@ -80,7 +86,7 @@ is replaced atomically and names the effective files, so a stopped run keeps its
 last committed state. Re-organize a run as a new organizer attempt with
 `python agent.py organize-evidence --run outputs/asthma`; execute a saved Plan
 into a new run with `python agent.py execute-plan --plan PLAN.json --run DIR [--organize]`
-(without `--organize` the run ends with status `completed`).
+(ordinary saved Plans need no model key, but retrieval and Plan follow-up can call sources).
 A run written before layout 1.1 is converted on its first write (`organize-evidence --run`, or `execution_organization.resume_organization(RunDirectory.open(DIR), client)` to continue its organization checkpoint's follow-up): the old summary is kept byte-identical as `summary.legacy.json`, legacy files stay as written, Agent 2 reads the same pair as before, and organizer attempts start at `organization.1`; reading never converts. A legacy run whose files lie outside its directory, or without a base execution, is refused.
 Bare files keep the in-place forms `organize-evidence --execution FILE --output FILE` and `execute-plan --plan PLAN.json --output FILE [--organize]`.
 

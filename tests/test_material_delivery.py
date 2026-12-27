@@ -62,7 +62,7 @@ def test_partial_sources_or_organizer_exception_keep_available_delivery(monkeypa
     path=tmp_path/'run'
     if failure=='organizer':
         with pytest.raises(RuntimeError,match='Organizer interrupted'):
-            workflow.run_query(payload['original_question'],object(),path)
+            workflow.run_query(payload['original_question'],object(),path, legacy_organizer=True)
         result=json.loads((path/'summary.json').read_text(encoding='utf-8'))
         assert result['status']=='workflow_error'
         # The Organizer attempt committed its base pair before the error; the run manifest names it.
@@ -70,7 +70,8 @@ def test_partial_sources_or_organizer_exception_keep_available_delivery(monkeypa
         assert preparation['source_records']
     else:
         result=workflow.run_query(payload['original_question'],object(),path)
-        assert result['status']=='blocked_at_execution' and result['material']['preparation'] is None
+        assert result['status']=='incomplete' and result['material']['preparation']
+        assert result['delivery']['plan_material_status']
     assert json.loads((path/result['material']['execution']).read_text(encoding='utf-8'))['calls']
 
 

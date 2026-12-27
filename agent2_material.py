@@ -51,7 +51,7 @@ class Agent2MaterialReader:
         saved = run.preparation  # load_linked_run's one read of the cited copy; checked below against the recompute
         EvidencePreparation.model_validate(saved)  # Shape only; values are compared raw below.
         # Recomputed, not read: same function the Organizer writes with. A saved-copy edit cannot reach Agent 2.
-        self.preparation = prepare_execution(self.execution)
+        self.preparation = prepare_execution(self.execution, model_inputs=False)
         try:
             verify_saved_preparation(saved, self.preparation)
         except ValueError as strict:
@@ -60,7 +60,7 @@ class Agent2MaterialReader:
             if collection_contract_recorded(self.execution):
                 raise
             try:
-                legacy = prepare_execution(self.execution, pre_contract=True)
+                legacy = prepare_execution(self.execution, pre_contract=True, model_inputs=False)
                 verify_saved_preparation(saved, legacy)
             except ValueError:
                 raise strict from None

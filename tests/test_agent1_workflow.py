@@ -72,10 +72,10 @@ def test_natural_language_to_final_delivery_uses_runtime_contract(monkeypatch, t
     monkeypatch.setattr(agent1_workflow, 'diagnose_failure', lambda *a: (_ for _ in ()).throw(
         AssertionError('Successful workflow must not invoke diagnosis')))
     result = agent1_workflow.run_query(payload['original_question'], object(), tmp_path/'run')
-    assert result['status'] == 'references_validated'
+    assert result['status'] == 'completed'
     assert 'diagnosis' not in result
     assert result['stages']['planner']['execution_checked'] is True
-    assert result['stages']['organization']['followup_status'] == 'not_needed'
+    assert result['delivery']['followup']['status'] == 'not_needed'
     assert result['delivery']['analysis_step_ids'] == ['step_5', 'step_6']
     saved = json.loads((tmp_path/'run'/'execution.json').read_text(encoding='utf-8'))
     assert saved['steps'][-1]['result']['targets'][0]['known_drug_count'] == 1
@@ -84,7 +84,7 @@ def test_natural_language_to_final_delivery_uses_runtime_contract(monkeypatch, t
 
 def test_run_query_writes_a_layout_1_1_run_whose_manifest_names_only_sealed_files(monkeypatch, tmp_path):
     payload = runtime_run(monkeypatch)
-    result = agent1_workflow.run_query(payload['original_question'], object(), tmp_path/'run')
+    result = agent1_workflow.run_query(payload['original_question'], object(), tmp_path/'run', legacy_organizer=True)
     manifest = sealed_manifest(tmp_path/'run')
     assert manifest.document() == result and manifest.schema_version == '1.1'
     assert result['files'] == dict(planner_report='planner.report.json', plan='plan.json', execution='execution.json',
@@ -116,7 +116,7 @@ def test_hard_stop_inside_a_phase_leaves_the_previous_commit_effective(monkeypat
     monkeypatch.setattr(*target, stop)
     monkeypatch.setattr(agent1_workflow, 'diagnose_failure', lambda *a: pytest.fail('a hard stop runs no diagnosis'))
     with pytest.raises(HardStop):
-        agent1_workflow.run_query(payload['original_question'], object(), tmp_path/'run')
+        agent1_workflow.run_query(payload['original_question'], object(), tmp_path/'run', legacy_organizer=True)
     manifest = sealed_manifest(tmp_path/'run')
     assert manifest.document() == commits[-1] and manifest.status == 'running'
     assert set(commits[-1]['working']) == working
@@ -157,7 +157,7 @@ def test_blocked_run_returns_its_saved_status_when_the_diagnosis_commit_fails(mo
             raise PermissionError(13, 'denied', 'summary.json')
         return real_commit(self, document)
     monkeypatch.setattr(RunDirectory, 'commit', deny_diagnosis_commit)
-    result = agent1_workflow.run_query(payload['original_question'], object(), tmp_path/'run')
+    result = agent1_workflow.run_query(payload['original_question'], object(), tmp_path/'run', legacy_organizer=True)
     assert result['status'] == 'blocked_at_planner'
     saved = json.loads((tmp_path/'run'/'summary.json').read_text(encoding='utf-8'))
     assert saved['status'] == 'blocked_at_planner' and 'diagnosis' not in saved
@@ -175,7 +175,7 @@ def test_organizer_error_commits_workflow_error_and_diagnoses_the_working_attemp
         return {'status': 'not_called', 'adopted': False}
     monkeypatch.setattr(agent1_workflow, 'diagnose_failure', diagnosis)
     with pytest.raises(RuntimeError, match='Organizer interrupted'):
-        agent1_workflow.run_query(payload['original_question'], object(), tmp_path/'run')
+        agent1_workflow.run_query(payload['original_question'], object(), tmp_path/'run', legacy_organizer=True)
     manifest = sealed_manifest(tmp_path/'run')
     assert manifest.status == 'workflow_error' and manifest.original_error['type'] == 'RuntimeError'
     assert manifest.diagnosis == {'status': 'not_called', 'adopted': False}
@@ -188,7 +188,7 @@ def test_a_padded_question_run_loads_for_agent2_and_a_changed_question_does_not(
     # The planner trims the question; the manifest keeps it raw.
     payload = runtime_run(monkeypatch)
     result = agent1_workflow.run_query(payload['original_question'] + ' ', object(), tmp_path/'run')
-    assert result['status'] == 'references_validated' and result['question'].endswith(' ')
+    assert result['status'] == 'completed' and result['question'].endswith(' ')
     summary = tmp_path/'run'/'summary.json'
     assert len(Agent2MaterialReader(summary).records) == 3
     saved = json.loads(summary.read_text(encoding='utf-8'))
@@ -207,7 +207,7 @@ def cli(monkeypatch, *argv):
 def test_organize_evidence_run_commits_a_new_attempt_and_leaves_the_first_untouched(monkeypatch, tmp_path):
     payload = runtime_run(monkeypatch)
     run = tmp_path/'run'
-    agent1_workflow.run_query(payload['original_question'], object(), run)
+    agent1_workflow.run_query(payload['original_question'], object(), run, legacy_organizer=True)
     first = {p.name: p.read_bytes() for p in run.glob('organization.1*')}
     cli(monkeypatch, 'organize-evidence', '--run', run)
     manifest = sealed_manifest(run)
@@ -223,7 +223,8 @@ def test_execute_plan_run_organizes_a_saved_plan_as_a_layout_1_1_run(monkeypatch
     plan.write_text(json.dumps(payload), encoding='utf-8')
     cli(monkeypatch, 'execute-plan', '--plan', plan, '--run', tmp_path/'run', '--organize')
     manifest = sealed_manifest(tmp_path/'run')
-    assert manifest.question == payload['original_question'] and manifest.status == 'references_validated'
+    assert manifest.question == payload['original_question'] and manifest.status == 'completed'
+    assert manifest.stages.organization.status == 'references_validated'
     assert manifest.files.plan == 'plan.json' and manifest.files.organization == 'organization.1.json'
     assert outcome(tmp_path/'run') == 3
 
@@ -250,9 +251,11 @@ def test_execute_plan_run_without_organize_ends_completed(monkeypatch, tmp_path)
     manifest = sealed_manifest(tmp_path/'run')
     assert (manifest.status, manifest.stages.execution.status) == ('completed', 'completed')
     assert manifest.working.model_dump(exclude_none=True) == {} and manifest.stages.organization is None
-    assert outcome(tmp_path/'run') == 'partial'
+    assert outcome(tmp_path/'run') == 3
     cli(monkeypatch, 'organize-evidence', '--run', tmp_path/'run')
-    assert sealed_manifest(tmp_path/'run').status == 'references_validated'
+    after = sealed_manifest(tmp_path/'run')
+    assert after.status == 'completed' and after.material == manifest.material
+    assert after.stages.organization.status == 'references_validated'
 
 
 def test_no_commit_after_the_organizer_success_can_turn_it_into_workflow_error(monkeypatch, tmp_path):
@@ -267,7 +270,7 @@ def test_no_commit_after_the_organizer_success_can_turn_it_into_workflow_error(m
         committed.append(document)
         return result
     monkeypatch.setattr(RunDirectory, 'commit', commit)
-    result = agent1_workflow.run_query(payload['original_question'], object(), tmp_path/'run')
+    result = agent1_workflow.run_query(payload['original_question'], object(), tmp_path/'run', legacy_organizer=True)
     manifest = sealed_manifest(tmp_path/'run')
     assert result['status'] == manifest.status == 'references_validated'
     assert manifest.elapsed_seconds >= manifest.stages.organization.elapsed_seconds

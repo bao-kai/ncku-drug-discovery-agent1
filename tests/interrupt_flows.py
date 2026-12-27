@@ -95,7 +95,7 @@ def _clock(kind, start=0):
 def followup_times(run):
     """started_at and finished_at of every follow-up call in the run's follow-up executions (all attempts, both
     layouts)."""
-    return [c[key] for path in sorted(Path(run).glob('*.followup.execution.json'))
+    return [c[key] for path in sorted(Path(run).glob('*followup.execution.json'))
             for c in json.loads(path.read_bytes())['calls'] if c.get('followup_round')
             for key in ('started_at', 'finished_at')]
 
@@ -403,7 +403,7 @@ def _phase(phase, root, payload, stack):
     run = root / 'run'
     argv = lambda *args: stack.enter_context(mock.patch.object(sys, 'argv', ['agent.py', *args]))
     if phase == 'run_query':
-        workflow.run_query(payload['original_question'], object(), run)
+        workflow.run_query(payload['original_question'], object(), run, legacy_organizer=True)
     elif phase == 'organize_evidence':
         argv('organize-evidence', '--run', str(run))
         agent.main()
@@ -432,7 +432,7 @@ def setup_flow(flow, clock, pmid, root):
             return writes, ticking.ticks
         _setup_failure(stack, failure)
         try:
-            workflow.run_query(payload['original_question'], object(), root / 'run')
+            workflow.run_query(payload['original_question'], object(), root / 'run', legacy_organizer=True)
         except RuntimeError:
             assert failure is not None  # the caught error committed workflow_error
     return writes, ticking.ticks

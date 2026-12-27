@@ -158,7 +158,7 @@ def test_two_confirmed_disease_scopes_keep_distinct_ids(monkeypatch):
     assert [s['result']['entities'][0]['id'] for s in result['steps']]==['D_A','D_A','D_B']
 
 
-def test_run_query_preserves_original_confirmation_and_propagates_to_organizer(monkeypatch,tmp_path):
+def test_run_query_preserves_original_confirmation_through_delivery(monkeypatch,tmp_path):
     p=runtime_payload()
     p['original_question']='病甲與 SUB_A 的治療標的'
     p['entities'][0]['mention']='病甲'
@@ -173,11 +173,11 @@ def test_run_query_preserves_original_confirmation_and_propagates_to_organizer(m
     monkeypatch.setattr(execution.ot,'_graphql',fake_graphql)
     monkeypatch.setattr(evidence_organizer,'stream_nim_completion',fake_stream)
     result=agent1_workflow.run_query(p['original_question'],object(),tmp_path/'run',human_confirmed_context=c)
-    assert result['status']=='references_validated'
+    assert result['status']=='completed'
     saved=json.loads((tmp_path/'run/execution.json').read_text(encoding='utf-8'))
     assert saved['manifest']['original_question']==p['original_question']
     assert saved['run_id']==result['run_id']==saved['human_confirmed_context']['run_id']
     assert (tmp_path/'run/human_confirmed_context.json').exists()
-    assert result['stages']['organization']['followup_status']=='not_needed'
+    assert result['delivery']['followup']['status']=='not_needed'
     assert result['files']['human_confirmed_context']=='human_confirmed_context.json'
     assert c.run_id is None  # Caller record was not turned into reusable shared state.

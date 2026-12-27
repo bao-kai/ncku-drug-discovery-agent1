@@ -1,7 +1,6 @@
-"""Hosted natural-language Plan -> tools -> organization -> bounded follow-up, written as one layout 1.1 run
-(run_layout.RunDirectory): binding files, planner calls and plan sealed; planner report and execution checkpointed as
-the manifest's working file, then sealed by the phase-end commit that names them; the organizer attempt commits its own
-pair (execution_organization.organize_execution). A hard stop leaves the last commit effective."""
+"""Hosted Planner -> tools -> verified Python delivery and bounded follow-up.
+The optional Organizer reads the base execution after delivery. Legacy runs retain their original writer.
+"""
 from time import perf_counter
 import json
 from uuid import uuid4
@@ -10,7 +9,8 @@ from human_entity_context import HumanConfirmedEntityContext, HumanResearchClari
 from langchain_core.messages import AIMessage
 from natural_language_planner import DirectJsonPlanAgent, DirectJsonPatchAgent, NaturalLanguageResearchPlanner
 from plan_execution import PlanExecutor
-from execution_organization import organize_execution
+from execution_organization import deliver_material, organize_execution
+from research_comparison import plan_comparison_steps
 from nim_inference import stream_nim_completion
 from compact_error_diagnosis import diagnose_failure
 from run_layout import RunDirectory
@@ -67,13 +67,10 @@ def begin_run(run, question, run_id, started, *, working, files=None,
     run.commit(document)
 
 
-def execute_run(run, plan, started, *, organize=True,
+def execute_run(run, plan, started, *, organize=False,
                 human_confirmed_context: HumanConfirmedEntityContext | None = None,
                 research_clarification: HumanResearchClarification | None = None):
-    """PlanExecutor checkpoints execution.json (working since the previous commit); its end commits it as the base
-    execution and the source-only pair (execution, no preparation), also when the execution did not complete. Status:
-    not completed -> blocked_at_execution; completed and organize=False -> terminal 'completed' (the execution report's
-    own status, all bare execute-plan records); else running until the organizer attempt commits."""
+    """Seal execution first, then publish verified material. Only the legacy Organizer owns its own delivery."""
     if run.manifest.files.execution is not None or run.manifest.material is not None:
         # PlanExecutor writes execution.json itself: past the first commit that is sealed evidence, maybe another release.
         raise ValueError(f'{run.directory} already holds an executed run; execute the Plan as a new run')
@@ -94,9 +91,10 @@ def execute_run(run, plan, started, *, organize=True,
         document['working'] = {}
         if execution['status'] != 'completed':
             document['status'] = 'blocked_at_execution'
-        elif not organize:
-            document['status'] = 'completed'
+
     _commit(run, started, executed)
+    if not organize and execution['status'] != 'not_executable':
+        deliver_material(run, execution, started)
     return execution
 
 
@@ -106,7 +104,7 @@ def organize_run(run, client, started):
     return organize_execution(run, client, run_started=started)
 
 
-def execute_plan_run(plan, output_dir, *, organize):
+def execute_plan_run(plan, output_dir, *, organize=False):
     """`execute-plan --run DIR`: a saved Plan executed as a new layout 1.1 run (plan sealed into the run). Returns
     (run, start, execution); organize=True -> organize_run(run, client, start) organizes it next. The question is
     trimmed at this entry, as the planner trims its own: run question, plan and execution then agree for every reader."""
@@ -118,7 +116,7 @@ def execute_plan_run(plan, output_dir, *, organize):
     return run, started, execute_run(run, plan, started, organize=organize)
 
 
-def _run_query(run, question, client, started, *, acceptance_case=None,
+def _run_query(run, question, client, started, *, acceptance_case=None, legacy_organizer=False,
                human_confirmed_context: HumanConfirmedEntityContext | None = None,
                research_clarification: HumanResearchClarification | None = None):
     run_id = str(uuid4())
@@ -155,9 +153,9 @@ def _run_query(run, question, client, started, *, acceptance_case=None,
     _commit(run, started, planned)
     if report.final_plan is None:
         return
-    execution = execute_run(run, report.final_plan, started, human_confirmed_context=human_confirmed_context,
+    execution = execute_run(run, report.final_plan, started, organize=legacy_organizer, human_confirmed_context=human_confirmed_context,
                             research_clarification=research_clarification)
-    if execution['status'] == 'completed':
+    if execution['status'] == 'completed' and (legacy_organizer or plan_comparison_steps(execution)):
         organize_run(run, client, started)
 
 
@@ -184,20 +182,20 @@ def _diagnose(run, started, exception=None):
     return document
 
 
-def run_query(question, client, output_dir, *, acceptance_case=None,
+def run_query(question, client, output_dir, *, acceptance_case=None, legacy_organizer=False,
               human_confirmed_context: HumanConfirmedEntityContext | None = None,
               research_clarification: HumanResearchClarification | None = None):
     """Returns the run's last manifest document (summary.json)."""
     run = RunDirectory.create(output_dir)  # non-empty directory -> ValueError, outside diagnostic handling
     started = perf_counter()
     try:
-        _run_query(run, question, client, started, acceptance_case=acceptance_case,
+        _run_query(run, question, client, started, acceptance_case=acceptance_case, legacy_organizer=legacy_organizer,
                    human_confirmed_context=human_confirmed_context, research_clarification=research_clarification)
     except Exception as exc:
         if run.manifest is not None:  # a stop before the first commit leaves no run
             _diagnose(run, started, exc)
         raise
     summary = run.manifest.document()
-    if summary['status'] not in {'references_validated', 'no_material'}:
+    if summary['status'] not in {'completed', 'references_validated', 'no_material'}:
         return _diagnose(run, started)
     return summary

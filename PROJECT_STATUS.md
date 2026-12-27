@@ -2,16 +2,16 @@
 
 中文交接與決策理由見 [專案交接](docs/PROJECT_HANDOFF_ZH.md)，包含未採用方案、六題驗收界線與待決事項。
 
-## Current state (summary; checked 2026-12-25 against `main` b925706 + the run layout 1.1 docs entry below)
+## Current state (summary updated 2026-12-27 for Agent 1 delivery)
 
 This section is rewritten in place, not appended; the dated sections below are the change log, newest first. All docs, current vs dated: [docs/README.md](docs/README.md).
 
 **What runs** (repository root; `python agent.py --help` lists every subcommand):
 
 - Setup: `pip install -r requirements.txt`, copy `.env.example` to `.env`, then `python agent.py setup-tokenizer` (SHA256-pinned Nemotron tokenizer, needed by Agent 2).
-- Hosted Agent 1 end to end: `python agent.py run-query --question "..." --output-dir outputs/<name>`: NIM planner -> executable Plan -> source tools -> evidence organization -> one-round follow-up. Needs `NVIDIA_API_KEY`, network and an empty or new output directory; every run spends NIM planner quota, and source and organizer quota unless the Planner rejects the question (`blocked_at_planner`, before any source call).
+- Hosted Agent 1 end to end: `python agent.py run-query --question "..." --output-dir outputs/<name>`. NIM Planner -> executable Plan -> source tools -> Python preparation -> bounded Plan follow-up -> verified material. Requires planner credentials, network and a new or empty directory. Only an explicit `compare_evidence_types` Plan step triggers automatic hosted Organizer analysis after delivery.
 - Run directory, layout 1.1 ([ARCHITECTURE](docs/ARCHITECTURE.md#run-directory-layout-11)): write-once files + `summary.json`, the run manifest and Agent 2's entry point, replaced atomically and naming the effective files; a hard stop leaves the last committed state. Each organizer attempt writes its own `organization.<r>.*` family; superseded attempts stay on disk (no automatic prune). Runs written before 1.1 are read by the legacy pair rule and converted on a writer's first touch (`summary.legacy.json` kept); reading never converts.
-- Saved-run steps: `execute-plan --plan P --run DIR [--organize]` calls the Plan's sources into a new run; `--organize` adds organization and needs `NVIDIA_API_KEY`. `organize-evidence --run DIR` = new organizer attempt on the run's base execution; skips source calls but is not offline: needs `NVIDIA_API_KEY`, calls the hosted organizer, and its follow-up round can send new Europe PMC / ClinicalTrials.gov requests. Follow-up retry of a run: Python `execution_organization.resume_organization(RunDirectory.open(DIR), client)`. Bare-file forms `execute-plan --plan P --output F [--organize]` and `organize-evidence --execution F --output O` keep the legacy in-place layout.
+- Saved-run steps: `execute-plan --plan P --run DIR` performs retrieval, Plan follow-up and delivery without a Planner. Ordinary saved Plans need no model key. `--organize` or an explicit comparison requires a hosted Organizer key. `organize-evidence --run DIR` adds a separate report to Python deliveries. Older runs retain their Organizer-driven follow-up (possible source calls) and checkpoint resume. Bare-file forms keep the legacy in-place layout.
 - Agent 2 complete evidence: `python agent.py agent2 --summary <run>/summary.json --output-dir DIR [--output-mode hosted_json_schema|ordinary_json]` = `agent2_workflow.Agent2EvidenceWorkflow.run_saved(summary_path, output_dir)` on the full run; needs `NVIDIA_API_KEY` and spends NIM `agent2` quota. Scoped runs: Python API only.
 - Local Ollama planning, no retrieval: `plan`, `plan-query`, `plan-query-staged` (experimental).
 - Legacy disease-target path: `discover-targets`, `agent1`, `agent2-legacy` (formerly `agent2 --evidence`), `evidence`, `chat`. `agent1-planned` stops with `collection_policy_not_configured`.
@@ -51,6 +51,12 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Move shared handler logic of `plan_execution.PlanExecutor` into the operation registry (follow-up to G2).
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
+
+## 2026-12-27 Python material delivery and optional Organizer (45-1 through 45-6)
+
+Previously the Organizer owned preparation, Plan-gap dispatch, the effective material pair and final status. Skipping it left Agent 2 without a preparation. [Delivery](execution_organization.py) now commits verified native material before any Plan follow-up, then switches the pair together. [Agent 2](agent2_material.py) rebuilds the inventory without constructing Organizer prompts. Its additional feedback round is independent.
+
+See [run layout](docs/ARCHITECTURE.md#run-directory-layout-11) for the status fields, comparison exception and legacy switch. Offline [delivery tests](tests/test_python_delivery.py) exercise ordinary saved Plans, failure isolation and interruption. No live model/source validation or new Q6 benchmark.
 
 ## 2026-12-27 Reversible hosted Planner selection (07)
 

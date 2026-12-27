@@ -470,12 +470,12 @@ def parse_args() -> argparse.Namespace:
     execute_target = execute_plan.add_mutually_exclusive_group(required=True)
     execute_target.add_argument("--run", help="New empty run directory: execution (and organization) as a layout 1.1 run")
     execute_target.add_argument("--output", help="Bare execution file; --organize writes legacy files beside it")
-    execute_plan.add_argument("--organize", action="store_true", help="Organize collected source material with hosted NIM")
+    execute_plan.add_argument("--organize", action="store_true", help="Request hosted Organizer analysis after material delivery (--run), or legacy organization (--output)")
     organize = subparsers.add_parser("organize-evidence", help="Organize a saved V2 execution without re-fetching tools")
     organize.add_argument("--run", help="Run directory: a new organizer attempt on its base execution (a legacy run is converted to layout 1.1 first)")
     organize.add_argument("--execution", help="Bare execution file (with --output): legacy in-place organization files")
     organize.add_argument("--output")
-    run_query = subparsers.add_parser("run-query", help="Hosted NIM natural language -> executable Plan -> tools -> organization and one-round follow-up")
+    run_query = subparsers.add_parser("run-query", help="Hosted Planner -> tools -> Python material delivery and one-round follow-up")
     run_query.add_argument("--question", required=True)
     run_query.add_argument("--output-dir", required=True)
     for command in (run_query, agent2):
@@ -517,7 +517,11 @@ def main() -> None:
         with nim_client(('planner', 'organizer'), key) as client:
             output_dir, result = run_grouped(args, lambda out: run_query(args.question, client, out))
         console.print(f"{result['status']}; {output_dir}")
-        if result['status'] != 'references_validated':
+        organization = result.get('stages', {}).get('organization')
+        if organization and organization['status'] == 'incomplete':
+            console.print("Organization: incomplete")
+            raise SystemExit(1)
+        if result['status'] not in {'completed', 'references_validated'}:
             raise SystemExit(1)
         return
     if args.command == "organize-evidence":
@@ -546,18 +550,20 @@ def main() -> None:
         plan = QueryManifestV2.model_validate_json(Path(args.plan).read_text(encoding="utf-8"))
         if args.run is not None:
             from agent1_workflow import execute_plan_run, organize_run
-            run, started, report = execute_plan_run(plan, args.run, organize=args.organize)
+            run, started, report = execute_plan_run(plan, args.run)
             output = run.directory / 'summary.json'
         else:
             from plan_execution import PlanExecutor
             output = args.output
             report = PlanExecutor().run(plan, args.output)
-        console.print(f"{report['status']}: {len(report['calls'])} calls; {output}")
+        status = run.manifest.status if args.run is not None else report['status']
+        console.print(f"{status}: {len(report['calls'])} base calls; {output}")
         for issue in report['preflight_issues']:
             console.print(issue)
-        if report['status'] != "completed":
+        if status != "completed":
             raise SystemExit(1)
-        if args.organize and args.run is not None:
+        from research_comparison import plan_comparison_steps
+        if args.run is not None and (args.organize or plan_comparison_steps(report)):
             _organize_with_nim(lambda client: organize_run(run, client, started), output)
         elif args.organize:
             from execution_organization import organize_execution

@@ -202,7 +202,7 @@ def fact_items(card):
         context_fact=fact['context_fact'])) for fid,fact in card['facts'].items()]
 
 
-CLASSIFICATION_CONTRACT = 'claim_labels_v1'
+CLASSIFICATION_CONTRACT = 'claim_labels_v2'
 NATIVE_STUDY_TYPES = ('original_research', 'review', 'systematic_review', 'meta_analysis',
                'trial_registration', 'database_record', 'undetermined')
 RESEARCH_SETTINGS = ('human', 'animal_in_vivo', 'ex_vivo', 'in_vitro', 'in_silico')

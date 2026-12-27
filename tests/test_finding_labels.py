@@ -120,3 +120,60 @@ def test_wire_and_output_reserve():
     assert props['settings']['items']['properties']['unit_id']['enum'] == [str(i) for i in range(20)]
     assert adapter.fits('extract',data,Extraction)
     assert not adapter.fits('extract',data,ClassifiedExtraction)
+
+
+@pytest.mark.parametrize('mode', [HOSTED_JSON_SCHEMA, ORDINARY_JSON])
+def test_classified_capacity_preserves_mixed_units_and_reasoning_space(mode):
+    flow = runner(NIM(mode=mode), 262144)
+    adapter = flow.adapter
+    units = [unit(str(i), 'X' * (1600 if i % 10 == 0 else 25)) for i in range(60)]
+    def payload(group):
+        return dict(text_units=group)
+    def capacity(group, schema):
+        return adapter.capacity(adapter.request('extract',payload(group),schema),schema=schema)
+    plain = flow._pack(units,payload,Extraction,'extract')
+    batches = flow._pack(units,payload,ClassifiedExtraction,'extract')
+    assert len(batches) > len(plain)
+    assert [u for group in batches for u in group] == units
+    assert 'reasoning_reserve' not in capacity(plain[0],Extraction)
+    for group in batches:
+        cap = capacity(group,ClassifiedExtraction)
+        assert cap['output_estimate'] + cap['reasoning_reserve'] <= cap['output_reserve']
+        assert cap['status'] == 'estimated_within_project_bound'
+    request = adapter.request('extract',payload(units[:1]),ClassifiedExtraction)
+    estimate = capacity(units[:1],ClassifiedExtraction)['output_estimate']
+    request['max_tokens'] = estimate + 2048
+    assert adapter.capacity(request,schema=ClassifiedExtraction)['status'] == 'estimated_within_project_bound'
+    request['max_tokens'] -= 1
+    assert adapter.capacity(request,schema=ClassifiedExtraction)['status'] == 'estimate_exceeds_output_budget'
+
+
+def test_classified_output_example_covers_multiple_labels_and_finding_links():
+    from agent2_nim import _output_example
+    example = _output_example(dict(text_units=[unit('A','Observation')]),classified=True)
+    finding, = example['findings']
+    for axis in ('evidence_types','settings'):
+        assert len({item['label'] for item in finding[axis]}) == 2
+    data = dict(nodes={'R':{}},citation_links={
+        'L0':dict(node_id='R',kind='fact'), 'L1':dict(node_id='R',kind='finding'),
+        'L2':dict(node_id='R',kind='finding')})
+    for enabled, expected in [(False,['L0']), (True,['L0','L1','L2'])]:
+        claim = _output_example(data,classified=enabled)['claims']['claim_0']
+        assert [use['link_id'] for use in claim['evidence']] == expected
+
+
+def test_v1_review_still_checks_classification(tmp_path, monkeypatch):
+    from agent2_review import review_packets
+    reader = papers(tmp_path,['Observation'])
+    flow = Agent2EvidenceWorkflow(runner(NIM()).adapter,research_classification=True)
+    with monkeypatch.context() as legacy:
+        legacy.setattr('agent2_workflow.CLASSIFICATION_CONTRACT','claim_labels_v1')
+        report = flow.run(reader,tmp_path/'legacy',source='europe_pmc')
+    path = Path(report['artifacts'])/'report.json'
+    assert list(review_packets(reader.summary_path,path))
+    saved = json.loads(path.read_bytes())
+    leaf = next(n for n in saved['graph'].values() if 'study_types' in n)
+    leaf['study_types'] = ['forged']
+    path.write_text(json.dumps(saved))
+    with pytest.raises(ValueError,match='Study type'):
+        list(review_packets(reader.summary_path,path))

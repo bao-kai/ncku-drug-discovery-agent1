@@ -24,7 +24,7 @@ def checked_view(summary, report_path, report):
     if (not reader.preparation or reader.run_id != report.source_run_id or reader.question != report.original_question
             or digest(identity) != report.input_hash or manifest['input_hash'] != report.input_hash):
         raise ValueError('Agent 2 report does not match this saved run')
-    if manifest.get('research_classification') == CLASSIFICATION_CONTRACT:
+    if manifest.get('research_classification') in ('claim_labels_v1', CLASSIFICATION_CONTRACT):
         _check_classifications(report, view, Path(report_path).parent)
     return reader, view
 

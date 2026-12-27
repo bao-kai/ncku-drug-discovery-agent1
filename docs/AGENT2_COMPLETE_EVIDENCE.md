@@ -1,8 +1,16 @@
 # Agent2：保存證據的分批抽取與綜合
 
+## Classification capacity (2026-12-27, 45-7-11 and 12)
+
+With classification enabled, extraction planning models two labels per axis per finding. Synthesis planning includes every finding link alongside the first citation choice per leaf and keeps child claim links at higher levels. These examples neither limit the reply nor require labels. All planning and call checks use the same stage schema.
+
+When thinking is enabled, classified calls reserve 2,048 tokens inside the 16,384 output budget. The batch must fit both the full input plus 16,384 and the illustrative JSON output plus this reasoning allowance within their respective bounds. In `capacity.json`, `output_estimate` covers JSON alone and `reasoning_reserve` records the extra allowance. This is a planning heuristic. Saved unclassified Q6 extraction reasoning varied (e.g. 573 and 1,754 tokens with the pinned counter). Hosted accounting and classified reasoning lengths are unverified. Short units with few labels may be overbudgeted and dense replies can still truncate.
+
+The default keeps its previous estimates and requests. Use a fresh classified directory because group composition can change with v2. Existing v1 claim reports still receive classification replay during review. Differences across modes include grouping effects.
+
 ## Classification in synthesis (2026-12-27)
 
-`--research-classification` now enables `claim_labels_v1`. Start in a new directory. Previous classified reports keep their original review path. The default omits labels and the additional instruction.
+`--research-classification` now enables `claim_labels_v2`. Start in a new directory. Previous classified reports keep their original review path. The default omits labels and the additional instruction.
 
 - Initial synthesis sees native `study_types` on record nodes and compact `finding_labels` on the corresponding finding items. Facts and text readbacks carry the record types only. Python derivations do not acquire study labels. Label support quotes and rejected candidates stay on the cards.
 - Each validated claim stores classification under `evidence[].scope_checks[].classification`. The check identifies the source record, subject and current role. Each finding retains its zero-based index in that record card and its original citation role. Higher levels inherit only matching subject/record pairs from the selected child claim. Unlinked subjects receive no inherited classification. Follow the nested citations for intermediate roles.
@@ -17,7 +25,7 @@ Both ordinary JSON and hosted structured output accept arrays `evidence_types` a
 
 - The raw model reply records the original payload. `parsed.json` stores the parsed labels with defaults. On the record card, `findings[].classification` maps each axis and accepted label to native spans. `rejected` records the field, item index when applicable and reason. Omission (`missing_field`) differs from an explicit empty list. Other reasons are `expected_list`, `invalid_label_shape`, `unknown_label`, `outside_batch`, `unit_not_read`, `different_record` and `quote_not_found`. The merged list describes issues, not event counts. Invalid individual labels do not invalidate findings. Malformed JSON, invalid disposition coverage and invalid finding quotes retain the strict failure behavior.
 - Exact duplicates share the same finding content and absolute positions. Their labels and support spans are combined. Different positions remain separate. Cached support is checked against the original text.
-- The full classification object stays on the card. A label cannot supply a new citation or change a read unit into an extracted finding. The capacity example budgets one label per axis per example finding, with up to 160 characters per illustrative quote. This is an estimate, not a quote limit or measured token usage.
+- The full classification object stays on the card. A label cannot supply a new citation or change a read unit into an extracted finding. The capacity example budgets two labels per axis per example finding, with up to 160 characters per illustrative quote. This is an estimate, not a quote limit or measured token usage.
 
 ## Native study classification (2026-12-27)
 

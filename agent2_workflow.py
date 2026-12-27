@@ -187,7 +187,7 @@ class Agent2EvidenceWorkflow:
         return normalized
 
     def _cost(self,groups):
-        return sum(self.adapter.capacity(self.adapter.request('synthesize',self._node_payload(g),self.synthesis_schema))['input_estimate'] for g in groups)
+        return sum(self.adapter.capacity(self.adapter.request('synthesize',self._node_payload(g),self.synthesis_schema), schema=self.synthesis_schema)['input_estimate'] for g in groups)
 
     def _synthesize(self,nodes,label):
         level=0

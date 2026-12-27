@@ -52,6 +52,23 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-27 Classification capacity and Q6 replay (45-7-11 and 12)
+
+Agent 2 classified runs use `claim_labels_v2` in a fresh directory. Multi-label output examples, finding citations and reasoning headroom affect packing. Default off. See [capacity assumptions](docs/AGENT2_COMPLETE_EVIDENCE.md#classification-capacity-2026-12-27-45-7-11-and-12).
+
+Offline replay of saved Q6 (2026-12-01), pinned tokenizer. Hosted extraction planning on all 2,339 text units preserved ordered units and offsets exactly. Off/on batches were 21/58, input estimates 391,515/516,393 and illustrative output estimates 277,227/687,173 excluding reasoning. No full-run inference.
+
+For the 40 Europe PMC records alone, a mock returned one finding per text unit (first 100 characters), with one explicit clinical/human example when enabled. Both modes passed review replay. Counts below are estimates and mock calls, not billed usage.
+
+| Mode | Classification | Extract + synthesis | Input | JSON output | Mock findings |
+|---|---|---:|---:|---:|---:|
+| Hosted | off | 2 + 3 | 355246 | 26480 | 78 |
+| Hosted | on | 3 + 3 | 362878 | 44509 | 78 |
+| Ordinary | off | 2 + 3 | 342258 | 25958 | 78 |
+| Ordinary | on | 3 + 3 | 348038 | 43998 | 78 |
+
+Native mapping gave 24 original, 8 review, 8 undetermined. A first-pass title/abstract spot check of every fourth paper starting at the first found six compatible assignments and four undetermined (three apparent original studies and one lacking an abstract). This was a model-assisted inspection, not independent human adjudication. No saved classified inference was available to establish semantic accuracy or finding recall. Keep classification experimental.
+
 ## 2026-12-27 Citation-scoped classifications in Agent 2 synthesis (45-7-08 through 10)
 
 Enabled runs use [claim_labels_v1](docs/AGENT2_COMPLETE_EVIDENCE.md#classification-in-synthesis-2026-12-27) in a fresh directory. Python propagates classifications on cited record/subject pairs. The existing 17A support decision considers study design and setting. Review checks the source cards and replays the claim links. Offline tests cover multi-level synthesis, disk resume and incremental feedback. The default remains off. No live model or scientific acceptance.

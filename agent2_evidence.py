@@ -112,6 +112,8 @@ class Synthesis(StageModel):
 class ClassifiedSynthesis(Synthesis):
     label_instruction: ClassVar[str] = (
         'Use study_types, finding_labels and inherited scope_checks only as interpretation context. '
+        'Within each node, same_scope_check_in_this_node is a JSON Pointer to an identical scope check '
+        'in that node. Apply the referenced check in place, without counting it as independent evidence. '
         'Compare study design, settings and evidence types for the same subject and endpoint before judging '
         'support or contradiction. Explain relevant differences or unknown comparability in support_reason '
         'and limitations. Retain original roles. Do not treat contrary findings as support when citing a child. '

@@ -244,8 +244,13 @@ class NimAgent2Adapter:
         if result['status']!='response_received' or result.get('finish_reason')!='stop':
             raise Agent2ModelError(result)
         model=hosted_model(schema) if self.role.output_mode==HOSTED_JSON_SCHEMA else schema
-        parsed=model.model_validate(parse_json_object(result['response_text']))
-        if model is not schema:parsed=parsed.decode()  # Wire reply -> stage model; raw_result keeps the wire text.
+        try:
+            parsed=model.model_validate(parse_json_object(result['response_text']))
+            if model is not schema:parsed=parsed.decode()
+        except ValueError as exc:
+            # Preserve JSON/Pydantic error types for callers. Configuration errors are not reply errors.
+            exc.invalid_stage_reply = True
+            raise
         save(directory/'parsed.json',parsed.model_dump(mode='json'))
         return parsed
 

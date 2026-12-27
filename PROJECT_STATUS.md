@@ -52,6 +52,12 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-28 Extraction recovery and hierarchical capacity (46, 50)
+
+[Agent 2](docs/AGENT2_COMPLETE_EVIDENCE.md#extraction-recovery-and-synthesis-pressure-2026-12-28-46-and-50) continues independent extraction after local reply failures, stops on service errors and withholds synthesis after failed extraction. Same-directory retries reuse verified exact batches for split records, including mixed-length batches. The pointer instruction changes classified prompt identity. Start a fresh directory for older classified runs. No automatic retry or extra source lookup.
+
+[Offline tests](tests/test_batch_recovery.py) cover both wire modes and a three-level classified synthesis. With 22 synthetic papers, the last request measured 8,218 estimated tokens with node-local references versus 9,274 with all 22 identical checks expanded (pinned tokenizer). The stress fixture uses a character counter to force splitting. A tighter 24-paper case still stopped on insufficient progress. No live model quality or capacity claim.
+
 ## 2026-12-27 Classification capacity and Q6 replay (45-7-11 and 12)
 
 Agent 2 classified runs use `claim_labels_v2` in a fresh directory. Multi-label output examples, finding citations and reasoning headroom affect packing. Default off. See [capacity assumptions](docs/AGENT2_COMPLETE_EVIDENCE.md#classification-capacity-2026-12-27-45-7-11-and-12).

@@ -52,7 +52,10 @@ class Agent2EvidenceWorkflow:
             row['status']='response_parsed'
             return response
         except Exception as exc:
-            row.update(status='failed',error=error_record(exc));self.halted=True
+            row.update(status='failed',error=error_record(exc))
+            truncated = (isinstance(exc, Agent2ModelError) and exc.result.get('status') == 'incomplete_response'
+                         and exc.result.get('finish_reason') == 'length')
+            self.halted = not (stage == 'extract' and (truncated or getattr(exc, 'invalid_stage_reply', False)))
             raise
         finally:
             save(self.run_dir/'model_calls.json',self.calls)
@@ -130,6 +133,14 @@ class Agent2EvidenceWorkflow:
                 {k:deepcopy(v) for k,v in use.items() if k not in ('citation','source_entities')} for use in claim['evidence']])
         if 'validated_claims' in node:view['validated_claims']={k:claim_view(v) for k,v in node['validated_claims'].items()}
         if 'retained' in node:
+            # In the prompt only, point repeated checks at their exact node-local originals.
+            checks = {}
+            if self.research_classification and any(loc['node_id'] != node['id'] for loc in node['retained']):
+                for key, claim in view['validated_claims'].items():
+                    token = key.replace('~','~0').replace('/','~1')
+                    for i, use in enumerate(claim['evidence']):
+                        for j, check in enumerate(use['scope_checks']):
+                            checks[digest(check)] = f'/validated_claims/{token}/evidence/{i}/scope_checks/{j}'
             view['retained']=[]
             for locator in node['retained']:
                 item=deepcopy(locator)
@@ -138,6 +149,10 @@ class Agent2EvidenceWorkflow:
                     item.update(statement=claim['statement'],subjects=claim['subjects'],limitations=claim['limitations'],
                         roles=sorted({e['role'] for e in claim['evidence']}),
                         scope_checks=[c for e in claim['evidence'] for c in e['scope_checks']])
+                    if checks:
+                        item['scope_checks'] = [
+                            {'same_scope_check_in_this_node': checks[key]} if (key := digest(c)) in checks else c
+                            for c in item['scope_checks']]
                     if claim.get('opposing_evidence'):
                         item.update(support_reason=claim['support_reason'],support_decision=claim['support_decision'],
                                     comparison_scopes=[e['comparison_scope'] for e in claim['evidence'] if e['role']=='contradict'])
@@ -321,6 +336,7 @@ class Agent2EvidenceWorkflow:
         for folder in ('cards','synthesis','model_calls'):(self.run_dir/folder).mkdir()
         save(self.run_dir/'material_context.json',self.context)
         cache=out/'completed_cards';cache.mkdir(exist_ok=True)
+        batch_cache = out/'completed_batches'
         plan=[];all_units={};cache_keys={};reused=[]
         for rid,material in alias_materials.items():
             card,texts=native_card(rid,material,references[rid], research_classification=self.research_classification)
@@ -369,7 +385,11 @@ class Agent2EvidenceWorkflow:
                             raise ValueError('Cached quote differs from original source positions')
                 self.cards[rid]=cached['card']
                 self.ledger[rid]['units']=deepcopy(cached['unit_states'])
-                self.next_field+=len(texts)
+                # Preserve the original packing across mixed short and split records.
+                if texts and batch_cache.exists():
+                    plan.extend(self._text_groups(rid,texts))
+                else:
+                    self.next_field+=len(texts)
                 self.ledger[rid]['extraction']='reused';reused.append(rid);continue
             self.cards[rid]=card
             if texts:
@@ -384,35 +404,76 @@ class Agent2EvidenceWorkflow:
                     self.ledger[rid].update(extraction='capacity_blocked',error=str(exc))
         # Complete source records are packed together when possible; long records retain segment ownership.
         try:
-            batches=self._pack(plan,lambda groups:self._text_payload([u for group in groups for u in group]),self.extraction_schema,'extract') if plan else []
+            batches=self._pack(plan,lambda groups:self._text_payload([u for group in groups for u in group]),self.extraction_schema,'extract') if all_units else []
         except CapacityError as exc:
             batches=[]
             for row in self.ledger.values():
                 if row['extraction']=='pending':row.update(extraction='capacity_blocked',error=str(exc))
         save(self.run_dir/'text_plan.json',list(all_units.values()));save(self.run_dir/'initial_ledger.json',self.ledger)
+        extraction_failed = False
+        reused_ids = set(reused)
         for batch in batches:
             units=[u for group in batch for u in group]
+            pending = [u for u in units if u['record_id'] not in reused_ids]
+            if not pending:
+                continue
             if self.halted:break
-            try:
-                parsed=self._call('extract',self._text_payload(units),self.extraction_schema)
-                findings=validate_extraction(parsed,units)
-                self.calls[-1]['absent']=list(parsed.absent)  # batch-scoped audit notes; never reach cards or synthesis
-                save(self.run_dir/'model_calls.json',self.calls)  # _call saved the row before absent -> resave, an interrupted run keeps it
-                for finding in findings:self.cards[finding['spans'][0]['record_id']]['findings'].append(finding)
-                extracted={key for f in parsed.findings for key in f.quotes}
-                for unit in units:
-                    key=unit['unit_id'];state=self.ledger[unit['record_id']]['units'][key]
-                    state.update(status='extracted' if key in extracted else 'reviewed_no_findings' if key in parsed.accounts else
-                                 'read_irrelevant' if key in parsed.irrelevant else 'unprocessed',
-                                 read_status='read' if key in parsed.accounts or key in parsed.irrelevant else 'not_completed',
-                                 reason=parsed.accounts.get(key) or parsed.irrelevant.get(key) or parsed.unprocessed.get(key))
-                    paths=self.cards[unit['record_id']].setdefault('extraction_artifacts',[])
-                    if self.calls[-1]['artifact'] not in paths:paths.append(self.calls[-1]['artifact'])
-            except Exception as exc:
-                self.halted=True
-                if self.calls and self.calls[-1]['status']=='response_parsed':
-                    self.calls[-1].update(status='validation_failed',error=error_record(exc))
-                for unit in units:self.ledger[unit['record_id']]['units'][unit['unit_id']].update(status='failed',read_status='failed',error=error_record(exc))
+            payload = self._text_payload(units)
+            key = digest([fingerprint, payload])
+            checkpoint = batch_cache/f'{key[:16]}.json'
+            if checkpoint.exists():
+                saved = json.loads(checkpoint.read_bytes())
+                if saved['key'] != key or saved['hash'] != digest([key, saved['artifact'], saved['response']]):
+                    raise ValueError('Extraction batch checkpoint mismatch')
+                parsed = self.extraction_schema.model_validate(saved['response'])
+                findings = validate_extraction(parsed, units)
+                artifact = saved['artifact']
+                self.calls.append(dict(stage='extract',number=len(self.calls)+1,status='reused',
+                                       input_hash=digest(payload),artifact=artifact,absent=list(parsed.absent)))
+            else:
+                if len(pending) != len(units):
+                    units = pending
+                    payload = self._text_payload(units)
+                    key = digest([fingerprint, payload])
+                    checkpoint = batch_cache/f'{key[:16]}.json'
+                before_call = len(self.calls)
+                try:
+                    parsed=self._call('extract',payload,self.extraction_schema)
+                    try:
+                        findings=validate_extraction(parsed,units)
+                    except ValueError as exc:
+                        self.calls[-1].update(status='validation_failed',error=error_record(exc))
+                        raise
+                except Exception as exc:
+                    extraction_failed = True
+                    if len(self.calls) == before_call or self.calls[-1]['status'] not in ('failed','validation_failed'):
+                        self.halted = True
+                    for unit in units:
+                        self.ledger[unit['record_id']]['units'][unit['unit_id']].update(
+                            status='failed',read_status='failed',error=error_record(exc))
+                    save(self.run_dir/'model_calls.json',self.calls)
+                    continue
+                artifact = self.calls[-1]['artifact']
+                self.calls[-1]['absent']=list(parsed.absent)
+                save(self.run_dir/'model_calls.json',self.calls)
+                if not parsed.unprocessed:
+                    batch_cache.mkdir(exist_ok=True)
+                    response = parsed.model_dump(mode='json', exclude_unset=True)
+                    save(checkpoint,dict(key=key,artifact=artifact,response=response,
+                                         hash=digest([key,artifact,response])))
+            for finding in findings:
+                owner = finding['spans'][0]['record_id']
+                if owner not in reused_ids:
+                    self.cards[owner]['findings'].append(finding)
+            extracted={key for f in parsed.findings for key in f.quotes}
+            for unit in pending:
+                key=unit['unit_id'];state=self.ledger[unit['record_id']]['units'][key]
+                state.update(status='extracted' if key in extracted else 'reviewed_no_findings' if key in parsed.accounts else
+                             'read_irrelevant' if key in parsed.irrelevant else 'unprocessed',
+                             read_status='read' if key in parsed.accounts or key in parsed.irrelevant else 'not_completed',
+                             reason=parsed.accounts.get(key) or parsed.irrelevant.get(key) or parsed.unprocessed.get(key))
+                paths=self.cards[unit['record_id']].setdefault('extraction_artifacts',[])
+                if artifact not in paths:paths.append(artifact)
         for rid,card in self.cards.items():
             row=self.ledger[rid]
             if row['extraction']=='pending':
@@ -453,7 +514,7 @@ class Agent2EvidenceWorkflow:
                     references[rid]=ref;save(self.run_dir/'cards'/f'{rid}.json',self.cards[rid])
         root=None;failure=None;pending_readbacks=[]
         try:
-            if self.halted:raise RuntimeError('Model interrupted/invalid; remaining planned work is not completed')
+            if self.halted or extraction_failed:raise RuntimeError('Model interrupted/invalid; remaining planned work is not completed')
             nodes=[]
             for card in self.cards.values():
                 rid=card['record_id']

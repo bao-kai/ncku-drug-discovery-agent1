@@ -1,5 +1,13 @@
 # Agent2：保存證據的分批抽取與綜合
 
+## Extraction recovery and synthesis pressure (2026-12-28, 46 and 50)
+
+A malformed extraction reply, schema mismatch, invalid coverage or quotation, or a generation ending with `length` fails that batch. Later independent extraction batches still run. Service, authentication, transport and unexpected failures stop further calls. Any failed extraction leaves the report incomplete and prevents synthesis and feedback for that run. No automatic retry is added. A systematic reply-format fault can therefore cost one call per planned batch.
+
+Run again with the same inputs and output directory. Completed cards retain priority. For records spanning batches, `completed_batches/` stores validated replies without unprocessed units. Reuse requires the same manifest identity and exact ordered payload. Recheck the checkpoint digest, response schema, dispositions and quotations against the current text. Cards retain links to original call artifacts. Rebuild the original batch boundaries including completed cards, then skip fully reused groups. Replays appear as `reused` in the call ledger with their original artifact and absence notes and do not count as new invocations.
+
+The classified synthesis instruction changed, so use a fresh classified output directory for pre-46/50 runs. Unclassified identities are unchanged. In classified synthesis prompts only, a retained scope check identical to a current claim check may use `same_scope_check_in_this_node`, a JSON Pointer relative to that model node. Full checks remain in the saved graph and review output. Capacity planning and sending use the same representation. Non-shrinking hierarchies still stop explicitly.
+
 ## Classification capacity (2026-12-27, 45-7-11 and 12)
 
 With classification enabled, extraction planning models two labels per axis per finding. Synthesis planning includes every finding link alongside the first citation choice per leaf and keeps child claim links at higher levels. These examples neither limit the reply nor require labels. All planning and call checks use the same stage schema.

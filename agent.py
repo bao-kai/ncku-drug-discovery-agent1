@@ -442,6 +442,8 @@ def parse_args() -> argparse.Namespace:
     agent2 = subparsers.add_parser(
         "agent2", help="Agent 2 complete-evidence workflow on a saved run's summary.json (hosted NIM)"
     )
+    agent2.add_argument("--research-classification", action="store_true",
+                        help="Save experimental native study types on Agent 2 cards (use a separate output directory)")
     agent2.add_argument("--summary", required=True, help="summary.json of a saved Agent 1 run")
     agent2.add_argument("--output-dir", required=True, help="New directory, or one of the same material/scope/model identity (reuses completed cards); each run adds run_NNN/")
     agent2.add_argument("--output-mode", choices=(HOSTED_JSON_SCHEMA, ORDINARY_JSON), default=agent2_mode,
@@ -734,7 +736,7 @@ def main() -> None:
             raise ValueError('Set NVIDIA_API_KEY in the project .env')
         with nim_client(('agent2',), key) as client:
             adapter = NimAgent2Adapter(client, output_mode=args.output_mode)
-            workflow = Agent2EvidenceWorkflow(adapter)
+            workflow = Agent2EvidenceWorkflow(adapter, research_classification=args.research_classification)
             output_dir, report = run_grouped(args, lambda out: workflow.run_saved(args.summary, out))
         console.print(f"{report['status']}; {output_dir}; {Path(report['artifacts']) / 'report.json'}",
                       markup=False, highlight=False)  # paths may hold [..]: never Rich markup

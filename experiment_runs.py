@@ -28,6 +28,8 @@ def run_grouped(args, invoke):
     else:
         models['agent2']['output_mode'] = args.output_mode
         inputs = {'summary': str(Path(args.summary).resolve())}
+        if getattr(args, 'research_classification', False):
+            inputs['research_classification'] = True
     entry = dict(group=group, command=args.command, inputs=inputs, models=models, status='running')
     save(record, entry)
     try:

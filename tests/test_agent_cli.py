@@ -86,7 +86,8 @@ class _Workflow:
     """Stands in for Agent2EvidenceWorkflow: records the adapter and run_saved arguments, no model call."""
     seen = {}
 
-    def __init__(self, adapter):
+    def __init__(self, adapter, *, research_classification=False):
+        _Workflow.seen['research_classification'] = research_classification
         _Workflow.seen['adapter'] = adapter
 
     def run_saved(self, summary_path, output_dir):
@@ -114,9 +115,15 @@ def _run_agent2(monkeypatch, tmp_path, *extra, status='completed_selected_scope'
 def test_agent2_runs_complete_evidence_workflow_with_role_default_mode(monkeypatch, tmp_path, capsys):
     summary, out = _run_agent2(monkeypatch, tmp_path)
     assert (_Workflow.seen['summary'], _Workflow.seen['output_dir']) == (str(summary), str(out))
+    assert _Workflow.seen['research_classification'] is False
     assert _Workflow.seen['adapter'].role.output_mode == 'hosted_json_schema'
     printed = capsys.readouterr().out.replace('\n', '')  # rich wraps long paths at the console width
     assert 'completed_selected_scope' in printed and 'report.json' in printed
+
+
+def test_agent2_native_classification_is_opt_in(monkeypatch, tmp_path):
+    _run_agent2(monkeypatch, tmp_path, '--research-classification')
+    assert _Workflow.seen['research_classification'] is True
 
 
 def test_agent2_prints_bracketed_paths_verbatim(monkeypatch, tmp_path, capsys):

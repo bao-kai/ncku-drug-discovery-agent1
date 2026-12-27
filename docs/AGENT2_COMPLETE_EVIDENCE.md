@@ -1,5 +1,16 @@
 # Agent2：保存證據的分批抽取與綜合
 
+## Native study classification (2026-12-27)
+
+Enable with `python agent.py agent2 --summary RUN/summary.json --output-dir NEW_DIR --research-classification` or `Agent2EvidenceWorkflow(adapter, research_classification=True)`. Omit the flag to use the original workflow. Use separate output directories. Only enabled runs include `research_classification: native_study_types_v1` in the analysis manifest and input hash. Switching modes cannot reuse the other cache. The normal Agent 2 command can still call hosted models and feedback sources. Identical requests do not guarantee identical model answers.
+
+Enabled `cards/R*.json` files and their completed-card cache copies add `study_classification`. Derived P and C cards, reports and review packets omit it. Its `study_types` are ordered and unique. Each `native_values` entry has the original value and a JSON pointer relative to the selected material (`view.materials[snapshot_id]`). An `undetermined` record carries an `undetermined_reason`. The card remains available for normal analysis.
+
+- Europe PMC uses `pubTypeList.pubType`. Explicit review, systematic review and meta-analysis types can coexist. They suppress the generic `research-article` inference. Explicit clinical trial publication types (Clinical Trial, phases I through IV, Randomized Controlled Trial and Controlled Clinical Trial) identify original research, even alongside secondary labels. Network Meta-Analysis maps to meta-analysis. Editorial, comment, letter, news, published erratum, retraction notice and clinical trial protocol tags suppress generic research-article. Generic Journal Article, other or preprint alone leave the type undetermined. A non-list publication type is retained without classification.
+- A ClinicalTrials.gov protocol with an NCT identifier is a trial registration. Study design fields remain unchanged. Registration alone establishes no results.
+- Open Targets and ChEMBL records are database records. The source discriminator is preserved. Unrecognized records stay undetermined.
+- Finding vocabulary only: `mutation` (variant observations), `rna` (RNA measurements), `protein` (protein measurements), `functional` (functional observations) and `clinical` (clinical observations). Settings distinguish `human`, `animal_in_vivo`, `ex_vivo`, `in_vitro` and `in_silico`. A registration alone cannot establish a clinical finding. This stage generates no finding labels. Native classification stays outside model requests, evidence weighting and support decisions.
+
 ## Unresolved Plan lookups (2026-12-27)
 
 For full-run analysis, Agent 2 reconstructs `plan_lookup_gaps` from failed Plan-origin follow-up calls in the effective execution. It ignores editable summary claims. When present these gaps appear in `material_context.json` and synthesis `python_availability` as coverage limitations. They do not create scientific evidence or trigger retrieval. Scoped views omit these run-wide gaps. Agent 2 feedback proposals keep their separate outcomes.

@@ -53,7 +53,8 @@ def test_agent2_groups_and_repeats_do_not_share_cache(monkeypatch, tmp_path):
     monkeypatch.setattr(agent2_nim, 'NimAgent2Adapter', lambda *a, **kw: object())
     monkeypatch.setattr(agent2_workflow.Agent2EvidenceWorkflow, 'run_saved', analyze)
     for group in ('G1', 'G2', 'G1'):
-        run(monkeypatch, tmp_path, group, 'agent2', '--summary', 'summary.json', '--output-mode', 'ordinary_json')
+        flags = ['--research-classification'] if group == 'G2' else []
+        run(monkeypatch, tmp_path, group, 'agent2', '--summary', 'summary.json', '--output-mode', 'ordinary_json', *flags)
     records = list(tmp_path.glob('*/*/experiment.json'))
     assert len(records) == 3
     for record in records:
@@ -61,6 +62,10 @@ def test_agent2_groups_and_repeats_do_not_share_cache(monkeypatch, tmp_path):
         assert data['group'] == record.parent.parent.name
         assert data['models']['agent2']['output_mode'] == 'ordinary_json'
         assert data['inputs']['summary'] == str(Path('summary.json').resolve())
+        if data['group'] == 'G2':
+            assert data['inputs']['research_classification'] is True
+        else:
+            assert 'research_classification' not in data['inputs']
         assert (record.parent/data['result']).is_file()
 
 

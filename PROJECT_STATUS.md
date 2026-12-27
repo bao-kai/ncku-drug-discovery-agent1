@@ -52,6 +52,10 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-27 Opt-in Agent 2 native study classification (45-7-01 through 03)
+
+`agent2 --research-classification` adds source-backed study types to local record cards. Default off. Extraction and synthesis requests stay unchanged. The enabled contract has a separate input hash for resume and review. See [classification fields and switch](docs/AGENT2_COMPLETE_EVIDENCE.md#native-study-classification-2026-12-27). Finding labels are vocabulary only at this stage.
+
 ## 2026-12-27 Plan lookup provenance and synthesis isolation (45-12, 45-15)
 
 [Unresolved lookups](docs/AUTOMATIC_FOLLOWUP.md#python-delivery-2026-12-27) retain the originating base step IDs and any direct question locator. [Offline delivery tests](tests/test_python_delivery.py) inspect the actual mock synthesis payload for errors, missing records and unavailable material. Gaps remain availability metadata, outside evidence nodes. Retrieval and retry limits are unchanged.

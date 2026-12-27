@@ -4,6 +4,7 @@ from copy import deepcopy
 from typing import Annotated,ClassVar,Literal
 from pydantic import BaseModel,ConfigDict,Field,StrictInt,field_validator
 from agent2_nim import digest
+from research_classification import EVIDENCE_TYPES
 
 
 class StageModel(BaseModel):
@@ -191,7 +192,73 @@ def fact_items(card):
         context_fact=fact['context_fact'])) for fid,fact in card['facts'].items()]
 
 
-def native_card(record_id,material,reference):
+NATIVE_STUDY_CONTRACT = 'native_study_types_v1'
+NATIVE_STUDY_TYPES = ('original_research', 'review', 'systematic_review', 'meta_analysis',
+               'trial_registration', 'database_record', 'undetermined')
+RESEARCH_SETTINGS = ('human', 'animal_in_vivo', 'ex_vivo', 'in_vitro', 'in_silico')
+_PUBLICATION_TYPES = {
+    'review': 'review', 'review-article': 'review', 'systematic review': 'systematic_review',
+    'systematic-review': 'systematic_review', 'meta-analysis': 'meta_analysis', 'clinical trial': 'original_research',
+    'network meta-analysis': 'meta_analysis',
+    'randomized controlled trial': 'original_research', 'controlled clinical trial': 'original_research',
+}
+
+
+_NON_ORIGINAL_TAGS = {
+    'editorial', 'comment', 'letter', 'news', 'published erratum', 'retraction notice',
+    'retraction of publication', 'clinical trial protocol',
+}
+
+
+def native_study_types(material):
+    """Classify the record only. Pointers are relative to the selected material, not the model input."""
+    raw, source = material['raw_record'], material['source']
+    values = []
+    types = set()
+    reason = 'unrecognized_record'
+    if source == 'europe_pmc':
+        container = raw.get('pubTypeList')
+        tags = container.get('pubType') if isinstance(container, dict) else None
+        reason = 'missing_publication_type'
+        if tags is not None and not isinstance(tags, list):
+            values.append(dict(pointer='/raw_record/pubTypeList/pubType', value=deepcopy(tags)))
+            reason = 'invalid_publication_type_shape'
+        generic_research = False
+        suppress_generic = False
+        for i, value in enumerate(tags if isinstance(tags, list) else []):
+            values.append(dict(pointer=f'/raw_record/pubTypeList/pubType/{i}', value=deepcopy(value)))
+            if not isinstance(value, str) or not value.strip():
+                continue
+            reason = 'insufficient_publication_type'
+            tag = value.strip().casefold()
+            if tag == 'research-article':
+                generic_research = True
+            elif tag in _NON_ORIGINAL_TAGS:
+                suppress_generic = True
+            elif tag in _PUBLICATION_TYPES:
+                types.add(_PUBLICATION_TYPES[tag])
+            elif re.fullmatch(r'clinical trial, phase (i|ii|iii|iv)', tag):
+                types.add('original_research')
+        if generic_research and suppress_generic:
+            reason = 'conflicting_publication_types'
+        elif generic_research and not types.intersection({'review', 'systematic_review', 'meta_analysis'}):
+            types.add('original_research')
+    elif source == 'clinicaltrials_gov':
+        protocol = raw.get('protocolSection')
+        identification = protocol.get('identificationModule') if isinstance(protocol, dict) else None
+        nct = identification.get('nctId') if isinstance(identification, dict) else None
+        if isinstance(nct, str) and nct.strip():
+            types.add('trial_registration')
+            values.append(dict(pointer='/raw_record/protocolSection/identificationModule/nctId', value=nct))
+        reason = 'missing_trial_identifier'
+    elif source in ('open_targets', 'chembl'):
+        types.add('database_record')
+        values.append(dict(pointer='/source', value=source))
+    return dict(study_types=[t for t in NATIVE_STUDY_TYPES if t in types] or ['undetermined'],
+                native_values=values, undetermined_reason=None if types else reason)
+
+
+def native_card(record_id,material,reference, *, research_classification=False):
     raw=material['raw_record']
     if 'score' in raw and 'target' in raw:kind='disease_target_association'
     elif 'tractability' in raw:kind='native_tractability'
@@ -238,6 +305,8 @@ def native_card(record_id,material,reference):
     card=dict(record_id=record_id,kind=kind,source=material['source'],anchors=anchors,
               native_entries=entries,facts=fact_index(entries),reference=deepcopy(reference),findings=[],unclassified_text_fields=unclassified,
               text_status='not_required' if not texts else 'pending')
+    if research_classification:
+        card['study_classification'] = native_study_types(material)
     return card,texts
 
 

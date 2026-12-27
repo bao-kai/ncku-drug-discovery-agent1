@@ -4,7 +4,7 @@ from pathlib import Path
 import json
 
 from agent2_nim import NimAgent2Adapter,CapacityError,Agent2ModelError,digest,save
-from agent2_evidence import (Extraction,Synthesis,native_card,source_links,validate_extraction,exact_findings,fact_index,fact_items)
+from agent2_evidence import (NATIVE_STUDY_CONTRACT,Extraction,Synthesis,native_card,source_links,validate_extraction,exact_findings,fact_index,fact_items)
 from evidence_models import resolve_json_pointer
 from run_records import error_record
 from schemas import Agent2RequestDraft,EvidenceRequest
@@ -15,7 +15,8 @@ from agent2_material import analysis_context
 
 class Agent2EvidenceWorkflow:
     """One model, staged local processing. No source tools, voting, repair or free recursion."""
-    def __init__(self,adapter=None):
+    def __init__(self,adapter=None, *, research_classification=False):
+        self.research_classification = research_classification
         self.adapter=adapter or NimAgent2Adapter()
 
     def run_saved(self,summary_path,output_dir,**scope):
@@ -286,6 +287,8 @@ class Agent2EvidenceWorkflow:
         self.extraction_keys={}
         if previous and previous[0]!=self.extraction_context:
             previous=None
+        if self.research_classification:
+            identity['research_classification'] = NATIVE_STUDY_CONTRACT
         fingerprint=digest(identity)
         source_files={k:self.view['material_delivery'].get(k) for k in ('preparation_file','execution_file')}
         source_files.update(summary_file=str(reader.summary_path),organization_file=reader.organization_path)
@@ -307,7 +310,8 @@ class Agent2EvidenceWorkflow:
         cache=out/'completed_cards';cache.mkdir(exist_ok=True)
         plan=[];all_units={};cache_keys={};reused=[]
         for rid,material in alias_materials.items():
-            card,texts=native_card(rid,material,references[rid]);key=digest([fingerprint,rid,card,texts]);cache_keys[rid]=key
+            card,texts=native_card(rid,material,references[rid], research_classification=self.research_classification)
+            key=digest([fingerprint,rid,card,texts]);cache_keys[rid]=key
             self.ledger[rid]=dict(snapshot_id=self.record_map[rid],native_card='ready',extraction='pending' if texts else 'not_required',
                                   synthesis='pending',citation_status='not_cited',units={},unclassified_fields=card['unclassified_text_fields'],source_status=material.get('group_scopes',{}))
             cache_path=cache/f'{key[:16]}.json'
@@ -333,6 +337,8 @@ class Agent2EvidenceWorkflow:
                 if cached.get('unit_states_hash')!=digest(cached['unit_states']):raise ValueError('Cached extraction dispositions differ from their stored version')
                 if any(cached['card'][k]!=card[k] for k in ('record_id','kind','source','anchors','native_entries','facts','reference','unclassified_text_fields')):
                     raise ValueError('Cached native card differs from original source')
+                if cached['card'].get('study_classification') != card.get('study_classification'):
+                    raise ValueError('Cached study classification differs from native fields')
                 for f in cached['card']['findings']:
                     for span in f['spans']:
                         original=resolve_json_pointer(material['raw_record'],span['field_path'])

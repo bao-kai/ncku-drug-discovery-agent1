@@ -52,6 +52,10 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-27 Plan lookup provenance and synthesis isolation (45-12, 45-15)
+
+[Unresolved lookups](docs/AUTOMATIC_FOLLOWUP.md#python-delivery-2026-12-27) retain the originating base step IDs and any direct question locator. [Offline delivery tests](tests/test_python_delivery.py) inspect the actual mock synthesis payload for errors, missing records and unavailable material. Gaps remain availability metadata, outside evidence nodes. Retrieval and retry limits are unchanged.
+
 ## 2026-12-27 Appendix eligibility and unresolved Plan lookups (45-9, 45-10)
 
 `execute-plan --run` now uses base execution success for the requested Organizer or explicit comparison, as `run_query` does. An incomplete follow-up still yields a nonzero command exit. [Plan lookup gaps](docs/AUTOMATIC_FOLLOWUP.md#python-delivery-2026-12-27) are recorded even without a collection contract. Full Agent 2 synthesis uses execution-derived availability metadata. No extra retrieval or change to the evidence inventory.

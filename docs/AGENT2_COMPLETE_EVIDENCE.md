@@ -4,6 +4,8 @@
 
 For full-run analysis, Agent 2 reconstructs `plan_lookup_gaps` from failed Plan-origin follow-up calls in the effective execution. It ignores editable summary claims. When present these gaps appear in `material_context.json` and synthesis `python_availability` as coverage limitations. They do not create scientific evidence or trigger retrieval. Scoped views omit these run-wide gaps. Agent 2 feedback proposals keep their separate outcomes.
 
+Each gap in `python_availability.plan_lookup_gaps` carries [origin step IDs and the question flag](AUTOMATIC_FOLLOWUP.md#python-delivery-2026-12-27). The listed steps show where the identifier appeared. They do not establish which requirement triggered retrieval. Agent 2 reconstructs them from saved call locators even if the summary predates these fields. The resulting context changes the input hash for affected analyses. Use a new output directory for those runs.
+
 ## Incremental feedback analysis (2026-12-26)
 
 Only the immediately preceding pass in the same feedback run supplies in-memory findings. The run, model contract and extraction request context must match, excluding aggregate workflow status. Each record must match on ID, starting field number, source reference (except preparation and execution file paths), raw material and group scope. Incomplete extractions are retried. The normal on-disk cache still requires its own snapshot key.

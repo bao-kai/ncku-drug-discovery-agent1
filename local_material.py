@@ -288,12 +288,19 @@ def plan_status(execution,preparation):
 def plan_lookup_gaps(execution):
     """One unresolved outcome per dispatched Plan lookup, even without a collection contract."""
     gaps = []
+    base_steps = {c['call_id']: c['step_id'] for c in execution['calls'] if not c.get('followup_round')}
     for call in execution['calls']:
         if not call.get('followup_round') or call.get('status') not in {'error', 'not_found', 'unavailable'}:
             continue
         if not any(flag.get('flag_source') == 'planned_material_gaps' for flag in call.get('origin_flags', [])):
             continue
+        # A deduplicated lookup may originate in several steps and the question at once.
+        origins = call.get('origin_locators') or []
+        steps = dict.fromkeys(base_steps[o['call_id']] for o in origins if o.get('call_id') in base_steps)
+        question = any(o.get('reference_scope') == 'manifest' and o.get('json_pointer') == '/original_question'
+                       for o in origins)
         gaps.append(dict(step_id=call['step_id'], source=call['source'], reason='followup_lookup',
+                         origin_step_ids=list(steps), from_original_question=question,
                          state='unresolved_lookup', followup_route=call['tool'], status=call['status'],
                          call_id=call['call_id'], arguments=deepcopy(call['arguments'])))
     return gaps

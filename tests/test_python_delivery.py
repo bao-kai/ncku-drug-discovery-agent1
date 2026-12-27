@@ -12,6 +12,7 @@ import evidence_organizer
 import execution_organization as bridge
 from agent2_material import Agent2MaterialReader, analysis_context
 from test_agent2_complete_evidence import NIM, runner
+from local_material import plan_lookup_gaps
 from run_layout import RunDirectory
 from test_agent1_workflow import HardStop, runtime_run, sealed_manifest
 from test_automatic_followup import publication, trial_execution
@@ -89,14 +90,36 @@ def test_plan_followup_after_base_commit(monkeypatch, tmp_path, outcome):
     assert gap['status'] == ('error' if outcome == 'timeout' else outcome)
     assert gap['arguments'] == {'pmid': '456'}
     assert gap['call_id'] == reader.execution['calls'][-1]['call_id']
+    assert gap['origin_step_ids'] == ['trials']
+    assert gap['from_original_question'] is True
     assert context['plan_lookup_gaps'] == gaps
     scoped = reader.select(source='clinicaltrials_gov')
     assert 'plan_lookup_gaps' not in analysis_context(reader, scoped)
     if outcome == 'timeout':
         assert manifest.status == 'incomplete'
-        client = NIM()
-        runner(client).run_saved(path/'summary.json', tmp_path/'analysis')
-        assert 'unresolved_lookup' in json.dumps(client.requests)
+    client = NIM()
+    runner(client).run_saved(path/'summary.json', tmp_path/'analysis')
+    payloads = [json.loads(request['messages'][1]['content']) for request in client.requests]
+    assert any('nodes' in data for data in payloads)
+    for data in payloads:
+        if 'nodes' in data:
+            assert data['python_availability'].pop('plan_lookup_gaps') == gaps
+        remaining = json.dumps(data)
+        for marker in ('plan_lookup_gaps', 'unresolved_lookup', gap['call_id'], 'from_original_question'):
+            assert marker not in remaining
+
+
+def test_lookup_gap_keeps_distinct_base_steps_only():
+    lookup = dict(call_id='lookup', step_id='followup_1', followup_round=1, status='error',
+                  source='europe_pmc', tool='get_publication_by_pmid', arguments={'pmid': '456'},
+                  origin_flags=[dict(flag_source='planned_material_gaps')],
+                  origin_locators=[dict(call_id=k) for k in ('a', 'b', 'c', 'missing', 'lookup')])
+    calls = [dict(call_id='a', step_id='first'), dict(call_id='b', step_id='first'),
+             dict(call_id='c', step_id='second'), lookup]
+    gap, = plan_lookup_gaps(dict(calls=calls))
+    assert gap['step_id'] == 'followup_1'
+    assert gap['origin_step_ids'] == ['first', 'second']
+    assert gap['from_original_question'] is False
 
 
 @pytest.mark.parametrize('comparison', [False, True])
@@ -123,6 +146,8 @@ def test_failed_followup_still_runs_requested_appendix(monkeypatch, tmp_path, so
     manifest = sealed_manifest(path)
     assert manifest.status == 'incomplete' and manifest.stages.execution.status == 'completed'
     assert manifest.delivery.followup['network_calls'] == 1
+    gap, = [g for g in manifest.delivery.followup['plan_gaps'] if g['state'] == 'unresolved_lookup']
+    assert gap['origin_step_ids'] == [] and gap['from_original_question'] is True
     assert len(Agent2MaterialReader(path/'summary.json').records) == 2
 
 

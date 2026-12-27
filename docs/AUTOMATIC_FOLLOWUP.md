@@ -6,6 +6,8 @@ Agent 1 commits the original verified pair before issuing Plan lookups. Python u
 
 For each dispatched Plan lookup returning `error`, `not_found` or `unavailable`, `delivery.followup.plan_gaps` includes one `unresolved_lookup` outcome. The call ID links to the execution for details. A field-level `lookup_dispatched` row describes routing only. The separate outcome retains the source, tool, identifier arguments and status even when the original run lacks a collection contract. A failed lookup cannot establish absence of evidence.
 
+For each unresolved lookup, `step_id` still identifies the follow-up itself. `origin_step_ids` lists distinct base steps whose returned data contained the identifier, in first locator order. A step may merely cite the identifier. Its presence here does not establish that its Plan requirements triggered the lookup. `from_original_question` is true only for an explicit manifest locator at `/original_question`. Both can apply to a single deduplicated lookup. Unresolved links contribute no step ID. An empty list alone does not imply a question origin.
+
 When the base execution completed, `execute-plan --run` still runs a requested `--organize` or explicit comparison after a failed lookup. An incomplete run still exits nonzero. A failed base execution remains ineligible.
 
 ## Agent 2 proposal handoff (2026-12-26)

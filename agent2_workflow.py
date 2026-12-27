@@ -4,7 +4,9 @@ from pathlib import Path
 import json
 
 from agent2_nim import NimAgent2Adapter,CapacityError,Agent2ModelError,digest,save
-from agent2_evidence import (CLASSIFICATION_CONTRACT,LABEL_VOCABULARIES,ClassifiedExtraction,Extraction,Synthesis,native_card,source_links,validate_extraction,exact_findings,fact_index,fact_items)
+from agent2_evidence import (CLASSIFICATION_CONTRACT, LABEL_VOCABULARIES, ClassifiedExtraction,
+    ClassifiedSynthesis, Extraction, Synthesis, compact_labels, native_card, source_links,
+    validate_extraction, exact_findings, fact_index, fact_items)
 from evidence_models import resolve_json_pointer
 from run_records import error_record
 from schemas import Agent2RequestDraft,EvidenceRequest
@@ -18,6 +20,7 @@ class Agent2EvidenceWorkflow:
     def __init__(self,adapter=None, *, research_classification=False):
         self.research_classification = research_classification
         self.extraction_schema = ClassifiedExtraction if research_classification else Extraction
+        self.synthesis_schema = ClassifiedSynthesis if research_classification else Synthesis
         self.adapter=adapter or NimAgent2Adapter()
 
     def run_saved(self,summary_path,output_dir,**scope):
@@ -147,17 +150,22 @@ class Agent2EvidenceWorkflow:
             text_dispositions=card.get('text_dispositions',{}),
             unclassified_text_fields=card.get('unclassified_text_fields',[]),
             record_ids=[rid],extraction_status=card['text_status'],part_scope='Same original record; parts are not independent studies')
-        # Finding classifications remain local until claim-level propagation is implemented.
-        parts=fact_items(card)+[dict(text_finding={k:v for k,v in x.items() if k!='classification'},finding_index=i)
-                               for i,x in enumerate(card['findings'])]
+        if 'study_classification' in card:
+            base['study_types'] = card['study_classification']['study_types']
+        parts = fact_items(card)
+        for index, finding in enumerate(card['findings']):
+            item = dict(text_finding={k:v for k,v in finding.items() if k!='classification'}, finding_index=index)
+            if self.research_classification:
+                item['finding_labels'] = compact_labels(finding)
+            parts.append(item)
         facts={p['native_fact']['id']:p['native_fact'] for p in parts if 'native_fact' in p}
         def positioned(group,name):
             present={p['native_fact']['id'] for p in group if 'native_fact' in p}
             needed={p['native_fact']['context_fact'] for p in group if 'native_fact' in p}-present-{None}
             return dict(id=name,**base,items=group,fact_context=[facts[k] for k in sorted(needed)])
         whole=positioned(parts,rid)
-        if self.adapter.fits('synthesize',self._node_payload([whole]),Synthesis):return [whole]
-        groups=self._pack(parts,lambda g:self._node_payload([positioned(g,rid+':part')]),Synthesis,'synthesize')
+        if self.adapter.fits('synthesize',self._node_payload([whole]),self.synthesis_schema):return [whole]
+        groups=self._pack(parts,lambda g:self._node_payload([positioned(g,rid+':part')]),self.synthesis_schema,'synthesize')
         return [positioned(g,rid+':'+str(i+1)) for i,g in enumerate(groups)]
 
     def _validate_synthesis(self,response,nodes):
@@ -179,16 +187,16 @@ class Agent2EvidenceWorkflow:
         return normalized
 
     def _cost(self,groups):
-        return sum(self.adapter.capacity(self.adapter.request('synthesize',self._node_payload(g),Synthesis))['input_estimate'] for g in groups)
+        return sum(self.adapter.capacity(self.adapter.request('synthesize',self._node_payload(g),self.synthesis_schema))['input_estimate'] for g in groups)
 
     def _synthesize(self,nodes,label):
         level=0
         while nodes:
             for node in nodes:self.graph.setdefault(node['id'],deepcopy(node))
-            groups=self._pack(nodes,self._node_payload,Synthesis,'synthesize')
+            groups=self._pack(nodes,self._node_payload,self.synthesis_schema,'synthesize')
             old_cost=self._cost(groups);new=[]
             for index,group in enumerate(groups):
-                result=self._call('synthesize',self._node_payload(group),Synthesis)
+                result=self._call('synthesize',self._node_payload(group),self.synthesis_schema)
                 try:validated=self._validate_synthesis(result,group)
                 except ValueError as exc:
                     self.calls[-1].update(status='validation_failed',error=error_record(exc))
@@ -211,7 +219,7 @@ class Agent2EvidenceWorkflow:
                 self.readbacks.extend(result.readbacks.values())
                 save(self.run_dir/'synthesis'/f'{nid}.json',node)
             if len(groups)==1:return new[0]
-            next_groups=self._pack(new,self._node_payload,Synthesis,'synthesize')
+            next_groups=self._pack(new,self._node_payload,self.synthesis_schema,'synthesize')
             next_cost=self._cost(next_groups)
             self.level_costs.append(dict(level=level,input_nodes=len(nodes),output_nodes=len(new),
                 current_full_request_estimate=old_cost,next_full_request_estimate=next_cost))
@@ -239,7 +247,9 @@ class Agent2EvidenceWorkflow:
                         end=(lo+hi)//2
                         node=dict(id='readback_'+str(len(nodes)),record_ids=[r.record_id],field_path=r.field_path,
                             start=start,end=end,text=text[start:end],meaning='Original range/overlap, not an independent study')
-                        if self.adapter.fits('synthesize',self._node_payload([node]),Synthesis):best=end;lo=end+1
+                        if self.research_classification:
+                            node['study_types'] = self.cards[r.record_id]['study_classification']['study_types']
+                        if self.adapter.fits('synthesize',self._node_payload([node]),self.synthesis_schema):best=end;lo=end+1
                         else:hi=end-1
                     if best is None:raise CapacityError('One original character with scope cannot fit readback comparison')
                     node.update(end=best,text=text[start:best]);part_ids.append(node['id']);nodes.append(node)
@@ -280,7 +290,7 @@ class Agent2EvidenceWorkflow:
         identity=dict(source_run_id=reader.run_id,question=self.view['original_question'],scope=self.view['scope'],
             material_view=digest(dict(view=self.view,context=self.context)),model_contract=self.adapter.contract,
             extraction_contract=digest(self.adapter.request('extract',self._payload(),self.extraction_schema)),
-            synthesis_contract=digest(self.adapter.request('synthesize',self._payload(),Synthesis)))
+            synthesis_contract=digest(self.adapter.request('synthesize',self._payload(),self.synthesis_schema)))
         # Coverage counts and file paths change on append. They are not extraction inputs
         # about an individual record. Rebuild all coverage and synthesis from the new view.
         context=self._payload()
@@ -345,6 +355,7 @@ class Agent2EvidenceWorkflow:
                 for f in cached['card']['findings']:
                     spans = list(f['spans'])
                     if self.research_classification:
+                        compact_labels(f)
                         for field, vocabulary in LABEL_VOCABULARIES.items():
                             for label, support in f['classification'][field].items():
                                 if label not in vocabulary or not support:
@@ -352,7 +363,9 @@ class Agent2EvidenceWorkflow:
                                 spans.extend(support)
                     for span in spans:
                         original=resolve_json_pointer(material['raw_record'],span['field_path'])
-                        if span['record_id']!=rid or original[span['start']:span['end']]!=span['quote']:
+                        if (span['record_id'] != rid or not isinstance(original, str)
+                                or not 0 <= span['start'] < span['end'] <= len(original)
+                                or original[span['start']:span['end']] != span['quote']):
                             raise ValueError('Cached quote differs from original source positions')
                 self.cards[rid]=cached['card']
                 self.ledger[rid]['units']=deepcopy(cached['unit_states'])

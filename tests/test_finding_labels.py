@@ -89,11 +89,12 @@ def test_bad_labels_do_not_halt_later_batches_or_enter_synthesis(mode, tmp_path)
     parsed = list(Path(report['artifacts']).glob('model_calls/*_extract/parsed.json'))
     assert len(parsed) >= 2
     assert any('evidence_types' in f.read_text() for f in parsed)
-    assert 'classification' not in json.dumps(report['graph'])
+    assert 'finding_labels' in json.dumps(report['graph'])
     for request in client.requests:
         data = json.loads(request['messages'][1]['content'])
         if 'nodes' in data:
-            assert 'classification' not in json.dumps(data)
+            assert 'rejected' not in json.dumps(data)
+            assert 'Compare study design' in request['messages'][0]['content']
     for card in flow.cards.values():
         if card['record_id'].startswith('R'):
             finding, = card['findings']

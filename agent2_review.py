@@ -4,7 +4,9 @@ from pathlib import Path
 
 from agent2_material import Agent2MaterialReader
 from agent2_nim import digest
-from agent2_scope import citation_links
+from agent2_scope import citation_links, scope_catalog, validate_claims
+from agent2_evidence import (CLASSIFICATION_CONTRACT, LABEL_VOCABULARIES, Synthesis,
+                             compact_labels, native_study_types)
 from agent2_material import analysis_context
 from evidence_models import resolve_json_pointer
 
@@ -22,7 +24,53 @@ def checked_view(summary, report_path, report):
     if (not reader.preparation or reader.run_id != report.source_run_id or reader.question != report.original_question
             or digest(identity) != report.input_hash or manifest['input_hash'] != report.input_hash):
         raise ValueError('Agent 2 report does not match this saved run')
+    if manifest.get('research_classification') == CLASSIFICATION_CONTRACT:
+        _check_classifications(report, view, Path(report_path).parent)
     return reader, view
+
+
+def _check_classifications(report, view, directory):
+    # Rebuild from the exact record card, then replay the saved link choices without model calls.
+    materials = {f'R{i:06d}': m for i, m in enumerate(view['materials'].values(), 1)}
+    catalog, subjects = scope_catalog(materials, view['context'].get('identities', []))
+    cards = {}
+    for node in report.graph.values():
+        if 'validated_claims' in node:
+            children = [report.graph[k] for k in node['dependencies']]
+            result = validate_claims(Synthesis.model_validate(node['result']), children, catalog, subjects)
+            if result['claims'] != node['validated_claims']:
+                raise ValueError('Claim classification or citation mismatch')
+            continue
+        rid, = node['record_ids']
+        if rid not in materials:
+            continue
+        material = materials[rid]
+        native = native_study_types(material)
+        if node.get('study_types') != native['study_types']:
+            raise ValueError('Study type differs from source')
+        for item in node.get('items', []):
+            if 'text_finding' not in item:
+                continue
+            if rid not in cards:
+                cards[rid] = json.loads((directory/'cards'/f'{rid}.json').read_bytes())
+            card = cards[rid]
+            index = item['finding_index']
+            if card['study_classification'] != native or not 0 <= index < len(card['findings']):
+                raise ValueError('Invalid classification source card')
+            finding = card['findings'][index]
+            if (item.get('finding_labels') != compact_labels(finding) or
+                    item['text_finding'] != {k:v for k,v in finding.items() if k != 'classification'}):
+                raise ValueError('Finding label or content mismatch')
+            for axis, vocabulary in LABEL_VOCABULARIES.items():
+                for label, spans in finding['classification'][axis].items():
+                    if label not in vocabulary or not spans:
+                        raise ValueError('Invalid finding label')
+                    for span in spans:
+                        text = resolve_json_pointer(material['raw_record'], span['field_path'])
+                        if (span['record_id'] != rid or not isinstance(text, str)
+                                or not 0 <= span['start'] < span['end'] <= len(text)
+                                or text[span['start']:span['end']] != span['quote']):
+                            raise ValueError('Label quote differs from original text')
 
 
 def _check_originals(report, view, reader):
@@ -76,6 +124,9 @@ def _evidence(graph, use, ancestors):
     if not any(all(loc.get(k) == v for k, v in choice.items()) for choice in choices):
         raise ValueError('Unknown citation locator')
     result = dict(role=use['role'], subject_ids=use['subject_ids'], node_id=node['id'])
+    contexts = [c for c in use['scope_checks'] if 'classification' in c]
+    if contexts:
+        result['classification_context'] = contexts
     if 'comparison_scope' in use:
         result['comparison_scope'] = use['comparison_scope']
     if loc['kind'] == 'claim':

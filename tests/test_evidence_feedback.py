@@ -143,8 +143,11 @@ def test_wrong_snapshot_and_available_material_never_dispatch(tmp_path, monkeypa
         proposal_candidates(persist_material_run(execution, other), path, 1)
 
 
-@pytest.mark.parametrize('mode', ['ok', 'failed', 'invalid'])
+@pytest.mark.parametrize('mode', ['ok', 'failed', 'invalid', 'classified'])
 def test_automatic_round_after_plan_followup(tmp_path, monkeypatch, mode):
+    classified = mode == 'classified'
+    if classified:
+        mode = 'ok'
     import automatic_followup
     from test_automatic_followup import publication
 
@@ -168,6 +171,12 @@ def test_automatic_round_after_plan_followup(tmp_path, monkeypatch, mode):
     def respond(data, client):
         if 'nodes' not in data:
             extracts.append([u['text'] for u in data['text_units']])
+            if classified:
+                units = data['text_units']
+                return dict(accounts={u['unit_id']:'read' for u in units}, findings=[
+                    dict(quotes={u['unit_id']:u['text']}, settings=[], evidence_types=[
+                        dict(label='rna' if u['text']=='Original observation' else 'protein',
+                             unit_id=u['unit_id'], quote=u['text'])]) for u in units])
             return
         options = data['followup_options']
         rounds.append(len(options))
@@ -181,7 +190,10 @@ def test_automatic_round_after_plan_followup(tmp_path, monkeypatch, mode):
         return dict(**claim_response(data), evidence_requests=[need, need])
 
     out = tmp_path / 'analysis'
-    final = runner(NIM(respond), 262144).run_saved(summary, out)
+    flow = runner(NIM(respond), 262144)
+    if classified:
+        flow = type(flow)(flow.adapter, research_classification=True)
+    final = flow.run_saved(summary, out)
     directory = out / 'run_001' / 'feedback'
     if mode == 'invalid':
         assert final['status'] == 'incomplete' and not calls and not directory.exists()
@@ -195,6 +207,11 @@ def test_automatic_round_after_plan_followup(tmp_path, monkeypatch, mode):
         assert final['ledger']['R000001']['extraction'] == 'reused'
         assert set(final['root']['cited_record_ids']) == {'R000001', 'R000002'}
         assert Path(final['source_references']['R000001']['execution_file']).parent == directory
+        if classified:
+            uses = final['root']['validated_claims']['C1']['evidence']
+            assert {c['record_id']: c['classification']['findings'][0]['evidence_types']
+                    for use in uses for c in use['scope_checks']} == {'R000001':['rna'], 'R000002':['protein']}
+            assert list(review_packets(directory/'summary.json', Path(final['artifacts'])/'report.json'))
     augmented = Agent2MaterialReader(directory / 'summary.json')
     assert [c['followup_round'] for c in augmented.execution['calls']] == [1, 2]
     assert len(augmented.execution['calls'][-1]['origin_flags']) == 2

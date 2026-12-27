@@ -109,6 +109,16 @@ class Synthesis(StageModel):
     evidence_requests: list[ResearchNeed] = Field(default_factory=list)
 
 
+class ClassifiedSynthesis(Synthesis):
+    label_instruction: ClassVar[str] = (
+        'Use study_types, finding_labels and inherited scope_checks only as interpretation context. '
+        'Compare study design, settings and evidence types for the same subject and endpoint before judging '
+        'support or contradiction. Explain relevant differences or unknown comparability in support_reason '
+        'and limitations. Retain original roles. Do not treat contrary findings as support when citing a child. '
+        'A registration alone gives no outcome. Missing or undetermined labels do not '
+        'establish absence. Never rank, cite, or decide support solely from labels. ')
+
+
 def leaves(value,path=''):
     if isinstance(value,dict) and value:
         for k,v in value.items():yield from leaves(v,path+'/'+k.replace('~','~0').replace('/','~1'))
@@ -192,7 +202,7 @@ def fact_items(card):
         context_fact=fact['context_fact'])) for fid,fact in card['facts'].items()]
 
 
-CLASSIFICATION_CONTRACT = 'finding_labels_v1'
+CLASSIFICATION_CONTRACT = 'claim_labels_v1'
 NATIVE_STUDY_TYPES = ('original_research', 'review', 'systematic_review', 'meta_analysis',
                'trial_registration', 'database_record', 'undetermined')
 RESEARCH_SETTINGS = ('human', 'animal_in_vivo', 'ex_vivo', 'in_vitro', 'in_silico')
@@ -290,6 +300,14 @@ def native_study_types(material):
         values.append(dict(pointer='/source', value=source))
     return dict(study_types=[t for t in NATIVE_STUDY_TYPES if t in types] or ['undetermined'],
                 native_values=values, undetermined_reason=None if types else reason)
+
+
+def compact_labels(finding):
+    classification = finding.get('classification')
+    if not isinstance(classification, dict) or any(not isinstance(classification.get(k), dict)
+                                                   for k in LABEL_VOCABULARIES):
+        raise ValueError('Missing finding classification')
+    return {axis: list(classification[axis]) for axis in LABEL_VOCABULARIES}
 
 
 def native_card(record_id,material,reference, *, research_classification=False):

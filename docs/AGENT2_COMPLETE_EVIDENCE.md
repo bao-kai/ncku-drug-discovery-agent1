@@ -1,14 +1,23 @@
 # Agent2：保存證據的分批抽取與綜合
 
+## Classification in synthesis (2026-12-27)
+
+`--research-classification` now enables `claim_labels_v1`. Start in a new directory. Previous classified reports keep their original review path. The default omits labels and the additional instruction.
+
+- Initial synthesis sees native `study_types` on record nodes and compact `finding_labels` on the corresponding finding items. Facts and text readbacks carry the record types only. Python derivations do not acquire study labels. Label support quotes and rejected candidates stay on the cards.
+- Each validated claim stores classification under `evidence[].scope_checks[].classification`. The check identifies the source record, subject and current role. Each finding retains its zero-based index in that record card and its original citation role. Higher levels inherit only matching subject/record pairs from the selected child claim. Unlinked subjects receive no inherited classification. Follow the nested citations for intermediate roles.
+- The 17A prompt asks for relevant differences in design, setting, evidence type and endpoint when judging support or contradiction. Unknown labels leave comparability open. Labels create no citation, weight, automatic support or extra lookup.
+- Keep the run's `cards/R*.json` with the report. Review checks native types and finding label spans against the original material and replays the selected links. Cached cards are checked before reuse. Feedback rebuilds the graph over the new snapshot, reusing only eligible extractions. Mechanical checks cannot validate the model's interpretation.
+
 ## Finding classification during extraction (2026-12-27, 45-7-04 through 07)
 
-The existing opt-in switch now enables both native study types and finding labels. Use a fresh output directory for the enabled `finding_labels_v1` contract. The default continues to omit both. Earlier native-only analysis directories keep their original reports. The enabled extraction prompt, schema and batch sizes can change findings. No separate classification call is scheduled.
+The existing opt-in switch now enables both native study types and finding labels. The previous extraction-only contract was `finding_labels_v1`. The default continues to omit both. Earlier native-only analysis directories keep their original reports. The enabled extraction prompt, schema and batch sizes can change findings. No separate classification call is scheduled.
 
 Both ordinary JSON and hosted structured output accept arrays `evidence_types` and `settings` per finding. Each item has `label`, `unit_id` and a short verbatim `quote`. Only a read unit in the same batch and record may supply support. A setting may use another sentence. The verifier preserves original offsets and every matching span under the existing whitespace rule. A label match establishes traceability only. Empty labels mean the batch did not establish a classification.
 
 - The raw model reply records the original payload. `parsed.json` stores the parsed labels with defaults. On the record card, `findings[].classification` maps each axis and accepted label to native spans. `rejected` records the field, item index when applicable and reason. Omission (`missing_field`) differs from an explicit empty list. Other reasons are `expected_list`, `invalid_label_shape`, `unknown_label`, `outside_batch`, `unit_not_read`, `different_record` and `quote_not_found`. The merged list describes issues, not event counts. Invalid individual labels do not invalidate findings. Malformed JSON, invalid disposition coverage and invalid finding quotes retain the strict failure behavior.
 - Exact duplicates share the same finding content and absolute positions. Their labels and support spans are combined. Different positions remain separate. Cached support is checked against the original text.
-- The synthesis input and claim graph omit this classification. A label cannot supply a new citation or change a read unit into an extracted finding. The capacity example budgets one label per axis per example finding, with up to 160 characters per illustrative quote. This is an estimate, not a quote limit or measured token usage.
+- The full classification object stays on the card. A label cannot supply a new citation or change a read unit into an extracted finding. The capacity example budgets one label per axis per example finding, with up to 160 characters per illustrative quote. This is an estimate, not a quote limit or measured token usage.
 
 ## Native study classification (2026-12-27)
 
@@ -19,7 +28,7 @@ Enabled `cards/R*.json` files and their completed-card cache copies add `study_c
 - Europe PMC uses `pubTypeList.pubType`. Explicit review, systematic review and meta-analysis types can coexist. They suppress the generic `research-article` inference. Explicit clinical trial publication types (Clinical Trial, phases I through IV, Randomized Controlled Trial and Controlled Clinical Trial) identify original research, even alongside secondary labels. Network Meta-Analysis maps to meta-analysis. Editorial, comment, letter, news, published erratum, retraction notice and clinical trial protocol tags suppress generic research-article. Generic Journal Article, other or preprint alone leave the type undetermined. A non-list publication type is retained without classification.
 - A ClinicalTrials.gov protocol with an NCT identifier is a trial registration. Study design fields remain unchanged. Registration alone establishes no results.
 - Open Targets and ChEMBL records are database records. The source discriminator is preserved. Unrecognized records stay undetermined.
-- Finding vocabulary: `mutation` (variant observations), `rna` (RNA measurements), `protein` (protein measurements), `functional` (functional observations) and `clinical` (clinical observations). Settings distinguish `human`, `animal_in_vivo`, `ex_vivo`, `in_vitro` and `in_silico`. A registration alone cannot establish a clinical finding. Native classification stays outside model requests, evidence weighting and support decisions.
+- Finding vocabulary: `mutation` (variant observations), `rna` (RNA measurements), `protein` (protein measurements), `functional` (functional observations) and `clinical` (clinical observations). Settings distinguish `human`, `animal_in_vivo`, `ex_vivo`, `in_vitro` and `in_silico`. A registration alone cannot establish a clinical finding. Native types reach synthesis only as context for interpreting the original evidence.
 
 ## Unresolved Plan lookups (2026-12-27)
 

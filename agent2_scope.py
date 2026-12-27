@@ -84,6 +84,23 @@ def _opposing_evidence(evidence, catalog):
     return {name: group for name, group in groups.items() if group['support'] and group['contradict']}
 
 
+def _classification(node, link, role, prior_pairs):
+    # A claim link can cover several subjects. Only inherit the matched record/subject pair.
+    if link['kind'] == 'claim':
+        contexts = [check['classification'] for _, check in prior_pairs if 'classification' in check]
+        if not contexts:
+            return None
+        findings = {digest(f): f for ctx in contexts for f in ctx['findings']}
+        return dict(study_types=contexts[0]['study_types'], findings=list(findings.values()))
+    if 'study_types' not in node:
+        return None
+    findings = []
+    if link['kind'] == 'finding':
+        item = node['items'][link['item_index']]
+        findings.append(dict(finding_index=item['finding_index'], original_role=role, **item['finding_labels']))
+    return dict(study_types=node['study_types'], findings=findings)
+
+
 def validate_claims(response,nodes,catalog,record_subjects):
     """Normalize real citation lineage separately from whole-batch dependencies."""
     by_id={n['id']:n for n in nodes};links_by_id=citation_links(nodes);used=set();normalized={};pending=set();dispositions={}
@@ -128,7 +145,8 @@ def validate_claims(response,nodes,catalog,record_subjects):
             for subject_id in subject_ids:
                 canonical=catalog.get(subject_id,{}).get('id',subject_id)
                 linked_origins={r for r,prior_subjects in links if any(catalog.get(s,{}).get('id',s)==canonical for s in prior_subjects)}
-                for origin in linked_origins or origins:
+                # Review replays this ordered list in a different process.
+                for origin in sorted(linked_origins) or origins:
                     prior_pairs=[(e,c) for old in selected for e in old['evidence'] for c in e['scope_checks']
                         if c['record_id']==origin and catalog.get(c['subject'],{}).get('id',c['subject'])==canonical] if previous is not None else []
                     if use.role in ('support','contradict') and prior_pairs and not any(e['role'] in ('support','contradict') for e,c in prior_pairs):
@@ -137,6 +155,9 @@ def validate_claims(response,nodes,catalog,record_subjects):
                     if previous is not None and use.role in ('support','contradict') and checked['status']=='native_identity_matches':
                         confirmed_before=any(c['status']=='native_identity_matches' and e['role'] in ('support','contradict') for e,c in prior_pairs)
                         if not confirmed_before:raise ValueError('An unconfirmed/unlinked child claim cannot upgrade to confirmed direct support')
+                    context = _classification(node, link, use.role, prior_pairs)
+                    if context is not None:
+                        checked['classification'] = deepcopy(context)
                     checks.append(dict(record_id=origin,**checked))
             cited=sorted({c['record_id'] for c in checks})
             locator=dict(**link,card_id=node.get('card_id'),reference=deepcopy(node.get('reference',{})))

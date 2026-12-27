@@ -82,7 +82,8 @@ def test_local_only_switch_resume_review_and_cache(material_run, tmp_path):
             assert 'evidence_types' in new['messages'][0]['content']
             assert old['messages'][1] == new['messages'][1]
         else:
-            assert old == new
+            assert 'Compare study design' in new['messages'][0]['content']
+            assert 'Compare study design' not in old['messages'][0]['content']
     assert report['input_hash'] != plain['input_hash']
     path = Path(report['artifacts'])/'report.json'
     checked_view(material_run, path, load_agent2_report(path))

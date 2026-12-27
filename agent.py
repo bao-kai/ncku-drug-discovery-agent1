@@ -560,7 +560,8 @@ def main() -> None:
         console.print(f"{status}: {len(report['calls'])} base calls; {output}")
         for issue in report['preflight_issues']:
             console.print(issue)
-        if status != "completed":
+        # The appendix reads only the base execution. Preserve the overall exit status after it runs.
+        if report['status'] != "completed":
             raise SystemExit(1)
         from research_comparison import plan_comparison_steps
         if args.run is not None and (args.organize or plan_comparison_steps(report)):
@@ -570,6 +571,8 @@ def main() -> None:
             organization = str(Path(args.output).with_suffix('.organization.json'))
             _organize_with_nim(lambda client: organize_execution(report, client, organization,
                                                                  execution_path=args.output), organization)
+        if status != "completed":
+            raise SystemExit(1)
         return
     if args.command == "plan-query-staged":
         checkpoint_path = (

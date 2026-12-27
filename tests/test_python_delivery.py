@@ -10,7 +10,8 @@ import agent1_workflow as workflow
 import automatic_followup
 import evidence_organizer
 import execution_organization as bridge
-from agent2_material import Agent2MaterialReader
+from agent2_material import Agent2MaterialReader, analysis_context
+from test_agent2_complete_evidence import NIM, runner
 from run_layout import RunDirectory
 from test_agent1_workflow import HardStop, runtime_run, sealed_manifest
 from test_automatic_followup import publication, trial_execution
@@ -45,7 +46,7 @@ def test_appendix_cannot_change_delivery(monkeypatch, tmp_path, mode):
     assert Agent2MaterialReader(path/'summary.json').select() == reader.select()
 
 
-@pytest.mark.parametrize('outcome', ['success', 'timeout', 'not_found', 'interrupt'])
+@pytest.mark.parametrize('outcome', ['success', 'timeout', 'not_found', 'unavailable', 'interrupt'])
 def test_plan_followup_after_base_commit(monkeypatch, tmp_path, outcome):
     path = tmp_path/'run'
     run = RunDirectory.create(path)
@@ -65,8 +66,8 @@ def test_plan_followup_after_base_commit(monkeypatch, tmp_path, outcome):
             raise HardStop()
         if outcome == 'timeout':
             raise TimeoutError()
-        if outcome == 'not_found':
-            return dict(status='not_found', source='europe_pmc')
+        if outcome in ('not_found', 'unavailable'):
+            return dict(status=outcome, source='europe_pmc', source_url='https://example.org/456')
         return publication(pmid)
     monkeypatch.setitem(automatic_followup.TOOLS, 'get_publication_by_pmid', fetch)
     if outcome == 'interrupt':
@@ -78,8 +79,51 @@ def test_plan_followup_after_base_commit(monkeypatch, tmp_path, outcome):
     manifest = sealed_manifest(path)
     assert len(Agent2MaterialReader(path/'summary.json').records) == (2 if outcome == 'success' else 1)
     assert manifest.delivery.followup['network_calls'] == int(outcome != 'interrupt')
+    reader = Agent2MaterialReader(path/'summary.json')
+    gaps = manifest.delivery.followup['plan_gaps']
+    context = analysis_context(reader, reader.select())
+    if outcome in ('success', 'interrupt'):
+        assert not gaps and 'plan_lookup_gaps' not in context
+        return
+    gap, = gaps
+    assert gap['status'] == ('error' if outcome == 'timeout' else outcome)
+    assert gap['arguments'] == {'pmid': '456'}
+    assert gap['call_id'] == reader.execution['calls'][-1]['call_id']
+    assert context['plan_lookup_gaps'] == gaps
+    scoped = reader.select(source='clinicaltrials_gov')
+    assert 'plan_lookup_gaps' not in analysis_context(reader, scoped)
     if outcome == 'timeout':
         assert manifest.status == 'incomplete'
+        client = NIM()
+        runner(client).run_saved(path/'summary.json', tmp_path/'analysis')
+        assert 'unresolved_lookup' in json.dumps(client.requests)
+
+
+@pytest.mark.parametrize('comparison', [False, True])
+def test_failed_followup_still_runs_requested_appendix(monkeypatch, tmp_path, sources, comparison):
+    plan = payload()
+    plan['original_question'] += ' PMID 456.'
+    if not comparison:
+        plan['plan_steps'].pop()
+    p, path = tmp_path/'plan.json', tmp_path/'run'
+    p.write_text(json.dumps(plan), encoding='utf-8')
+    def timeout(pmid):
+        raise TimeoutError(pmid)
+    monkeypatch.setitem(automatic_followup.TOOLS, 'get_publication_by_pmid', timeout)
+    reports = []
+    monkeypatch.setattr(agent, '_organize_with_nim', lambda fn, output: reports.append(fn(object())))
+    monkeypatch.setattr(evidence_organizer, 'stream_nim_completion', lambda *a: dict(status='offline'))
+    argv = ['agent.py', 'execute-plan', '--plan', str(p), '--run', str(path)]
+    monkeypatch.setattr(sys, 'argv', argv if comparison else argv + ['--organize'])
+    with pytest.raises(SystemExit) as exc:
+        agent.main()
+    assert exc.value.code == 1
+    report, = reports
+    assert bool(report.get('target_comparisons')) == comparison
+    manifest = sealed_manifest(path)
+    assert manifest.status == 'incomplete' and manifest.stages.execution.status == 'completed'
+    assert manifest.delivery.followup['network_calls'] == 1
+    assert len(Agent2MaterialReader(path/'summary.json').records) == 2
 
 
 def test_saved_plan_no_model_key(monkeypatch, tmp_path):

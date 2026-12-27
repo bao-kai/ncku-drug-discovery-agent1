@@ -111,6 +111,7 @@ class Agent2EvidenceWorkflow:
         return self._payload(followup_options=batch_options(self.lookups,nodes),nodes={n['id']:self._model_node(n) for n in nodes},
             citation_links=citation_links(nodes),python_availability=dict(
             plan_status=self.context.get('plan_material_status',[]),
+            **({'plan_lookup_gaps': self.context['plan_lookup_gaps']} if 'plan_lookup_gaps' in self.context else {}),
             collections=[c for c in self.context.get('collections',[]) if c.get('datasource_id') in calls],
             note='Python availability/Plan metadata, not research evidence requiring an assessment'),coverage=dict(
             selected_records=len(self.ledger),full_ledger_records=self.view['material_status'].get('full_ledger_record_count'),
@@ -411,7 +412,7 @@ class Agent2EvidenceWorkflow:
         # Source/Plan availability is evidence scope, not research interpretation.
         # Send it as positioned nodes, rather than repeating the full ledger per batch.
         if self.ledger:
-            for field in ('plan_steps','collections','plan_material_status'):
+            for field in ('plan_steps','collections','plan_material_status','plan_lookup_gaps'):
                 for index,item in enumerate(self.context.get(field,[])):
                     rid=f'C{len([k for k in self.cards if k.startswith("C")])+1:06d}'
                     ref=dict(source_run_id=reader.run_id,material_context_file=str(self.run_dir/'material_context.json'),

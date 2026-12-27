@@ -9,7 +9,7 @@ from execution_coverage import collection_contract_recorded
 from execution_organization import material_delivery_metadata, prepare_execution, verify_saved_preparation
 from run_records import same_json
 from stage_artifacts import RunManifest, load_linked_run
-from local_material import basic_record_inventory, plan_status
+from local_material import basic_record_inventory, plan_lookup_gaps, plan_status
 
 
 # material_delivery_metadata keys, kept from a legacy saved delivery; other saved fields are unverified, never forwarded.
@@ -280,4 +280,8 @@ def analysis_context(reader, view):
         context['plan_steps']=deepcopy(reader.preparation.query_context.get('manifest',{}).get('plan_steps',[]))
         context['collections']=deepcopy(reader.preparation.source_collections)
         context['plan_material_status']=deepcopy(reader.plan_material_status)
+        # Reconstruct from the execution, never from editable summary metadata.
+        gaps = plan_lookup_gaps(reader.execution)
+        if gaps:
+            context['plan_lookup_gaps'] = gaps
     return context

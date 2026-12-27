@@ -52,6 +52,10 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-27 Appendix eligibility and unresolved Plan lookups (45-9, 45-10)
+
+`execute-plan --run` now uses base execution success for the requested Organizer or explicit comparison, as `run_query` does. An incomplete follow-up still yields a nonzero command exit. [Plan lookup gaps](docs/AUTOMATIC_FOLLOWUP.md#python-delivery-2026-12-27) are recorded even without a collection contract. Full Agent 2 synthesis uses execution-derived availability metadata. No extra retrieval or change to the evidence inventory.
+
 ## 2026-12-27 Python material delivery and optional Organizer (45-1 through 45-6)
 
 Previously the Organizer owned preparation, Plan-gap dispatch, the effective material pair and final status. Skipping it left Agent 2 without a preparation. [Delivery](execution_organization.py) now commits verified native material before any Plan follow-up, then switches the pair together. [Agent 2](agent2_material.py) rebuilds the inventory without constructing Organizer prompts. Its additional feedback round is independent.

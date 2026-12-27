@@ -285,6 +285,20 @@ def plan_status(execution,preparation):
     return ledger
 
 
+def plan_lookup_gaps(execution):
+    """One unresolved outcome per dispatched Plan lookup, even without a collection contract."""
+    gaps = []
+    for call in execution['calls']:
+        if not call.get('followup_round') or call.get('status') not in {'error', 'not_found', 'unavailable'}:
+            continue
+        if not any(flag.get('flag_source') == 'planned_material_gaps' for flag in call.get('origin_flags', [])):
+            continue
+        gaps.append(dict(step_id=call['step_id'], source=call['source'], reason='followup_lookup',
+                         state='unresolved_lookup', followup_route=call['tool'], status=call['status'],
+                         call_id=call['call_id'], arguments=deepcopy(call['arguments'])))
+    return gaps
+
+
 def plan_gap_followup(ledger,requests):
     """Unmet Plan rows after the one follow-up round: which reason had an exact lookup, which stays unresolved.
 

@@ -27,7 +27,7 @@ from filter_assessment import (already_assessed_filter_input, assessed_filters, 
 from human_entity_context import HumanConfirmedEntityContext, HumanResearchClarification
 from local_material import (
     basic_record_inventory, gap_availability_report, local_enabled, plan_followup_report, plan_gap_followup,
-    plan_status, python_expression_group, required_fields,
+    plan_lookup_gaps, plan_status, python_expression_group, required_fields,
 )
 from research_comparison import plan_comparison_steps, plan_comparisons
 from run_layout import RunDirectory
@@ -621,7 +621,7 @@ def deliver_material(run, execution, started):
         prepared = prepare_execution(augmented, model_inputs=False)
         followup.update(status='one_round_finished', requests=requests,
                         network_calls=len(augmented['calls']) - len(execution['calls']),
-                        plan_gaps=plan_gap_followup(ledger, requests))
+                        plan_gaps=plan_gap_followup(ledger, requests) + plan_lookup_gaps(augmented))
         run.seal('followup.execution.json', execution_text(augmented))
         publish(augmented, prepared, 'followup.execution.json', 'followup.preparation.json', followup, True)
 
@@ -900,7 +900,8 @@ def _finish_followup(execution, report, client, store):
                           'failed_supplements': [],
                           'network_calls': len(augmented['calls']) - len(execution['calls'])}
     if planned:
-        report['followup']['plan_gaps'] = plan_gap_followup(plan_status(execution, original_preparation), requests)
+        report['followup']['plan_gaps'] = (plan_gap_followup(plan_status(execution, original_preparation), requests)
+                                           + plan_lookup_gaps(augmented))
     report['supplements'] = []
     if not requests or all(r['status']=='not_required' for r in requests):
         report['followup']['status'] = 'not_needed' if report['status'] == 'references_validated' else 'not_determined'

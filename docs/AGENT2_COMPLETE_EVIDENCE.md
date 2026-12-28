@@ -2,11 +2,13 @@
 
 ## Offline calibration (47-01 to 05)
 
-Run `python agent2_capacity_audit.py RUN/summary.json` with the pinned tokenizer. It prints a fresh full-selection hosted extraction plan for each scenario without invoking a client, consulting completed cards or writing into the source run. Each row separates input, illustrative JSON output and reasoning allowance. Compare unit hashes before interpreting differences. Long texts can be segmented differently with different budgets. The fixed comparison reuses current classified boundaries and measures output only. The length breakdown estimates individual units in isolation, so totals include repeated JSON framing.
+Run `python agent2_capacity_audit.py RUN/summary.json` with the pinned tokenizer. It prints a fresh full-selection hosted extraction plan for each scenario without invoking a client, consulting completed cards or writing into the source run. Each row separates input, illustrative JSON output and reasoning allowance. Compare unit hashes before interpreting differences. Long texts can be segmented differently with different budgets. An oversized unsplittable entry stops this audit instead of reporting a partial comparison. The fixed comparison reuses current classified boundaries and measures output only. The length breakdown estimates individual units in isolation, so totals include repeated JSON framing.
 
 Compare each alternative against `current` except `off_reserve` against `off`. The off/on comparison changes schema and allowance together. Empty arrays model zero labels on both axes. The short quote scenario changes only label excerpts. Two findings repeats each illustrative finding and its labels for sizing. These are hypothetical budgets, never production constraints.
 
 `history(Path('outputs'), documented_origins, counter)` reads saved extraction artifacts only. Map independently documented top-level run folders to their provenance. Other rows with HTTP status and request ID are marked `transport_recorded`, others unknown. Neither model name nor latency identifies a real invocation. Keep provider usage separate from retokenized saved text and historical estimates. A stop response may still have failed parsing. Count only like models, contracts and validated results together.
+
+To reproduce the Q6 audit from the repository root, run `python agent2_capacity_audit.py outputs/q6_all_sources_retry_live_20261201/q6/workflow/summary.json --outputs outputs --origins docs/capacity_audit_origins.json`. The origin map lists the documented offline fixtures from the 2026-12-03 and 2026-12-13 entries in PROJECT_STATUS. Other folders need independent transport evidence. History reflects the files present at run time.
 
 ## Extraction recovery and synthesis pressure (2026-12-28, 46 and 50)
 

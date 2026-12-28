@@ -58,3 +58,14 @@ def test_history_separates_usage_transport_and_mocks(tmp_path):
     rows=list(history(tmp_path,{'mock':'mock'},len))
     assert {r['origin'] for r in rows}=={'mock','transport_recorded','unknown'}
     assert all(r['reply_tokens']==2 and r['reasoning_tokens']==3 and r['provider_usage'] is None for r in rows)
+
+
+def test_audit_matrix_and_fixed_output_pressure(tmp_path):
+    from agent2_capacity_audit import audit
+    from test_agent2_material import persist_material_run
+    from test_execution_organization import execution
+    result=audit(persist_material_run(execution(),tmp_path),len)
+    assert all(result[k]['units'] for k in CASES)
+    assert result['empty_labels']['totals']['output'] < result['current']['totals']['output']
+    assert result['off_reserve']['totals']['reasoning']==2048*result['off_reserve']['batches']
+    assert fixed_costs([dict(unit_id='a',text='a')],[dict(units=1,limit=2048)],len,CASES['current'])['over_budget']==1

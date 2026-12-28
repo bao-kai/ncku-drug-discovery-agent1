@@ -2,6 +2,9 @@
 from collections import Counter
 from dataclasses import dataclass, asdict
 import json
+import hashlib
+from functools import lru_cache
+import subprocess
 from pathlib import Path
 
 from agent2_evidence import native_card
@@ -9,7 +12,7 @@ from agent2_material import Agent2MaterialReader, analysis_context
 from agent2_nim import NimAgent2Adapter, _output_example, digest
 from agent2_scope import scope_catalog
 from agent2_workflow import Agent2EvidenceWorkflow
-from nemotron_tokenizer import load_token_counter
+from nemotron_tokenizer import load_token_counter, TOKENIZER_SHA256
 
 
 @dataclass(frozen=True)
@@ -159,9 +162,31 @@ def audit(summary, counter):
                     result['length_costs'] = length_costs(units,counter)
                     result['fixed_current_batches'] = {k:fixed_costs(units,result[name]['details'],counter,v)
                                                        for k,v in CASES.items()}
+    for name in CASES:
+        result[name]['same_units_as_current'] = result[name]['unit_hash']==result['current']['unit_hash']
     return result
 
 
+def report(summary, outputs, origins):
+    counter = lru_cache(maxsize=256)(load_token_counter())
+    contract = NimAgent2Adapter(counter=counter).contract
+    contract['counter_basis'] = 'pinned_nemotron_tokenizer'
+    provenance = dict(summary=str(summary.resolve()),summary_sha256=hashlib.sha256(summary.read_bytes()).hexdigest(),
+                      revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=Path(__file__).parent,text=True).strip(),
+                      tokenizer_sha256=TOKENIZER_SHA256,model_contract=contract,
+                      outputs=str(outputs.resolve()) if outputs else None,documented_origins=origins)
+    result = audit(summary,counter)
+    if outputs:
+        result['history'] = list(history(outputs,origins,counter))
+    return dict(provenance=provenance,**result)
+
+
 if __name__ == '__main__':
-    import sys
-    print(json.dumps(audit(Path(sys.argv[1]),load_token_counter()),indent=2))
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('summary',type=Path)
+    parser.add_argument('--outputs',type=Path)
+    parser.add_argument('--origins',type=Path)
+    args = parser.parse_args()
+    origins = json.loads(args.origins.read_bytes()) if args.origins else {}
+    print(json.dumps(report(args.summary,args.outputs,origins),indent=2))

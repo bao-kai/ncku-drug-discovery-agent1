@@ -8,7 +8,7 @@ from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from pydantic.json_schema import SkipJsonSchema
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_serializer, model_validator
 
 
 REQUIRED_RESEARCH_SOURCES = {
@@ -421,7 +421,7 @@ class QueryManifestV2(BaseModel):
     manifest_id: UUID = Field(default_factory=uuid4)
     original_question: str = Field(min_length=1)
     research_objective: str = Field(min_length=1)
-    subquestions: SkipJsonSchema[list[Subquestion] | None] = Field(default=None, min_length=1, exclude_if=lambda v: v is None)
+    subquestions: SkipJsonSchema[list[Subquestion] | None] = Field(default=None, min_length=1)
     entities: list[PlannedEntityV2] = Field(min_length=1)
     plan_steps: list[ResearchPlanStepV2] = Field(min_length=1)
     evidence_requirements: list[str] = Field(min_length=1)
@@ -432,6 +432,13 @@ class QueryManifestV2(BaseModel):
     generated_at: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc)
     )
+
+    @model_serializer(mode='wrap')
+    def _omit_disabled_questions(self, handler):
+        data = handler(self)
+        if self.subquestions is None:
+            data.pop('subquestions', None)
+        return data
 
     @model_validator(mode="after")
     def validate_plan_graph(self) -> "QueryManifestV2":

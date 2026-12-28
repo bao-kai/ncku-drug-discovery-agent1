@@ -295,7 +295,9 @@ def question_coverage(execution, statuses, gaps):
         item['lookup_origin_indices'] = [i for i,g in enumerate(gaps)
                                          if ids.intersection(g['origin_step_ids'])]
         item.update(answer_status=None,evidence_consistency=None)
-    return dict(original_question=question, basis='whole_question' if raw is None else 'planner',
+    mapped = {step for item in items for step in item['step_ids']}
+    return dict(unmapped_step_ids=[s for s in steps if s not in mapped],
+                original_question=question, basis='whole_question' if raw is None else 'planner',
                 items=items,question_lookup_indices=[i for i,g in enumerate(gaps) if g['from_original_question']])
 
 

@@ -418,6 +418,31 @@ class DirectJsonPlanAgent:
         return {"structured_response": plan, "messages": [response]}
 
 
+class QuestionLinks(BaseModel):
+    step_ids: list[str] = Field(min_length=1)
+    entity_refs: list[str]
+
+
+class QuestionPatch(QueryManifestPatch):
+    question_links: dict[str, QuestionLinks] = Field(default_factory=dict)
+
+
+def _check_question_links(base, patch):
+    if not isinstance(patch, QuestionPatch):
+        return
+    questions = {q.question_id:q for q in base.subquestions or []}
+    for key, links in patch.question_links.items():
+        if key not in questions:
+            raise ValueError('Unknown subquestion ID in patch')
+        original = questions[key]
+        for old, new, removed, upserts in (
+            (original.step_ids, links.step_ids, patch.remove_step_ids, {s.step_id for s in patch.upsert_steps}),
+            (original.entity_refs, links.entity_refs, patch.remove_entity_refs, {e.entity_ref for e in patch.upsert_entities}),
+        ):
+            if set(old)-set(new)-set(removed) or (not set(old).intersection(removed) and set(new)-set(old)-upserts):
+                raise ValueError('Subquestion links outside the authorized repair scope')
+
+
 class DirectJsonPatchAgent:
     """One model invocation followed by deterministic local JSON validation."""
 
@@ -425,7 +450,14 @@ class DirectJsonPatchAgent:
         self._model = model
 
     def invoke(self, request: dict[str, Any], config: dict | None = None) -> dict:
-        response_schema = QueryManifestPatch.model_json_schema()
+        mapped = bool(getattr(request.get('base_plan'), 'subquestions', None))
+        contract = QuestionPatch if mapped else QueryManifestPatch
+        response_schema = contract.model_json_schema()
+        instruction = (
+            "\nFor mapped questions only, use question_links keyed by existing question_id to "
+            "supply complete replacement step_ids and entity_refs for affected questions. "
+            "Replace removed references and link relevant new steps. Keep unaffected links unchanged."
+            if mapped else "")
         # The wire contract allows partial existing-step updates. Completion
         # against the base precedes strict local validation, including new steps.
         step_schema = response_schema.get("$defs", {}).get("ResearchPlanStepV2", {})
@@ -435,7 +467,7 @@ class DirectJsonPatchAgent:
             {
                 "role": "system",
                 "content": (
-                    PLAN_PATCH_PROMPT
+                    PLAN_PATCH_PROMPT + instruction
                     + "\nReturn exactly one JSON object matching this schema:\n"
                     + schema
                 ),
@@ -447,7 +479,7 @@ class DirectJsonPatchAgent:
         corrections = _complete_existing_step_upserts(
             payload, request.get("base_plan")
         )
-        patch = QueryManifestPatch.model_validate(payload)
+        patch = contract.model_validate(payload)
         return {
             "structured_response": patch,
             "messages": [response],
@@ -483,7 +515,13 @@ def apply_manifest_patch(
     base: QueryManifestV2, patch: QueryManifestPatch
 ) -> QueryManifestV2:
     """Merge a bounded patch and validate the complete graph atomically."""
+    _check_question_links(base, patch)
     payload = base.model_dump()
+    if isinstance(patch, QuestionPatch):
+        for item in payload.get('subquestions', []):
+            links = patch.question_links.get(item['question_id'])
+            if links:
+                item.update(links.model_dump())
     removed_entities = set(patch.remove_entity_refs)
     entity_map = {
         item["entity_ref"]: item
@@ -957,6 +995,7 @@ def validate_patch_scope(
     base: QueryManifestV2, patch: QueryManifestPatch, scope: RepairScope
 ) -> None:
     """Reject edits outside evaluator-authorized entities, steps, and fields."""
+    _check_question_links(base, patch)
     known_entities = {item.entity_ref for item in base.entities}
     known_steps = {item.step_id for item in base.plan_steps}
     allowed_entities = set(scope.entity_refs)
@@ -1275,7 +1314,7 @@ class PlannerAttemptDiagnostic(BaseModel):
     duration_seconds: float = Field(ge=0)
     schema_valid: bool
     generation_mode: Literal["full_plan", "local_patch"] = "full_plan"
-    applied_patch: QueryManifestPatch | None = None
+    applied_patch: QueryManifestPatch | QuestionPatch | None = None
     repair_scope: RepairScope | None = None
     promoted_to_repair_base: bool = False
     semantic_acceptance: PlanAcceptanceResult | None = None
@@ -1777,7 +1816,8 @@ class NaturalLanguageResearchPlanner:
                     diagnostic.corrected_model_claims.extend(
                         result.get("patch_normalizations", [])
                     )
-                    patch = QueryManifestPatch.model_validate(payload)
+                    patch_type = QuestionPatch if previous_plan.subquestions else QueryManifestPatch
+                    patch = patch_type.model_validate(payload)
                     diagnostic.applied_patch = patch.model_copy(deep=True)
                     if repair_scope is None:
                         raise ValueError("local patch has no authorized repair scope")

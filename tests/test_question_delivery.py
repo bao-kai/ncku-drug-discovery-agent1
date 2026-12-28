@@ -93,3 +93,33 @@ def test_saved_plan_handoff_review_and_old_fallback(tmp_path,monkeypatch,enabled
     assert 'question_coverage' not in json.dumps(client.requests)
     with pytest.raises(ValueError,match='incompatible'):
         runner(client).run(reader,tmp_path/'analysis')
+
+
+def test_mapped_patch_replaces_shared_step_without_rewriting_quotes():
+    from natural_language_planner import (DirectJsonPatchAgent, RepairScope, apply_manifest_patch,
+                                          validate_patch_scope)
+    plan = QuestionPlan.model_validate(planned())
+    edits = [dict(plan.plan_steps[1].model_dump(),step_id='step_2b')]
+    edits.extend(dict(step_id=s,depends_on=['step_2b']) for s in ['step_3','step_4'])
+    links = {q.question_id:dict(step_ids=['step_2b' if s=='step_2' else s for s in q.step_ids],
+                               entity_refs=q.entity_refs) for q in plan.subquestions}
+    reply = dict(remove_step_ids=['step_2'],upsert_steps=edits,question_links=links)
+    prompts = []
+    def respond(messages,config):
+        prompts.append(messages[0]['content'])
+        return SimpleNamespace(content=json.dumps(reply))
+    agent = DirectJsonPatchAgent(SimpleNamespace(invoke=respond))
+    patch = agent.invoke({'base_plan':plan})['structured_response']
+    scope = RepairScope(step_ids=['step_2','step_3','step_4'],new_operations=['discover_targets'])
+    validate_patch_scope(plan,patch,scope)
+    repaired = apply_manifest_patch(plan,patch)
+    assert [q.step_ids for q in repaired.subquestions]==[['step_1','step_2b'],['step_2b']]
+    assert [q.quote for q in repaired.subquestions]==[q.quote for q in plan.subquestions]
+    context = question_coverage(dict(manifest=repaired.model_dump()),[],[])
+    assert context['unmapped_step_ids']==['step_3','step_4','step_5','step_6']
+    assert 'question_links' in prompts[0]
+    agent.invoke({'base_plan':QueryManifestV2.model_validate(runtime_payload())})
+    assert 'question_links' not in prompts[1]
+    patch.question_links['A'].step_ids.remove('step_1')
+    with pytest.raises(ValueError,match='outside'):
+        validate_patch_scope(plan,patch,scope)

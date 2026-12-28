@@ -54,7 +54,7 @@ This section is rewritten in place, not appended; the dated sections below are t
 
 ## 2026-12-28 Question delivery (49-01 to 06)
 
-[Hosted Planner](docs/AGENT1_HANDOFF.md#optional-question-mapping-49-01-to-06) and [full Agent 2 context](docs/AGENT2_COMPLETE_EVIDENCE.md#question-coverage-handoff-49-01-to-06) independently accept `--question-coverage` (default off). Planner subquestions retain verbatim spans and many-to-many step links. Python indexes retrieval status and origin gaps separately. Older plans use the whole question. Answer and consistency judgments are pending. Offline tests only.
+[Hosted Planner](docs/AGENT1_HANDOFF.md#optional-question-mapping-49-01-to-06) and [full Agent 2 context](docs/AGENT2_COMPLETE_EVIDENCE.md#question-coverage-handoff-49-01-to-06) independently accept `--question-coverage` (default off). Planner subquestions retain verbatim spans and many-to-many step links. Mapped repairs can update references and the handoff lists unlinked steps. Python indexes retrieval status and origin gaps separately. Older plans use the whole question. Answer and consistency judgments are pending. Offline tests only.
 
 ## 2026-12-28 Offline capacity audit (47-01 to 05)
 

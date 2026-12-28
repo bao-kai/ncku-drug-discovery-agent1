@@ -52,6 +52,12 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-28 Offline capacity audit (47-01 to 05)
+
+[Audit](docs/AGENT2_COMPLETE_EVIDENCE.md#offline-calibration-47-01-to-05) on Q6 (saved 2026-12-01) kept identical ordered text and positions for 2,339 units in ten scenarios. Hosted off/current 21/58 batches. Off with 2,048 reserved 24. Classified with empty arrays 26, one evidence label 52, one setting label 50, 80-character label excerpts 54, zero/4,096 reasoning allowance 53/68, two findings 111. On fixed current boundaries two findings exceed the budget in 52/58 batches. Of 2,339 units, 1,858 were shorter than 160 characters. Detailed offline breakdown in local outputs/47-audit-20261228/q6.json.
+
+60 historical extraction artifacts included 51 documented mocks, three errors without transport metadata and six transport-backed replies (three each for Ultra and Lightning). Only one of the three Ultra replies had a parsed artifact. No classified live Ultra sample or provider usage. No runtime parameters changed.
+
 ## 2026-12-28 Extraction recovery and hierarchical capacity (46, 50)
 
 [Agent 2](docs/AGENT2_COMPLETE_EVIDENCE.md#extraction-recovery-and-synthesis-pressure-2026-12-28-46-and-50) continues independent extraction after local reply failures, stops on service errors and withholds synthesis after failed extraction. Same-directory retries reuse verified exact batches for split records, including mixed-length batches. The pointer instruction changes classified prompt identity. Start a fresh directory for older classified runs. No automatic retry or extra source lookup.

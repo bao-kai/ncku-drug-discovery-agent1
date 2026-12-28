@@ -1,5 +1,13 @@
 # Agent2：保存證據的分批抽取與綜合
 
+## Offline calibration (47-01 to 05)
+
+Run `python agent2_capacity_audit.py RUN/summary.json` with the pinned tokenizer. It prints a fresh full-selection hosted extraction plan for each scenario without invoking a client, consulting completed cards or writing into the source run. Each row separates input, illustrative JSON output and reasoning allowance. Compare unit hashes before interpreting differences. Long texts can be segmented differently with different budgets. The fixed comparison reuses current classified boundaries and measures output only. The length breakdown estimates individual units in isolation, so totals include repeated JSON framing.
+
+Compare each alternative against `current` except `off_reserve` against `off`. The off/on comparison changes schema and allowance together. Empty arrays model zero labels on both axes. The short quote scenario changes only label excerpts. Two findings repeats each illustrative finding and its labels for sizing. These are hypothetical budgets, never production constraints.
+
+`history(Path('outputs'), documented_origins, counter)` reads saved extraction artifacts only. Map independently documented top-level run folders to their provenance. Other rows with HTTP status and request ID are marked `transport_recorded`, others unknown. Neither model name nor latency identifies a real invocation. Keep provider usage separate from retokenized saved text and historical estimates. A stop response may still have failed parsing. Count only like models, contracts and validated results together.
+
 ## Extraction recovery and synthesis pressure (2026-12-28, 46 and 50)
 
 A malformed extraction reply, schema mismatch, invalid coverage or quotation, or a generation ending with `length` fails that batch. Later independent extraction batches still run. Service, authentication, transport and unexpected failures stop further calls. Any failed extraction leaves the report incomplete and prevents synthesis and feedback for that run. No automatic retry is added. A systematic reply-format fault can therefore cost one call per planned batch.

@@ -4,6 +4,12 @@
 
 Agent 1 is the project's evidence-acquisition boundary. It plans research, resolves biomedical entities, retrieves evidence through approved sources, validates provenance and completeness, and prepares a Stage 1 package for Agent 2. Agent 2 must not query external sources directly.
 
+## Optional question mapping (49-01 to 06)
+
+Use `run-query --question-coverage` to ask the hosted Planner for a nonempty `subquestions` list in the same plan call. The default Planner schema and prompt remain unchanged. Each entry has a unique `question_id`, an exact nonblank `quote`, zero-based Unicode character `start`, one or more existing `step_ids` and an `entity_refs` list (possibly empty). Python locates unique quotes and requires an explicit start for repeated text. Links can overlap between questions. Step and entity references must be unique within each list. Revalidation checks the whole graph after repair. This validates provenance, not the interpretation or completeness of the decomposition.
+
+The sealed plan and execution carry these fields. Enable `--question-coverage` separately on Agent 2 for the [full-run handoff](AGENT2_COMPLETE_EVIDENCE.md#question-coverage-handoff-49-01-to-06). Neither flag initiates an additional model stage.
+
 ## Current status
 
 ### Implemented and tested

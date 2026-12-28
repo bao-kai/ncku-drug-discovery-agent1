@@ -481,6 +481,8 @@ def parse_args() -> argparse.Namespace:
     run_query.add_argument("--question", required=True)
     run_query.add_argument("--output-dir", required=True)
     for command in (run_query, agent2):
+        command.add_argument("--question-coverage", action="store_true",
+                             help="Plan subquestions (run-query) or include their retrieval status in full Agent 2 context")
         command.add_argument("--experiment-group",
                              help="Label an isolated run under OUTPUT_DIR/GROUP with settings and result in experiment.json")
     subparsers.add_parser("setup-tokenizer", help="Download the commit-pinned Nemotron tokenizer.json and verify its SHA256 (needed by Agent 2)")
@@ -517,7 +519,8 @@ def main() -> None:
         if not key:
             raise ValueError('Set NVIDIA_API_KEY in the project .env')
         with nim_client(('planner', 'organizer'), key) as client:
-            output_dir, result = run_grouped(args, lambda out: run_query(args.question, client, out))
+            options = {'question_coverage': True} if args.question_coverage else {}
+            output_dir, result = run_grouped(args, lambda out: run_query(args.question, client, out, **options))
         console.print(f"{result['status']}; {output_dir}")
         organization = result.get('stages', {}).get('organization')
         if organization and organization['status'] == 'incomplete':
@@ -736,7 +739,7 @@ def main() -> None:
             raise ValueError('Set NVIDIA_API_KEY in the project .env')
         with nim_client(('agent2',), key) as client:
             adapter = NimAgent2Adapter(client, output_mode=args.output_mode)
-            workflow = Agent2EvidenceWorkflow(adapter, research_classification=args.research_classification)
+            workflow = Agent2EvidenceWorkflow(adapter, research_classification=args.research_classification, question_coverage=args.question_coverage)
             output_dir, report = run_grouped(args, lambda out: workflow.run_saved(args.summary, out))
         console.print(f"{report['status']}; {output_dir}; {Path(report['artifacts']) / 'report.json'}",
                       markup=False, highlight=False)  # paths may hold [..]: never Rich markup

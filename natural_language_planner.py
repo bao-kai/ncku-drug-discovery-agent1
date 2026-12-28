@@ -41,7 +41,7 @@ from planner_acceptance import (
 from schemas import (
     PlannedEntityV2,
     QueryCharacteristicsV2,
-    QueryManifestV2,
+    QueryManifestV2, Subquestion,
     ResearchPlanStepV2,
 )
 from human_entity_context import HumanConfirmedEntityContext, HumanResearchClarification
@@ -377,19 +377,31 @@ def _complete_existing_step_upserts(
     return corrections
 
 
+class QuestionPlan(QueryManifestV2):
+    subquestions: list[Subquestion] = Field(min_length=1)
+
+
 class DirectJsonPlanAgent:
     """One full-Plan model invocation followed by deterministic validation."""
 
-    def __init__(self, model: Any) -> None:
+    def __init__(self, model: Any, *, question_coverage=False) -> None:
         self._model = model
+        self.question_coverage = question_coverage
 
     def invoke(self, request: dict[str, Any], config: dict | None = None) -> dict:
-        schema = json.dumps(QueryManifestV2.model_json_schema(), ensure_ascii=False)
+        contract = QuestionPlan if self.question_coverage else QueryManifestV2
+        instruction = (
+            "\nMap every distinct user request to a subquestion with a unique question_id. "
+            "Copy an exact nonempty quote from original_question. If repeated, provide its zero-based "
+            "Unicode character start. Link relevant step_ids and entity_refs from this Plan. "
+            "Steps may serve several requests. Preserve shared context in original_question. "
+            "Do not answer or infer evidence status." if self.question_coverage else "")
+        schema = json.dumps(contract.model_json_schema(), ensure_ascii=False)
         messages = [
             {
                 "role": "system",
                 "content": (
-                    PLAN_ONLY_PROMPT
+                    PLAN_ONLY_PROMPT + instruction
                     + "\nReturn exactly one JSON object matching this schema:\n"
                     + schema
                 ),
@@ -399,7 +411,9 @@ class DirectJsonPlanAgent:
         response = self._model.invoke(messages, config=config)
         payload = _extract_manifest_payload(_message_text(response))
         corrections = _normalize_dependency_output_refs(payload)
-        plan = QueryManifestV2.model_validate(payload)
+        if not self.question_coverage:
+            payload.pop('subquestions',None)
+        plan = contract.model_validate(payload)
         plan._reference_corrections.extend(corrections)
         return {"structured_response": plan, "messages": [response]}
 

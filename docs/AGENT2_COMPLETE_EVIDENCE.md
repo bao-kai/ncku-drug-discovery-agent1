@@ -1,5 +1,13 @@
 # Agent2：保存證據的分批抽取與綜合
 
+## Question coverage handoff (49-01 to 06)
+
+Use `agent2 --question-coverage` or `Agent2EvidenceWorkflow(adapter, question_coverage=True)` for full-run metadata in `material_context.json`. Use a fresh analysis directory when switching. Review reconstructs the context from the execution. Scoped analyses omit run-wide mappings. A plan without subquestions gets one whole-question entry linked to all original steps. An invalid saved mapping fails validation.
+
+The `question_coverage` block retains the question, mapping basis and items with half-open character ranges. Zero-based `plan_status_indices` resolve to `plan_material_status`, preserving separate source states, completion reasons and call IDs. `lookup_origin_indices` resolve to `plan_lookup_gaps` for identifiers seen in a linked step. They do not assign responsibility for a failed requirement. `question_lookup_indices` records direct original-question gaps globally. Follow call IDs to records and their processing ledger. No subquestion is treated as a citation or passed to the model at this stage.
+
+`answer_status` and `evidence_consistency` remain null (unassessed). The separate vocabularies are addressed/partly_addressed/not_addressed and consistent/conflicting/unclear. No coverage scores or new feedback triggers.
+
 ## Offline calibration (47-01 to 05)
 
 Run `python agent2_capacity_audit.py RUN/summary.json` with the pinned tokenizer. It prints a fresh full-selection hosted extraction plan for each scenario without invoking a client, consulting completed cards or writing into the source run. Each row separates input, illustrative JSON output and reasoning allowance. Compare unit hashes before interpreting differences. Long texts can be segmented differently with different budgets. An oversized unsplittable entry stops this audit instead of reporting a partial comparison. The fixed comparison reuses current classified boundaries and measures output only. The length breakdown estimates individual units in isolation, so totals include repeated JSON framing.

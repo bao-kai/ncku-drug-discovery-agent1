@@ -272,7 +272,34 @@ class Agent2MaterialReader:
                     requested_material_satisfied='unassessed; candidate presence is not scientific sufficiency')
 
 
-def analysis_context(reader, view):
+def question_coverage(execution, statuses, gaps):
+    """Link only recorded retrieval provenance. No status here assesses an answer."""
+    from schemas import Subquestion, validate_subquestions
+    manifest = execution['manifest']
+    question = manifest['original_question']
+    steps = [s['step_id'] for s in manifest.get('plan_steps',[])]
+    entities = [e['entity_ref'] for e in manifest.get('entities',[]) if 'entity_ref' in e]
+    raw = manifest.get('subquestions')
+    if raw is None:
+        items = [dict(question_id='Q1',quote=question,start=0,step_ids=steps,entity_refs=entities)]
+    else:
+        if not isinstance(raw,list) or not raw:
+            raise ValueError('Invalid saved subquestion list')
+        parsed = validate_subquestions([Subquestion.model_validate(x) for x in raw],
+                                       question,set(steps),set(entities))
+        items = [item.model_dump() for item in parsed]
+    for item in items:
+        ids = set(item['step_ids'])
+        item['end'] = item['start'] + len(item['quote'])
+        item['plan_status_indices'] = [i for i,s in enumerate(statuses) if s['step_id'] in ids]
+        item['lookup_origin_indices'] = [i for i,g in enumerate(gaps)
+                                         if ids.intersection(g['origin_step_ids'])]
+        item.update(answer_status=None,evidence_consistency=None)
+    return dict(original_question=question, basis='whole_question' if raw is None else 'planner',
+                items=items,question_lookup_indices=[i for i,g in enumerate(gaps) if g['from_original_question']])
+
+
+def analysis_context(reader, view, *, include_questions=False):
     scope=view['scope']
     context=deepcopy(view['context'])
     if not scope and reader.preparation is not None:
@@ -284,4 +311,6 @@ def analysis_context(reader, view):
         gaps = plan_lookup_gaps(reader.execution)
         if gaps:
             context['plan_lookup_gaps'] = gaps
+        if include_questions:
+            context['question_coverage'] = question_coverage(reader.execution,reader.plan_material_status,gaps)
     return context

@@ -17,7 +17,8 @@ from agent2_material import analysis_context
 
 class Agent2EvidenceWorkflow:
     """One model, staged local processing. No source tools, voting, repair or free recursion."""
-    def __init__(self,adapter=None, *, research_classification=False):
+    def __init__(self,adapter=None, *, research_classification=False, question_coverage=False):
+        self.question_coverage = question_coverage
         self.research_classification = research_classification
         self.extraction_schema = ClassifiedExtraction if research_classification else Extraction
         self.synthesis_schema = ClassifiedSynthesis if research_classification else Synthesis
@@ -288,7 +289,7 @@ class Agent2EvidenceWorkflow:
         from evidence_feedback import lookup_options
         self.next_field=1
         self.reader=reader;self.view=reader.select(**scope);self.cards={};self.ledger={};self.calls=[]
-        self.context=analysis_context(reader,self.view)
+        self.context=analysis_context(reader,self.view,include_questions=self.question_coverage)
         self.graph={};self.requests=[];self.readbacks=[];self.readback_outcomes=[];self.level_costs=[];self.halted=False;self.card_states={}
         self.identities=[dict(mention=u.get('mention'),binding={k:v for k,v in u.get('binding',{}).items()
             if k in ('original_mention','status','parent_gene','parent_gene_id','scope')}) for u in self.view['context'].get('identities',[])]
@@ -317,6 +318,8 @@ class Agent2EvidenceWorkflow:
             previous=None
         if self.research_classification:
             identity['research_classification'] = CLASSIFICATION_CONTRACT
+        if 'question_coverage' in self.context:
+            identity['question_coverage'] = 'subquestions_v1'
         fingerprint=digest(identity)
         source_files={k:self.view['material_delivery'].get(k) for k in ('preparation_file','execution_file')}
         source_files.update(summary_file=str(reader.summary_path),organization_file=reader.organization_path)

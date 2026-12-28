@@ -19,8 +19,11 @@ def checked_view(summary, report_path, report):
     identity = {k: manifest[k] for k in ('model_contract', 'extraction_contract', 'synthesis_contract')}
     if 'research_classification' in manifest:
         identity['research_classification'] = manifest['research_classification']
+    if 'question_coverage' in manifest:
+        identity['question_coverage'] = manifest['question_coverage']
+    context = analysis_context(reader,view,include_questions='question_coverage' in identity)
     identity.update(source_run_id=reader.run_id, question=reader.question, scope=view['scope'],
-                    material_view=digest(dict(view=view, context=analysis_context(reader, view))))
+                    material_view=digest(dict(view=view, context=context)))
     if (not reader.preparation or reader.run_id != report.source_run_id or reader.question != report.original_question
             or digest(identity) != report.input_hash or manifest['input_hash'] != report.input_hash):
         raise ValueError('Agent 2 report does not match this saved run')

@@ -30,6 +30,8 @@ def run_grouped(args, invoke):
         inputs = {'summary': str(Path(args.summary).resolve())}
         if getattr(args, 'research_classification', False):
             inputs['research_classification'] = True
+    if getattr(args,'question_coverage',False):
+        inputs['question_coverage'] = True
     entry = dict(group=group, command=args.command, inputs=inputs, models=models, status='running')
     save(record, entry)
     try:

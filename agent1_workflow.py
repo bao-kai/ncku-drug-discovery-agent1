@@ -116,7 +116,7 @@ def execute_plan_run(plan, output_dir, *, organize=False):
     return run, started, execute_run(run, plan, started, organize=organize)
 
 
-def _run_query(run, question, client, started, *, acceptance_case=None, legacy_organizer=False,
+def _run_query(run, question, client, started, *, acceptance_case=None, legacy_organizer=False, question_coverage=False,
                human_confirmed_context: HumanConfirmedEntityContext | None = None,
                research_clarification: HumanResearchClarification | None = None):
     run_id = str(uuid4())
@@ -127,7 +127,7 @@ def _run_query(run, question, client, started, *, acceptance_case=None, legacy_o
     begin_run(run, question, run_id, started, working={'planner_report': PLANNER_REPORT},
               human_confirmed_context=human_confirmed_context, research_clarification=research_clarification)
     model = HostedPlannerModel(client, run)
-    planner = NaturalLanguageResearchPlanner(agent=DirectJsonPlanAgent(model), patch_agent=DirectJsonPatchAgent(model),
+    planner = NaturalLanguageResearchPlanner(agent=DirectJsonPlanAgent(model,question_coverage=question_coverage), patch_agent=DirectJsonPatchAgent(model),
                                              execution_mode=True, capture_model_calls=False)
     report = planner.run_with_report(question, acceptance_case=acceptance_case,
                                      checkpoint_path=run.path(PLANNER_REPORT), max_attempts=4,
@@ -182,14 +182,14 @@ def _diagnose(run, started, exception=None):
     return document
 
 
-def run_query(question, client, output_dir, *, acceptance_case=None, legacy_organizer=False,
+def run_query(question, client, output_dir, *, acceptance_case=None, legacy_organizer=False, question_coverage=False,
               human_confirmed_context: HumanConfirmedEntityContext | None = None,
               research_clarification: HumanResearchClarification | None = None):
     """Returns the run's last manifest document (summary.json)."""
     run = RunDirectory.create(output_dir)  # non-empty directory -> ValueError, outside diagnostic handling
     started = perf_counter()
     try:
-        _run_query(run, question, client, started, acceptance_case=acceptance_case, legacy_organizer=legacy_organizer,
+        _run_query(run, question, client, started, acceptance_case=acceptance_case, legacy_organizer=legacy_organizer, question_coverage=question_coverage,
                    human_confirmed_context=human_confirmed_context, research_clarification=research_clarification)
     except Exception as exc:
         if run.manifest is not None:  # a stop before the first commit leaves no run

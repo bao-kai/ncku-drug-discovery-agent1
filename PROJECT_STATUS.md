@@ -52,6 +52,10 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-28 Question delivery (49-01 to 06)
+
+[Hosted Planner](docs/AGENT1_HANDOFF.md#optional-question-mapping-49-01-to-06) and [full Agent 2 context](docs/AGENT2_COMPLETE_EVIDENCE.md#question-coverage-handoff-49-01-to-06) independently accept `--question-coverage` (default off). Planner subquestions retain verbatim spans and many-to-many step links. Python indexes retrieval status and origin gaps separately. Older plans use the whole question. Answer and consistency judgments are pending. Offline tests only.
+
 ## 2026-12-28 Offline capacity audit (47-01 to 05)
 
 [Audit](docs/AGENT2_COMPLETE_EVIDENCE.md#offline-calibration-47-01-to-05) on Q6 (saved 2026-12-01) kept identical ordered text and positions for 2,339 units in ten scenarios. Hosted off/current 21/58 batches. Off with 2,048 reserved 24. Classified with empty arrays 26, one evidence label 52, one setting label 50, 80-character label excerpts 54, zero/4,096 reasoning allowance 53/68, two findings 111. On fixed current boundaries two findings exceed the budget in 52/58 batches. Of 2,339 units, 1,858 were shorter than 160 characters. Detailed offline breakdown in local outputs/47-audit-20261228/q6.json.

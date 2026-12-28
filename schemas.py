@@ -7,6 +7,7 @@ import re
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
+from pydantic.json_schema import SkipJsonSchema
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 
@@ -376,6 +377,41 @@ class QueryCharacteristicsV2(BaseModel):
         return self
 
 
+AnswerStatus = Literal['addressed', 'partly_addressed', 'not_addressed']
+EvidenceConsistency = Literal['consistent', 'conflicting', 'unclear']
+
+
+class Subquestion(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    question_id: str = Field(pattern=r'^[^\s]+$')
+    quote: str = Field(min_length=1)
+    start: int | None = Field(default=None, ge=0, strict=True)
+    step_ids: list[str] = Field(min_length=1)
+    entity_refs: list[str]
+
+
+def validate_subquestions(items, question, steps, entities):
+    ids = set()
+    for item in items:
+        if item.question_id in ids:
+            raise ValueError('Duplicate subquestion ID')
+        ids.add(item.question_id)
+        if not item.quote.strip():
+            raise ValueError('Empty subquestion quotation')
+        start = item.start
+        if start is None:
+            start = question.find(item.quote)
+            if question.find(item.quote,start+1) >= 0:
+                raise ValueError('Repeated subquestion quotation requires start')
+        if start < 0 or not question.startswith(item.quote,start):
+            raise ValueError('Subquestion must quote the original question exactly')
+        item.start = start
+        for refs, known in ((item.step_ids,steps),(item.entity_refs,entities)):
+            if len(set(refs)) != len(refs) or set(refs)-known:
+                raise ValueError('Duplicate or unknown subquestion reference')
+    return items
+
+
 class QueryManifestV2(BaseModel):
     """Plan-first contract for complex natural-language research questions."""
 
@@ -385,6 +421,7 @@ class QueryManifestV2(BaseModel):
     manifest_id: UUID = Field(default_factory=uuid4)
     original_question: str = Field(min_length=1)
     research_objective: str = Field(min_length=1)
+    subquestions: SkipJsonSchema[list[Subquestion] | None] = Field(default=None, min_length=1, exclude_if=lambda v: v is None)
     entities: list[PlannedEntityV2] = Field(min_length=1)
     plan_steps: list[ResearchPlanStepV2] = Field(min_length=1)
     evidence_requirements: list[str] = Field(min_length=1)
@@ -404,6 +441,8 @@ class QueryManifestV2(BaseModel):
         step_ids = [step.step_id for step in self.plan_steps]
         if len(set(step_ids)) != len(step_ids):
             raise ValueError("step_id values must be unique")
+        if self.subquestions is not None:
+            validate_subquestions(self.subquestions,self.original_question,set(step_ids),set(entity_refs))
         known_steps: set[str] = set()
         ancestors_by_step: dict[str, set[str]] = {}
         known_entities = set(entity_refs)

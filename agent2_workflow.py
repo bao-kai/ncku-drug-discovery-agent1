@@ -11,7 +11,8 @@ from evidence_models import resolve_json_pointer
 from run_records import error_record
 from schemas import Agent2RequestDraft,EvidenceRequest
 from stage_artifacts import Agent2Report,save_agent2_report
-from agent2_scope import scope_catalog,validate_claims,citation_links
+from agent2_scope import scope_catalog,validate_claims,citation_links,validate_assessments
+from agent2_evidence import AssessedSynthesis, AssessedClassifiedSynthesis
 from agent2_material import analysis_context
 
 
@@ -128,7 +129,7 @@ class Agent2EvidenceWorkflow:
             scope_note='Read/assessment coverage is mechanical, not evidence sufficiency, study independence or biomedical approval'))
 
     def _model_node(self,node):
-        view={k:v for k,v in node.items() if k not in ('result','reference','retained','validated_claims')}
+        view={k:v for k,v in node.items() if k not in ('result','reference','retained','validated_claims','question_review')}
         def claim_view(claim):
             return {k:deepcopy(v) for k,v in claim.items() if k!='evidence'}|dict(evidence=[
                 {k:deepcopy(v) for k,v in use.items() if k not in ('citation','source_entities')} for use in claim['evidence']])
@@ -205,6 +206,22 @@ class Agent2EvidenceWorkflow:
     def _cost(self,groups):
         return sum(self.adapter.capacity(self.adapter.request('synthesize',self._node_payload(g),self.synthesis_schema), schema=self.synthesis_schema)['input_estimate'] for g in groups)
 
+    def _synthesis_call(self, group, root):
+        payload = self._node_payload(group)
+        coverage = self.context.get('question_coverage') if root else None
+        if not coverage:
+            return self._call('synthesize',payload,self.synthesis_schema), None
+        questions = deepcopy(coverage)
+        for item in questions['items']:
+            del item['answer_status'], item['evidence_consistency']
+        enriched = dict(payload, question_coverage=questions)
+        request = self.adapter.request('synthesize',enriched,self.assessment_schema)
+        capacity = self.adapter.capacity(request,schema=self.assessment_schema)
+        if capacity['status'] != 'estimated_within_project_bound':
+            return self._call('synthesize',payload,self.synthesis_schema), dict(
+                status='not_assessed',reason='capacity',capacity=capacity)
+        return self._call('synthesize',enriched,self.assessment_schema), None
+
     def _synthesize(self,nodes,label):
         level=0
         while nodes:
@@ -212,7 +229,7 @@ class Agent2EvidenceWorkflow:
             groups=self._pack(nodes,self._node_payload,self.synthesis_schema,'synthesize')
             old_cost=self._cost(groups);new=[]
             for index,group in enumerate(groups):
-                result=self._call('synthesize',self._node_payload(group),self.synthesis_schema)
+                result, review = self._synthesis_call(group, len(groups)==1)
                 try:validated=self._validate_synthesis(result,group)
                 except ValueError as exc:
                     self.calls[-1].update(status='validation_failed',error=error_record(exc))
@@ -230,6 +247,16 @@ class Agent2EvidenceWorkflow:
                           node_dispositions=validated['dispositions'],pending_record_ids=validated['pending_record_ids'],
                           pending_research_needs=inherited_needs,
                           dependencies=[n['id'] for n in group])
+                if isinstance(result, AssessedSynthesis):
+                    try:
+                        links = validate_assessments(result,self.context['question_coverage'],validated['claims'],self.graph)
+                        review = dict(status='validated_links',claim_sources=links)
+                    except ValueError as exc:
+                        # Keep the raw reply in the call artifact, never promote broken links.
+                        node['result'].pop('question_assessments')
+                        review = dict(status='not_assessed',reason='invalid',error=str(exc))
+                if review is not None:
+                    node['question_review'] = review
                 self.graph[nid]=deepcopy(node);new.append(node)
                 self.requests.extend((nid,need) for need in result.evidence_requests)
                 self.readbacks.extend(result.readbacks.values())
@@ -319,7 +346,11 @@ class Agent2EvidenceWorkflow:
         if self.research_classification:
             identity['research_classification'] = CLASSIFICATION_CONTRACT
         if 'question_coverage' in self.context:
-            identity['question_coverage'] = 'subquestions_v1'
+            identity['question_coverage'] = 'question_assessments_v1'
+            self.assessment_schema = AssessedClassifiedSynthesis if self.research_classification else AssessedSynthesis
+            identity['synthesis_contract'] = digest([identity['synthesis_contract'],
+                self.adapter.request('synthesize',self._payload(question_coverage=self.context['question_coverage']),
+                                     self.assessment_schema)])
         fingerprint=digest(identity)
         source_files={k:self.view['material_delivery'].get(k) for k in ('preparation_file','execution_file')}
         source_files.update(summary_file=str(reader.summary_path),organization_file=reader.organization_path)
@@ -539,6 +570,10 @@ class Agent2EvidenceWorkflow:
         complete=root is not None and failure is None and not pending_readbacks and not any(x['status']=='unresolved' for x in self.readback_outcomes)
         complete=complete and all(r['extraction'] in ('completed','not_required','reused') for r in self.ledger.values())
         complete=complete and not (root or {}).get('pending_record_ids')
+        if root and 'question_review' in root:
+            root['question_review']['provisional'] = not complete
+            self.graph[root['id']] = deepcopy(root)
+            save(self.run_dir/'synthesis'/f"{root['id']}.json",root)
         for rid,row in self.ledger.items():
             row['citation_status']='cited' if rid in (root or {}).get('cited_record_ids',[]) else 'not_cited'
             row['synthesis']='completed_selected_scope' if complete else self.card_states.get(rid,{}).get('status','incomplete')

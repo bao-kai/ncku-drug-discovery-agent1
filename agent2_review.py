@@ -4,8 +4,8 @@ from pathlib import Path
 
 from agent2_material import Agent2MaterialReader
 from agent2_nim import digest
-from agent2_scope import citation_links, scope_catalog, validate_claims
-from agent2_evidence import (CLASSIFICATION_CONTRACT, LABEL_VOCABULARIES, Synthesis,
+from agent2_scope import citation_links, scope_catalog, validate_claims, validate_assessments
+from agent2_evidence import (CLASSIFICATION_CONTRACT, LABEL_VOCABULARIES, Synthesis, AssessedSynthesis,
                              compact_labels, native_study_types)
 from agent2_material import analysis_context
 from evidence_models import resolve_json_pointer
@@ -27,12 +27,15 @@ def checked_view(summary, report_path, report):
     if (not reader.preparation or reader.run_id != report.source_run_id or reader.question != report.original_question
             or digest(identity) != report.input_hash or manifest['input_hash'] != report.input_hash):
         raise ValueError('Agent 2 report does not match this saved run')
-    if manifest.get('research_classification') in ('claim_labels_v1', CLASSIFICATION_CONTRACT):
-        _check_classifications(report, view, Path(report_path).parent)
+    classified = manifest.get('research_classification') in ('claim_labels_v1', CLASSIFICATION_CONTRACT)
+    assessed = manifest.get('question_coverage') == 'question_assessments_v1'
+    if classified or assessed:
+        _check_synthesis(report, view, Path(report_path).parent, classified,
+                         context.get('question_coverage') if assessed else None)
     return reader, view
 
 
-def _check_classifications(report, view, directory):
+def _check_synthesis(report, view, directory, classified, coverage):
     # Rebuild from the exact record card, then replay the saved link choices without model calls.
     materials = {f'R{i:06d}': m for i, m in enumerate(view['materials'].values(), 1)}
     catalog, subjects = scope_catalog(materials, view['context'].get('identities', []))
@@ -40,12 +43,30 @@ def _check_classifications(report, view, directory):
     for node in report.graph.values():
         if 'validated_claims' in node:
             children = [report.graph[k] for k in node['dependencies']]
-            result = validate_claims(Synthesis.model_validate(node['result']), children, catalog, subjects)
+            assessment = node.get('question_review')
+            final = report.root and node['id'] == report.root['id']
+            if coverage and final:
+                if not assessment or assessment.get('provisional') != (report.status != 'completed_selected_scope'):
+                    raise ValueError('Missing or inconsistent final question review')
+                if any(report.root.get(k) != node.get(k) for k in ('result','question_review','validated_claims')):
+                    raise ValueError('Final question review differs from graph')
+            assessed = coverage and assessment and assessment.get('status') == 'validated_links'
+            schema = AssessedSynthesis if assessed else Synthesis
+            response = schema.model_validate(node['result'])
+            result = validate_claims(response, children, catalog, subjects)
+            if assessed:
+                links = validate_assessments(response, coverage, result['claims'], report.graph)
+                if links != assessment.get('claim_sources'):
+                    raise ValueError('Question assessment source mismatch')
+            elif assessment and (assessment.get('status') != 'not_assessed'
+                                 or assessment.get('reason') not in ('invalid','capacity')
+                                 or 'claim_sources' in assessment):
+                raise ValueError('Invalid question review status')
             if result['claims'] != node['validated_claims']:
                 raise ValueError('Claim classification or citation mismatch')
             continue
         rid, = node['record_ids']
-        if rid not in materials:
+        if not classified or rid not in materials:
             continue
         material = materials[rid]
         native = native_study_types(material)

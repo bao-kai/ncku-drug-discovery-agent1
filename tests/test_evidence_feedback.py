@@ -143,10 +143,11 @@ def test_wrong_snapshot_and_available_material_never_dispatch(tmp_path, monkeypa
         proposal_candidates(persist_material_run(execution, other), path, 1)
 
 
-@pytest.mark.parametrize('mode', ['ok', 'failed', 'invalid', 'classified'])
+@pytest.mark.parametrize('mode', ['ok', 'failed', 'invalid', 'classified', 'questions'])
 def test_automatic_round_after_plan_followup(tmp_path, monkeypatch, mode):
     classified = mode == 'classified'
-    if classified:
+    questions = mode == 'questions'
+    if classified or questions:
         mode = 'ok'
     import automatic_followup
     from test_automatic_followup import publication
@@ -187,13 +188,20 @@ def test_automatic_round_after_plan_followup(tmp_path, monkeypatch, mode):
             key, = options
             assert options[key]['identifiers'] == {'pmid': '456'}
             need['request_id'] = 'invented' if mode == 'invalid' else key
-        return dict(**claim_response(data), evidence_requests=[need, need])
+        reply = dict(**claim_response(data), evidence_requests=[need, need])
+        if questions:
+            reply['question_assessments'] = [dict(question_id='Q1', answer_status='addressed',
+                evidence_consistency='unclear', reason='Observation available', gap=None,
+                claim_ids=['unknown' if options else 'C1'])]
+        return reply
 
     out = tmp_path / 'analysis'
     flow = runner(NIM(respond), 262144)
-    if classified:
-        flow = type(flow)(flow.adapter, research_classification=True)
+    if classified or questions:
+        flow = type(flow)(flow.adapter, research_classification=classified, question_coverage=questions)
     final = flow.run_saved(summary, out)
+    if questions:
+        assert final['root']['question_review']['claim_sources']['Q1']['C1'] == ['R000001', 'R000002']
     directory = out / 'run_001' / 'feedback'
     if mode == 'invalid':
         assert final['status'] == 'incomplete' and not calls and not directory.exists()

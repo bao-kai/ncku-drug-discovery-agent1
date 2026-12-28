@@ -2,9 +2,11 @@
 import re
 from copy import deepcopy
 from typing import Annotated,Any,ClassVar,Literal
+from pydantic import ValidationError, model_validator
 from pydantic import BaseModel,ConfigDict,Field,StrictInt,WithJsonSchema,field_validator
 from agent2_nim import digest
 from research_classification import EVIDENCE_TYPES
+from schemas import AnswerStatus, EvidenceConsistency
 
 
 class StageModel(BaseModel):
@@ -119,6 +121,50 @@ class ClassifiedSynthesis(Synthesis):
         'and limitations. Retain original roles. Do not treat contrary findings as support when citing a child. '
         'A registration alone gives no outcome. Missing or undetermined labels do not '
         'establish absence. Never rank, cite, or decide support solely from labels. ')
+
+
+class QuestionAssessment(StageModel):
+    question_id: str = Field(min_length=1)
+    answer_status: AnswerStatus
+    evidence_consistency: EvidenceConsistency
+    reason: str = Field(min_length=1)
+    gap: str | None = Field(min_length=1)
+    claim_ids: list[str]
+
+
+class AssessedSynthesis(Synthesis):
+    question_assessments: list[QuestionAssessment]
+
+    @model_validator(mode='wrap')
+    @classmethod
+    def isolate_assessment_errors(cls, data, handler):
+        # Keep the wire strict. A broken assessment block alone must not discard
+        # valid claims or requests. Exact question coverage rejects the empty list.
+        try:
+            return handler(data)
+        except ValidationError as exc:
+            if not isinstance(data, dict) or any(e['loc'][:1] != ('question_assessments',)
+                                                 for e in exc.errors()):
+                raise
+            return handler(dict(data, question_assessments=[]))
+
+    assessment_instruction: ClassVar[str] = (
+        'Assess every question_coverage item exactly once in the context of the original question. '
+        'Give a reason for both axes. Addressed means fully answered, partly_addressed leaves part open, '
+        'not_addressed lacks an answer. Give the remaining gap for any incomplete answer, otherwise null. '
+        'Separately report consistent, conflicting or unclear evidence for comparable subjects and endpoints. '
+        'A fully explained conflict may answer the question. Use unclear for insufficient or incomparable evidence. '
+        'Cite claim_ids from your own claims, never node IDs, steps or retrieval status. '
+        'A full answer needs a supported claim. Partial answers need a supported or needs_review claim. '
+        'Not addressed cannot cite supported claims. Without citations use not_addressed and unclear. '
+        'For conflicting cite a claim with comparable opposing evidence on the same subject, including inherited opposition. '
+        'Do not label comparable opposition consistent. Gaps are not lookup requests. '
+        'Step and lookup indices refer to python_availability.plan_status and plan_lookup_gaps. '
+        'Availability is not an answer. Missing records never establish absence. ')
+
+
+class AssessedClassifiedSynthesis(AssessedSynthesis):
+    label_instruction: ClassVar[str] = ClassifiedSynthesis.label_instruction
 
 
 def leaves(value,path=''):

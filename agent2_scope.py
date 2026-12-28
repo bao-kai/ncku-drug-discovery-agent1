@@ -101,6 +101,66 @@ def _classification(node, link, role, prior_pairs):
     return dict(study_types=node['study_types'], findings=findings)
 
 
+def _comparable_opposition(claim, graph):
+    # Follow each cited subject through the exact child claim. A sibling use
+    # can mention the same subject without citing that child's opposition.
+    pending = [(claim, None)]
+    seen = set()
+    while pending:
+        current, subject = pending.pop()
+        for name, pair in current.get('opposing_evidence', {}).items():
+            if subject is None or name == subject:
+                if any(current['evidence'][i]['comparison_scope'] == 'comparable' for i in pair['contradict']):
+                    return True
+        for use in current['evidence']:
+            for child in use['claim_ids']:
+                for key in use['subject_ids']:
+                    identity = current['subject_dispositions'][key]['canonical_identity']
+                    name = (identity or {}).get('id', key)
+                    link = (use['reference_id'], child, name)
+                    if link in seen or (subject is not None and name != subject):
+                        continue
+                    seen.add(link)
+                    pending.append((graph[use['reference_id']]['validated_claims'][child], name))
+    return False
+
+
+def validate_assessments(response, coverage, claims, graph):
+    """Resolve model judgments only through validated claims from this synthesis."""
+    expected = {item['question_id'] for item in coverage['items']}
+    ids = [row.question_id for row in response.question_assessments]
+    if len(ids) != len(expected) or set(ids) != expected:
+        raise ValueError('Question assessments must cover each question exactly once')
+    links = {}
+    for row in response.question_assessments:
+        refs = row.claim_ids
+        if len(set(refs)) != len(refs) or not set(refs) <= claims.keys():
+            raise ValueError('Duplicate or unknown assessment claim')
+        if row.answer_status != 'addressed' and not row.gap:
+            raise ValueError('Incomplete answer requires a gap')
+        decisions = {claims[c]['support_decision'] for c in refs}
+        if row.answer_status == 'addressed' and (row.gap is not None or 'supported' not in decisions):
+            raise ValueError('Full answer requires a supported claim and no remaining gap')
+        if row.answer_status == 'partly_addressed' and not decisions.intersection({'supported','needs_review'}):
+            raise ValueError('Partial answer requires a cited claim that is not unsupported')
+        if row.answer_status == 'not_addressed' and 'supported' in decisions:
+            raise ValueError('Unanswered item cannot claim a supported answer')
+        comparable = any(_comparable_opposition(claims[cid], graph) for cid in refs)
+        if row.evidence_consistency == 'consistent' and comparable:
+            raise ValueError('Comparable opposing evidence cannot be called consistent')
+        if row.evidence_consistency == 'conflicting' and not comparable:
+            raise ValueError('Conflict requires comparable linked opposing evidence')
+        if not refs and row.evidence_consistency != 'unclear':
+            raise ValueError('Consistency judgment requires cited evidence')
+        links[row.question_id] = {}
+        for cid in refs:
+            records = sorted({r for use in claims[cid]['evidence'] for r in use['source_records']})
+            if not records:
+                raise ValueError('Assessment claim has no source record')
+            links[row.question_id][cid] = records
+    return links
+
+
 def validate_claims(response,nodes,catalog,record_subjects):
     """Normalize real citation lineage separately from whole-batch dependencies."""
     by_id={n['id']:n for n in nodes};links_by_id=citation_links(nodes);used=set();normalized={};pending=set();dispositions={}

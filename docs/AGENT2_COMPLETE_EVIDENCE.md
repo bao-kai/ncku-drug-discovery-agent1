@@ -1,5 +1,18 @@
 # Agent2：保存證據的分批抽取與綜合
 
+## Question assessments (49-07 to 09)
+
+With `--question-coverage` on a full run, only the final group of each synthesis pass receives the question mapping. The existing root request includes it when the estimated input and output fit. Extraction, intermediate groups and scoped runs keep their original requests. A readback can replace the initial answers. Inspect the last root in `report.json`. An incomplete run marks that review provisional. No root means no assessment.
+
+- `root.result.question_assessments` gives one row per question ID with a reason, remaining gap and root claim IDs. The pre-analysis context keeps its null judgment fields.
+- `addressed` requires a supported claim and a null gap. `partly_addressed` requires a supported or needs_review claim and a gap. `not_addressed` requires a gap and cannot cite a supported claim.
+- `evidence_consistency` is independent. An answer can explain a conflict fully. A linked claim with comparable opposing roles on the same subject, including inherited qualifications, rules out `consistent` and is required for `conflicting`. Use `unclear` without citations or when comparability is unknown.
+- `root.question_review.status = validated_links` means Python resolved each question's cited claims to source record IDs in `claim_sources`. Follow each claim's evidence through the graph for exact locations. Review reconstructs the mapping and replays the checks. Opposition follows the same canonical subject along each cited child claim. A separate citation mentioning that subject cannot transfer the conflict. These checks cannot establish that a claim answers the question or that its interpretation is correct.
+
+If the enriched request exceeds capacity, the plain synthesis runs once. The review records `not_assessed` with reason `capacity` and the estimate. An invalid row, inconsistent judgment, missing ID or broken link leaves the entire assessment block `not_assessed` with reason `invalid`. Valid claims and explicit evidence requests survive. Invalid JSON and malformed claims still fail normal model parsing. Gaps never trigger lookups directly. A changed prompt can change model choices, including requests in the existing feedback round.
+
+The enabled contract is `question_assessments_v1`. Start a new output directory when upgrading from `subquestions_v1`, which can repeat extraction calls. Old reports remain reviewable without assessments.
+
 ## Question coverage handoff (49-01 to 06)
 
 Use `agent2 --question-coverage` or `Agent2EvidenceWorkflow(adapter, question_coverage=True)` for full-run metadata in `material_context.json`. Use a fresh analysis directory when switching. Review reconstructs the context from the execution. Scoped analyses omit run-wide mappings. A plan without subquestions gets one whole-question entry linked to all original steps. An invalid saved mapping fails validation.

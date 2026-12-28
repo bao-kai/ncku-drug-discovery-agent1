@@ -13,7 +13,7 @@ from agent2_workflow import Agent2EvidenceWorkflow
 from natural_language_planner import DirectJsonPlanAgent, QuestionPlan
 from schemas import QueryManifestV2
 from test_agent1_workflow import runtime_run
-from test_agent2_complete_evidence import NIM,runner
+from test_agent2_complete_evidence import NIM,runner,claim_response
 from test_executable_inventory import runtime_payload
 
 
@@ -77,7 +77,13 @@ def test_saved_plan_handoff_review_and_old_fallback(tmp_path,monkeypatch,enabled
     reader=Agent2MaterialReader(path/'summary.json')
     assert 'question_coverage' not in analysis_context(reader,reader.select())
     assert 'question_coverage' not in analysis_context(reader,reader.select(source='open_targets'),include_questions=True)
-    client=NIM()
+    def respond(data,client):
+        if 'question_coverage' in data:
+            return dict(**claim_response(data),question_assessments=[
+                dict(question_id=item['question_id'],answer_status='addressed',evidence_consistency='unclear',
+                     reason='Claim covers this item',gap=None,claim_ids=['C1'])
+                for item in data['question_coverage']['items']])
+    client=NIM(respond)
     flow=Agent2EvidenceWorkflow(runner(client).adapter,question_coverage=True)
     report=flow.run(reader,tmp_path/'analysis')
     assert report['status']=='completed_selected_scope',report['error']
@@ -90,7 +96,8 @@ def test_saved_plan_handoff_review_and_old_fallback(tmp_path,monkeypatch,enabled
         assert row['quote']==reader.question[row['start']:row['end']]
         assert row['plan_status_indices']
     assert list(review_packets(reader.summary_path,root/'report.json'))
-    assert 'question_coverage' not in json.dumps(client.requests)
+    assert set(report['root']['question_review']['claim_sources'])=={q['question_id'] for q in coverage['items']}
+    assert 'question_coverage' in json.loads(client.requests[-1]['messages'][1]['content'])
     with pytest.raises(ValueError,match='incompatible'):
         runner(client).run(reader,tmp_path/'analysis')
 

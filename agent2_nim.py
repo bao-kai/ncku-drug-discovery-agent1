@@ -65,8 +65,15 @@ def _output_example(payload,hosted=False,classified=False):
             subjects=[dict(id='subject',kind='unknown',label='Applicable subject')],
             evidence=[dict(link_id=key,applies_to=[0],role='unconfirmed') for key in selected],
             limitations=['Limited to the original source, conditions and subject scope'])
-        return dict(claims=claims,summary_claims={key:True for key in claims},not_used=unused,
-            readbacks={},evidence_requests=[])
+        result = dict(claims=claims,summary_claims={key:True for key in claims},not_used=unused,
+                      readbacks={},evidence_requests=[])
+        if 'question_coverage' in payload:
+            result['question_assessments'] = [
+                dict(question_id=q['question_id'],answer_status='partly_addressed',evidence_consistency='unclear',
+                     reason='The observations cover only a subset of the requested conditions.',
+                     gap='The remaining conditions have no comparable evidence.',claim_ids=list(claims)[:2])
+                for q in payload['question_coverage']['items']]
+        return result
     return None
 
 
@@ -104,6 +111,9 @@ def wire_schema(stage,payload,schema):
         quotes['quotes']=_closed(quotes['quotes'],units)
     elif stage=='synthesize':
         nodes=list(payload.get('nodes',{}));links=list(payload.get('citation_links',{}))
+        if 'question_coverage' in payload:
+            ids = [q['question_id'] for q in payload['question_coverage']['items']]
+            wire['$defs']['QuestionAssessment']['properties']['question_id']['enum'] = ids
         for name in ('UnusedBatch','ResearchNeed'):
             props=wire['$defs'][name]['properties'];props['references']=_closed(props['references'],nodes)
         if links:
@@ -168,6 +178,7 @@ class NimAgent2Adapter:
                                 'or the question, else null. ' if payload.get('followup_options')
                                 else 'No source lookup available; leave request_id null. ')
         stage_instruction += getattr(schema, 'label_instruction', '')
+        stage_instruction += getattr(schema, 'assessment_instruction', '')
         message_schema=shown.model_json_schema()
         if stage=='synthesize':
             # Omit redundant display titles from the prompt, keeping the full wire contract.

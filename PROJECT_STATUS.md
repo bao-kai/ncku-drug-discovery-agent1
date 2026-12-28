@@ -52,9 +52,13 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-28 Question assessments (49-07 to 09)
+
+Full Agent 2 runs with `--question-coverage` now [assess each question](docs/AGENT2_COMPLETE_EVIDENCE.md#question-assessments-49-07-to-09) in root synthesis. Answer completeness and evidence consistency are separate. Python checks the question set, gaps, claim links and source records again at review. Capacity fallback and invalid links leave the assessment unavailable. No new lookup trigger or assessment call. The flag stays off by default. Use a fresh directory for `question_assessments_v1`. Earlier reports remain reviewable. Offline mocks check structure only. Live answer quality and actual capacity remain unverified.
+
 ## 2026-12-28 Question delivery (49-01 to 06)
 
-[Hosted Planner](docs/AGENT1_HANDOFF.md#optional-question-mapping-49-01-to-06) and [full Agent 2 context](docs/AGENT2_COMPLETE_EVIDENCE.md#question-coverage-handoff-49-01-to-06) independently accept `--question-coverage` (default off). Planner subquestions retain verbatim spans and many-to-many step links. Mapped repairs can update references and the handoff lists unlinked steps. Python indexes retrieval status and origin gaps separately. Older plans use the whole question. Answer and consistency judgments are pending. Offline tests only.
+[Hosted Planner](docs/AGENT1_HANDOFF.md#optional-question-mapping-49-01-to-06) and [full Agent 2 context](docs/AGENT2_COMPLETE_EVIDENCE.md#question-coverage-handoff-49-01-to-06) independently accept `--question-coverage` (default off). Planner subquestions retain verbatim spans and many-to-many step links. Mapped repairs can update references and the handoff lists unlinked steps. Python indexes retrieval status and origin gaps separately. Older plans use the whole question. This stage leaves answer and consistency judgments to synthesis. Offline tests only.
 
 ## 2026-12-28 Offline capacity audit (47-01 to 05)
 

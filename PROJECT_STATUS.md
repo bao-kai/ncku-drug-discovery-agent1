@@ -52,6 +52,12 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-30 Model availability and failure handling (51, 57, 58)
+
+One synthetic streaming request per configured role, capped at 512 output tokens. GLM 5.3 Flash Planner returned the expected JSON. Ultra 550B Agent 2 returned HTTP 404 for the hosted schema request. No fallback or source call. This checks availability at the time of the probe only. Live Agent 2 acceptance remains pending.
+
+[Agent 2](docs/AGENT2_COMPLETE_EVIDENCE.md#extraction-recovery-and-synthesis-pressure-2026-12-28-46-and-50) stops fresh extraction calls after three consecutive local failures and continues reading checkpoints. [Invalid feedback proposals](docs/AUTOMATIC_FOLLOWUP.md#proposal-isolation-58) are recorded individually without losing valid claims or sibling requests. The existing one-round limit and strict claim checks remain. Tested offline.
+
 ## 2026-12-29 Question feedback and final report (49-10 to 12)
 
 Full Agent 2 runs with `--question-feedback` [link remaining gaps to selected requests](docs/AGENT2_COMPLETE_EVIDENCE.md#question-feedback-and-final-report-49-10-to-12). Shared lookups run once in the existing feedback round. The final `report.json` includes retrieval state, answer, consistency, claims, outstanding gap and lookup outcomes by question under `material_status.question_report`. Review replays link and report checks. Use a fresh analysis directory for `question_feedback_v1`. The option remains off by default. Offline verification does not establish semantic relevance or live model quality.

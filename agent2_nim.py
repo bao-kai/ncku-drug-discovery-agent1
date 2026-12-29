@@ -259,7 +259,8 @@ class NimAgent2Adapter:
             raise Agent2ModelError(result)
         model=hosted_model(schema) if self.role.output_mode==HOSTED_JSON_SCHEMA else schema
         try:
-            parsed=model.model_validate(parse_json_object(result['response_text']))
+            data = parse_json_object(result['response_text'])
+            parsed = model.from_reply(data, payload) if stage == 'synthesize' else model.model_validate(data)
             if model is not schema:parsed=parsed.decode()
         except ValueError as exc:
             # Preserve JSON/Pydantic error types for callers. Configuration errors are not reply errors.

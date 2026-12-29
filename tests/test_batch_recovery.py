@@ -126,3 +126,49 @@ def test_reject_modified_batch_checkpoint(tmp_path):
     path.write_text(json.dumps(saved))
     with pytest.raises(ValueError,match='checkpoint mismatch'):
         runner(NIM(),30000).run(reader,out,source='europe_pmc')
+
+
+@pytest.mark.parametrize('mode',[HOSTED_JSON_SCHEMA, ORDINARY_JSON])
+def test_consecutive_failures_stop_only_new_calls(tmp_path, mode):
+    reader = papers(tmp_path,['a'*44000])
+    out = tmp_path/'out'
+    def run(client):
+        return runner(client,30000).run(reader,out,source='europe_pmc')
+
+    first = NIM(lambda data, c: '{' if len(c.requests) in (1,2,4,5) else None, mode)
+    initial = run(first)
+    assert len(first.requests) >= 6
+    assert [c.get('consecutive_local_failures') for c in initial['calls'][:6]] == [1,2,None,1,2,None]
+
+    retry = NIM(lambda data, c: '{',mode)
+    report = run(retry)
+    assert report['status']=='incomplete' and not report['root']
+    assert '1 uncached batches not attempted' in str(report['error'])
+    assert retry.requests == [first.requests[i] for i in (0,1,3)]
+    assert [c['status'] for c in report['calls'][:5]] == ['failed','failed','reused','failed','reused']
+    states = report['ledger']['R000001']['units']
+    for unit in payload(first.requests[4])['text_units']:
+        assert states[unit['unit_id']]['status']=='unprocessed'
+    resumed = NIM(mode=mode)
+    run(resumed)
+    assert [r for r in resumed.requests if 'text_units' in payload(r)] == [
+        first.requests[i] for i in (0,1,3,4)]
+
+
+def test_mixed_local_faults_share_the_limit(tmp_path):
+    class Faults(NIM):
+        def create(self,**request):
+            self.requests.append(request)
+            if len(self.requests)==1:
+                return FakeStream([chunk('{'),chunk(finish='stop')])
+            if len(self.requests)==2:
+                return FakeStream([chunk('{}'),chunk(finish='length')])
+            units = payload(request)['text_units']
+            reply = dict(accounts={u['unit_id']:'read' for u in units},
+                         findings=[dict(quotes={units[0]['unit_id']:'wrong quotation'})])
+            return FakeStream([chunk(json.dumps(reply)),chunk(finish='stop')])
+    client = Faults(mode=ORDINARY_JSON)
+    result = runner(client,30000).run(papers(tmp_path,['x'*32000]),tmp_path/'out',source='europe_pmc')
+    assert [c['status'] for c in result['calls']]==['failed','failed','validation_failed']
+    assert '3 consecutive local extraction failures' in str(result['error'])
+    assert result['model_invocations']==3 and result['root'] is None

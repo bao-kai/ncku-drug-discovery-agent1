@@ -2,7 +2,7 @@
 import re
 from copy import deepcopy
 from typing import Annotated,Any,ClassVar,Literal
-from pydantic import ValidationError, model_validator
+from pydantic import PrivateAttr, ValidationError, model_validator
 from pydantic import BaseModel,ConfigDict,Field,StrictInt,WithJsonSchema,field_validator
 from agent2_nim import digest
 from research_classification import EVIDENCE_TYPES
@@ -102,8 +102,47 @@ class ResearchNeed(StageModel):
     reason: str = Field(min_length=1)
     references: dict[str,Literal[True]] = Field(default_factory=dict)
 
+    def rejection(self, nodes, options):
+        if not set(self.references) <= nodes:
+            return 'unknown_reference'
+        if self.request_id is None:
+            return None
+        option = options.get(self.request_id)
+        if not option:
+            return 'unknown_request_id'
+        if not (option['from_question'] or set(option['nodes']).intersection(self.references)):
+            return 'unrelated_reference'
+        return None
+
 
 class Synthesis(StageModel):
+    _rejected_requests: list[dict] = PrivateAttr(default_factory=list)
+
+    @classmethod
+    def from_reply(cls, data, payload):
+        """Filter only model proposals. Saved graph validation stays strict."""
+        rows = data.get('evidence_requests', [])
+        rejected, accepted = [], []
+        if not isinstance(rows, list):
+            rejected.append(dict(index=None, reason='invalid_list'))
+            rows = []
+        nodes = set(payload.get('nodes', {}))
+        options = payload.get('followup_options', {})
+        for index, row in enumerate(rows):
+            try:
+                need = ResearchNeed.model_validate(row)
+            except ValidationError:
+                reason = 'invalid_request'
+            else:
+                reason = need.rejection(nodes, options)
+            if reason:
+                rejected.append(dict(index=index, reason=reason))
+            else:
+                accepted.append(need)
+        result = cls.model_validate(dict(data, evidence_requests=accepted))
+        result._rejected_requests = rejected
+        return result
+
     claims: dict[str,ResearchClaim]
     summary_claims: dict[str,Literal[True]] = Field(default_factory=dict)
     not_used: list[UnusedBatch] = Field(default_factory=list)

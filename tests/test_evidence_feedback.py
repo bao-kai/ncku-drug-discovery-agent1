@@ -204,7 +204,10 @@ def test_automatic_round_after_plan_followup(tmp_path, monkeypatch, mode):
         assert final['root']['question_review']['claim_sources']['Q1']['C1'] == ['R000001', 'R000002']
     directory = out / 'run_001' / 'feedback'
     if mode == 'invalid':
-        assert final['status'] == 'incomplete' and not calls and not directory.exists()
+        assert final['status'] == 'completed_selected_scope' and not calls and not directory.exists()
+        assert final['root']['validated_claims'] and not final['evidence_requests']
+        assert final['calls'][-1]['rejected_requests'] == [
+            dict(index=i, reason='unknown_request_id') for i in (0,1)]
         return
     assert calls == ['456']
     assert rounds == ([1] if mode == 'failed' else [1, 0])
@@ -309,3 +312,73 @@ def test_changed_text_invalidates_only_affected_card(tmp_path):
     assert all(Path(ref['execution_file']).parent == second for rid,ref in after['source_references'].items()
                if rid in ids)
     assert list(review_packets(updated.summary_path, Path(after['artifacts'])/'report.json'))
+
+
+@pytest.mark.parametrize('mode',['hosted_json_schema','ordinary_json'])
+def test_rejected_needs_are_isolated_before_feedback(tmp_path,monkeypatch,mode):
+    import automatic_followup
+    from test_automatic_followup import publication
+    from test_question_feedback import flow
+    from test_question_assessments import answer
+    calls = []
+    def lookup(pmid):
+        calls.append(pmid)
+        return publication(pmid)
+    monkeypatch.setitem(automatic_followup.TOOLS,'get_publication_by_pmid',lookup)
+    execution = trial_execution()
+    execution['manifest']['original_question']='Review the saved observation'
+    summary = persist_material_run(execution,tmp_path)
+    selected = []
+    def respond(data,client):
+        if 'nodes' not in data:
+            return
+        assert 'rejected_requests' not in json.dumps(data)
+        reply = claim_response(data)
+        if data['followup_options']:
+            key, = data['followup_options']
+            need = dict(request_id=key, requested_material='Abstract',reason='Missing context',
+                        references={k:True for k in data['nodes']})
+            selected.append(need)
+            reply['evidence_requests'] = [None,dict(need,reason=' '),dict(need,references={'fake':True}),
+                need,dict(need,request_id='invented'),dict(need,references={})]
+            reply['question_assessments'] = [answer(answer_status='partly_addressed',gap='missing',
+                                                    request_ids=['invented',key])]
+        else:
+            reply['evidence_requests'] = selected
+            reply['question_assessments'] = [answer()]
+        return reply
+    final = flow(NIM(respond,mode)).run_saved(summary,tmp_path/'out')
+    assert calls==['456'] and final['status']=='completed_selected_scope',final['error']
+    assert final['calls'][-1]['rejected_requests']==[dict(index=0,reason='unknown_request_id')]
+    assert final['evidence_requests']==[]
+    feedback = final['material_status']['agent2_feedback']
+    initial = json.loads(Path(feedback['initial_report']).read_bytes())
+    assert len(initial['evidence_requests'])==1
+    assert initial['root']['result']['evidence_requests']==selected
+    assert initial['root']['question_review']['request_links']['Q1']['rejected'][0]['reason']=='not_selected'
+    assert [(r['index'],r['reason']) for r in initial['calls'][-1]['rejected_requests']]==[
+        (0,'invalid_request'),(1,'invalid_request'),(2,'unknown_reference'),
+        (4,'unknown_request_id'),(5,'unrelated_reference')]
+    assert list(review_packets(summary,feedback['initial_report']))
+    assert list(review_packets(feedback['snapshot'],Path(final['artifacts'])/'report.json'))
+
+
+@pytest.mark.parametrize('bad',['claim','citation','readback','none'])
+def test_rejection_does_not_relax_other_contracts(tmp_path,bad):
+    def respond(data,client):
+        if 'nodes' not in data:
+            return
+        reply=claim_response(data)
+        reply['evidence_requests']=None
+        if bad=='claim':
+            reply['claims']['C1']['statement']=''
+        if bad=='citation':
+            reply['claims']['C1']['evidence'][0]['link_id']='unknown'
+        if bad=='readback':
+            reply['readbacks']={'bad':dict(record_id='missing',field_path='/x',start=0,end=1)}
+        return reply
+    report=runner(NIM(respond)).run_saved(persist_material_run(trial_execution(),tmp_path),tmp_path/'out')
+    assert (report['status']=='completed_selected_scope') == (bad=='none')
+    if bad=='none':
+        assert report['calls'][-1]['rejected_requests']==[dict(index=None,reason='invalid_list')]
+    assert not report['evidence_requests']

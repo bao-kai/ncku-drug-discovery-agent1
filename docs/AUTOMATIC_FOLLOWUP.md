@@ -1,5 +1,9 @@
 # One-round evidence follow-up
 
+## Proposal isolation (58)
+
+Agent 2 checks each `evidence_requests` row in the original model response before propagating needs or linking question gaps. The synthesis call in `model_calls.json` and the report records `rejected_requests` with zero-based indices and reasons. A non-list value rejects the field with `invalid_list` and null index. An invalid row, unknown reference, unknown request ID or unrelated option drops only that row. See `raw_result.json` for the original reply and `parsed.json` for accepted proposals. Valid claims and other requests survive. A request without an ID remains a proposal only. Reanalysis has no available options, so any repeated lookup ID is rejected and cannot start a second round.
+
 ## Question links (49-10 to 12)
 
 For [full Agent 2 question coverage](AGENT2_COMPLETE_EVIDENCE.md#question-feedback-and-final-report-49-10-to-12), a selected proposal can serve multiple questions. Each linked proposal origin in `requests.json` and the saved execution carries its `request_id` and a `question_gaps` mapping from question ID to the original gap. One native call serves all origins of the same request. Only validated explicit research requests initiate lookups. An assessment by itself cannot dispatch anything. This leaves the earlier Agent 1 Plan round unchanged.

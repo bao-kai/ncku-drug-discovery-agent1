@@ -16,6 +16,9 @@ from agent2_evidence import AssessedSynthesis, AssessedClassifiedSynthesis, Feed
 from agent2_material import analysis_context
 
 
+MAX_CONSECUTIVE_LOCAL_FAILURES = 3
+
+
 class Agent2EvidenceWorkflow:
     """One model, staged local processing. No source tools, voting, repair or free recursion."""
     def __init__(self,adapter=None, *, research_classification=False, question_coverage=False, question_feedback=False):
@@ -52,6 +55,8 @@ class Agent2EvidenceWorkflow:
         row['status']='attempted'
         try:
             response=self.adapter.complete(stage,payload,schema,folder)
+            if stage == 'synthesize' and response._rejected_requests:
+                row['rejected_requests'] = response._rejected_requests
             row['status']='response_parsed'
             return response
         except Exception as exc:
@@ -189,14 +194,10 @@ class Agent2EvidenceWorkflow:
     def _validate_synthesis(self,response,nodes):
         ids={n['id'] for n in nodes}
         normalized=validate_claims(response,nodes,self.subject_catalog,self.record_subjects)
-        if any(not set(need.references)<=ids for need in response.evidence_requests):raise ValueError('Unknown research request reference')
         from evidence_feedback import batch_options
         options=batch_options(self.lookups,nodes)
-        for need in response.evidence_requests:
-            if need.request_id is None:continue
-            option=options.get(need.request_id)
-            if not option or not (option['from_question'] or set(option['nodes']).intersection(need.references)):
-                raise ValueError('Unknown or unrelated follow-up option')
+        if any(need.rejection(ids, options) for need in response.evidence_requests):
+            raise ValueError('Unvalidated research request')
         requests=[]
         for r in response.readbacks.values():
             if r.record_id not in self.record_map:raise ValueError('Unknown original record readback reference')
@@ -452,6 +453,7 @@ class Agent2EvidenceWorkflow:
                 if row['extraction']=='pending':row.update(extraction='capacity_blocked',error=str(exc))
         save(self.run_dir/'text_plan.json',list(all_units.values()));save(self.run_dir/'initial_ledger.json',self.ledger)
         extraction_failed = False
+        streak = skipped = 0
         reused_ids = set(reused)
         for batch in batches:
             units=[u for group in batch for u in group]
@@ -462,6 +464,11 @@ class Agent2EvidenceWorkflow:
             payload = self._text_payload(units)
             key = digest([fingerprint, payload])
             checkpoint = batch_cache/f'{key[:16]}.json'
+            if not checkpoint.exists() and len(pending) != len(units):
+                units = pending
+                payload = self._text_payload(units)
+                key = digest([fingerprint, payload])
+                checkpoint = batch_cache/f'{key[:16]}.json'
             if checkpoint.exists():
                 saved = json.loads(checkpoint.read_bytes())
                 if saved['key'] != key or saved['hash'] != digest([key, saved['artifact'], saved['response']]):
@@ -472,11 +479,9 @@ class Agent2EvidenceWorkflow:
                 self.calls.append(dict(stage='extract',number=len(self.calls)+1,status='reused',
                                        input_hash=digest(payload),artifact=artifact,absent=list(parsed.absent)))
             else:
-                if len(pending) != len(units):
-                    units = pending
-                    payload = self._text_payload(units)
-                    key = digest([fingerprint, payload])
-                    checkpoint = batch_cache/f'{key[:16]}.json'
+                if streak >= MAX_CONSECUTIVE_LOCAL_FAILURES:
+                    skipped += 1
+                    continue
                 before_call = len(self.calls)
                 try:
                     parsed=self._call('extract',payload,self.extraction_schema)
@@ -489,11 +494,15 @@ class Agent2EvidenceWorkflow:
                     extraction_failed = True
                     if len(self.calls) == before_call or self.calls[-1]['status'] not in ('failed','validation_failed'):
                         self.halted = True
+                    if not self.halted:
+                        streak += 1
+                        self.calls[-1]['consecutive_local_failures'] = streak
                     for unit in units:
                         self.ledger[unit['record_id']]['units'][unit['unit_id']].update(
                             status='failed',read_status='failed',error=error_record(exc))
                     save(self.run_dir/'model_calls.json',self.calls)
                     continue
+                streak = 0
                 artifact = self.calls[-1]['artifact']
                 self.calls[-1]['absent']=list(parsed.absent)
                 save(self.run_dir/'model_calls.json',self.calls)
@@ -555,6 +564,9 @@ class Agent2EvidenceWorkflow:
                     references[rid]=ref;save(self.run_dir/'cards'/f'{rid}.json',self.cards[rid])
         root=None;failure=None;pending_readbacks=[]
         try:
+            if skipped:
+                raise RuntimeError(f'Stopped after {streak} consecutive local extraction failures, '
+                                   f'{skipped} uncached batches not attempted')
             if self.halted or extraction_failed:raise RuntimeError('Model interrupted/invalid; remaining planned work is not completed')
             nodes=[]
             for card in self.cards.values():

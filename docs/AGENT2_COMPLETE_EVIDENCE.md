@@ -1,5 +1,9 @@
 # Agent2：保存證據的分批抽取與綜合
 
+## Model selection (51-3)
+
+[Agent 2 selection](MODEL_CONFIGURATION.md#agent-2-selection-51-3) applies to both model stages. Keep a separate analysis directory for experimental `NIM_AGENT2_MODEL=lightning`. Switching models does not bypass local coverage or citation validation. An HTTP success or a readable partial result alone does not demonstrate completed analysis.
+
 ## Question feedback and final report (49-10 to 12)
 
 Use `agent2 --question-feedback` on a full run and open the final `report.json` printed by the CLI. The enabled contract is `question_feedback_v1`. Use a separate output directory. The original `--question-coverage` remains the assessment-only comparison. The new option includes assessment automatically. Older reports remain reviewable. The flag stays off by default and scoped requests are unchanged.
@@ -33,6 +37,8 @@ Use `agent2 --question-coverage` or `Agent2EvidenceWorkflow(adapter, question_co
 `answer_status` and `evidence_consistency` remain null (unassessed). The separate vocabularies are addressed/partly_addressed/not_addressed and consistent/conflicting/unclear. No coverage scores or new feedback triggers.
 
 ## Offline calibration (47-01 to 05)
+
+The standalone audit reads `NIM_AGENT2_MODEL` from the process environment only. Export `lightning` explicitly for Lightning, or use `ultra` to reproduce the historical Q6 baseline. Check the recorded model contract.
 
 Run `python agent2_capacity_audit.py RUN/summary.json` with the pinned tokenizer. It prints a fresh full-selection hosted extraction plan for each scenario without invoking a client, consulting completed cards or writing into the source run. Each row separates input, illustrative JSON output and reasoning allowance. Compare unit hashes before interpreting differences. Long texts can be segmented differently with different budgets. An oversized unsplittable entry stops this audit instead of reporting a partial comparison. The fixed comparison reuses current classified boundaries and measures output only. The length breakdown estimates individual units in isolation, so totals include repeated JSON framing.
 

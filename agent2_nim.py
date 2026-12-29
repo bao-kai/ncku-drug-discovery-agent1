@@ -1,4 +1,4 @@
-"""Agent2-only 550B NIM calls and existing-tool capacity estimates; no retrieval."""
+"""Agent2-only Nemotron NIM calls and existing-tool capacity estimates; no retrieval."""
 import hashlib
 import json
 import os
@@ -274,7 +274,7 @@ class NimAgent2Adapter:
         parent=self
         class Structured:
             def invoke(self,messages):
-                # The earlier single-slice entry is kept, but its new default is 550B.
+                # The earlier single-slice entry uses the same Agent 2 role.
                 from tempfile import TemporaryDirectory
                 with TemporaryDirectory(prefix='agent2_nim_') as temp:
                     return parent.complete('single_slice',{'messages':messages},schema,Path(temp)/'call')

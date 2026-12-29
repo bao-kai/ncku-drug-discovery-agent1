@@ -51,6 +51,19 @@ def _planner_role():
                    ORDINARY_JSON, 1)
 
 
+def _agent2_role():
+    selection = os.getenv('NIM_AGENT2_MODEL', '').strip() or 'ultra'
+    models = {'ultra': 'nvidia/nemotron-3-ultra-550b-a55b',
+              'lightning': 'nvidia/nemotron-3.5-lightning-30b-a3b'}
+    if selection not in models:
+        raise ValueError('NIM_AGENT2_MODEL must be ultra or lightning')
+    return NimRole('agent2', models[selection],
+                   {'temperature': 1, 'top_p': 0.95, 'max_tokens': 16384,
+                    'extra_body': {'chat_template_kwargs': {'enable_thinking': selection == 'ultra'}},
+                    'stream': True},
+                   HOSTED_JSON_SCHEMA, 1)
+
+
 ROLES = {r.name: r for r in (
     # Natural-language -> Plan JSON; repair is the planner workflow's own bounded loop, not a transport retry.
     _planner_role(),
@@ -61,10 +74,7 @@ ROLES = {r.name: r for r in (
             HOSTED_JSON_SCHEMA, 2),
     # Agent 2 extraction and synthesis: one model for both stages, strict local JSON parsing, no repair.
     # Output mode = default only: NimAgent2Adapter(output_mode=ORDINARY_JSON) keeps the message-only ablation runnable.
-    NimRole('agent2', 'nvidia/nemotron-3-ultra-550b-a55b',
-            {'temperature': 1, 'top_p': 0.95, 'max_tokens': 16384,
-             'extra_body': {'chat_template_kwargs': {'enable_thinking': True}}, 'stream': True},
-            HOSTED_JSON_SCHEMA, 1),
+    _agent2_role(),
     # Retained initial source-support checker (evidence_semantic_checker); no production caller.
     NimRole('semantic_checker', 'nvidia/nemotron-3-ultra-550b-a55b',
             {'temperature': 1, 'top_p': 0.95, 'max_tokens': 16384,

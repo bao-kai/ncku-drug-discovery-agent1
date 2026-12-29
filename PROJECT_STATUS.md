@@ -52,6 +52,14 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-30 Agent 2 availability and reversible selection (51-2 and 51-3)
+
+NIM listed Ultra but a minimal plain completion also returned HTTP 404 with an account-specific function lookup error. The failure therefore occurs even without a hosted schema. It does not establish a global outage or a specific entitlement change.
+
+[Agent 2 selection](docs/MODEL_CONFIGURATION.md#agent-2-selection-51-3) defaults to Ultra. `NIM_AGENT2_MODEL=lightning` is experimental, thinking off, no automatic substitution. Switch directories with the model and restore Ultra to resume original runs. The Planner setting is independent. Lightning parsed extraction on two scoped synthetic trials but neither finished. One synthesis repeated a JSON key. The other first cited a record but failed node coverage after readback. See local outputs/51-2-lightning-20261230 and outputs/51-2-synthetic-20261230. Citation and JSON validation remain strict.
+
+A separate GLM 5.3 Flash probe passed minimal hosted JSON, extraction and first synthesis. The readback synthesis ended with `length` at a configured limit of 16,384, leaving the run incomplete (outputs/51-2-glm-20261230). The probe used an injected UTF-8 byte estimator, without a verified GLM tokenizer. GLM remains a Planner option only. No replacement has passed full Agent 2 acceptance. No research sources were queried.
+
 ## 2026-12-30 Model availability and failure handling (51, 57, 58)
 
 One synthetic streaming request per configured role, capped at 512 output tokens. GLM 5.3 Flash Planner returned the expected JSON. Ultra 550B Agent 2 returned HTTP 404 for the hosted schema request. No fallback or source call. This checks availability at the time of the probe only. Live Agent 2 acceptance remains pending.

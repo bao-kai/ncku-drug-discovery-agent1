@@ -1,6 +1,9 @@
 """Offline suite: no socket requests; existing cases default to missing UniProt data."""
+import os
 import socket
 import pytest
+# Keep frozen Ultra fixtures independent of a local CLI selection.
+os.environ['NIM_AGENT2_MODEL'] = 'ultra'
 import query_uniprot
 
 

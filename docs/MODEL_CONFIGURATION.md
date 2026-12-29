@@ -10,6 +10,19 @@ or research-source calls were made during implementation. See
 
 Since 2026-12-19 the tokenizer is a declared dependency: `tokenizers==0.23.3` in `requirements.txt`, and `python agent.py setup-tokenizer` downloads `tokenizer.json` from `https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-NVFP4/resolve/02462641f13d3af838b904f48195b9bb8a1e4ebc/tokenizer.json` into the git-ignored `model_assets/nemotron_tokenizer/`, keeping it only if its SHA256 is `623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7` (`nemotron_tokenizer.py`). The Lightning repos ship the byte-identical file, so one tokenizer serves both models. Nothing from the model repo is committed. `NimAgent2Adapter` without an injected counter fails at construction, naming the setup command, when the package or the verified file is missing.
 
+## Agent 2 selection (51-3)
+
+Set `NIM_AGENT2_MODEL` before starting the command. The CLI loads the local `.env` without overriding an existing process variable. Python callers set it before importing `model_roles`. Restart after changing it.
+
+| Value | Model | Thinking | Status |
+| --- | --- | --- | --- |
+| `ultra`, empty or unset | [Nemotron 3 Ultra 550B](https://build.nvidia.com/nvidia/nemotron-3-ultra-550b-a55b/modelcard) | on | Original default |
+| `lightning` | [Nemotron 3.5 Lightning 30B](https://build.nvidia.com/nvidia/nemotron-3.5-lightning-30b-a3b/modelcard) | off | Experimental, failed live synthesis checks |
+
+Both settings use the same pinned Nemotron tokenizer, the same output-mode choices and one attempt. There is no automatic fallback. An unsupported selection fails at role initialization. Planner and Organizer selections are independent. The selection covers extraction, synthesis and the older default single-slice adapter.
+
+Use a separate output directory per model. The model and generation parameters are part of the analysis identity. To return to Ultra, restore `ultra` and resume its original directory with otherwise matching settings. Grouped experiments record the role in `experiment.json`. Classified runs reserve 2,048 reasoning tokens with Ultra and zero with Lightning. This can change batch boundaries. For the standalone capacity audit, export the variable in the process environment before launch. Its `current` scenario follows that selection.
+
 ## Hosted NIM roles (`model_roles.py`)
 
 Since 2026-12-19 every hosted NVIDIA NIM role is one entry in `model_roles.ROLES`: model, endpoint, generation parameters, output mode, `max_attempts` (client requests per logical completion; a second only after a qualifying service 503), SDK timeout, SDK retries (always 0). The table lists defaults. The hosted Planner in `agent.py run-query` reads `NIM_PLANNER_MODEL` at startup. Set it in the project's `.env` to `glm-flash` for `z-ai/glm-5.3-flash` without Nemotron's thinking parameter. Set it to `ultra` or remove it to restore the original model and parameters. Existing process environment variables take precedence. Restart the command after a change. Library users set the environment before importing model_roles. No automatic failover. Other roles, including Agent 2, stay independent.
@@ -18,7 +31,7 @@ Since 2026-12-19 every hosted NVIDIA NIM role is one entry in `model_roles.ROLES
 |---|---|---|---|---|
 | `planner` | `nvidia/nemotron-3-ultra-550b-a55b`, thinking on | ordinary JSON | 1 | `agent1_workflow.HostedPlannerModel` |
 | `organizer` | `nvidia/nemotron-3.5-lightning-30b-a3b`, thinking off | hosted `json_schema` (wire-encoded for reference catalogs) | 2 | `evidence_organizer.run_prepared_group` |
-| `agent2` | `nvidia/nemotron-3-ultra-550b-a55b`, thinking on | hosted `json_schema` (batch-keyed wire schema) by default; ordinary JSON per run | 1 | `agent2_nim.NimAgent2Adapter` (extract and synthesize) |
+| `agent2` | Ultra by default, experimental Lightning as above | hosted `json_schema` (batch-keyed wire schema) by default; ordinary JSON per run | 1 | `agent2_nim.NimAgent2Adapter` (extract and synthesize) |
 | `semantic_checker` | `nvidia/nemotron-3-ultra-550b-a55b`, thinking on | ordinary JSON | 1 | retained `evidence_semantic_checker` |
 | `diagnoser` | `z-ai/glm-5.3-flash` | ordinary JSON | 1 | `compact_error_diagnosis` -> `diagnosis_stream.worker` subprocess, per-operation timeouts 30/1200/30/30 s |
 

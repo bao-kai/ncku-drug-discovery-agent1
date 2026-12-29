@@ -9,7 +9,7 @@ from pathlib import Path
 
 from agent2_evidence import native_card
 from agent2_material import Agent2MaterialReader, analysis_context
-from agent2_nim import NimAgent2Adapter, _output_example, digest
+from agent2_nim import AGENT2, NimAgent2Adapter, _output_example, digest
 from agent2_scope import scope_catalog
 from agent2_workflow import Agent2EvidenceWorkflow
 from nemotron_tokenizer import load_token_counter, TOKENIZER_SHA256
@@ -21,14 +21,14 @@ class Scenario:
     evidence: int = 2
     settings: int = 2
     quote_chars: int = 160
-    reasoning: int = 2048
+    reasoning: int = 2048 if AGENT2.parameters()['extra_body']['chat_template_kwargs']['enable_thinking'] else 0
     findings: int = 1
 
 
 CASES = dict(off=Scenario(classified=False, reasoning=0), current=Scenario(),
              one_evidence=Scenario(evidence=1), one_setting=Scenario(settings=1),
              short_quote=Scenario(quote_chars=80), no_reasoning=Scenario(reasoning=0),
-             two_findings=Scenario(findings=2),off_reserve=Scenario(classified=False),
+             two_findings=Scenario(findings=2),off_reserve=Scenario(classified=False,reasoning=2048),
              empty_labels=Scenario(evidence=0,settings=0),larger_reserve=Scenario(reasoning=4096))
 
 

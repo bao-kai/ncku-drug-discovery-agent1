@@ -52,6 +52,21 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-30 GLM reasoning probes and offline capacity audit (51-4, 51-5)
+
+Three replays of the saved 51-2 final synthetic readback request changed only `reasoning_effort`. Same messages, sampling parameters, hosted schema and 16,384 output cap. Local artifacts are in `outputs/51-4-glm-20261230`. Durations are seconds and counts are characters in the saved reasoning, not provider tokens.
+
+| Effort | Seconds | Reasoning characters | Result |
+| --- | ---: | ---: | --- |
+| Original unset | 256.13 | 64,720 | length |
+| low1 | 17.64 | 55 | stop, four validated claims, two further readbacks requested |
+| low2 | 18.75 | 69 | stop, needs_review claim incorrectly selected for summary |
+| high | 28.44 | 2,015 | stop, four validated claims, two further readbacks requested |
+
+Fresh scoped runs on the same single synthetic publication used an injected byte estimate. Later inputs depend on prior replies. Both runs were incomplete. Low failed summary support. High passed citation checks but requested the same title and abstract ranges after the permitted reread. The workflow kept both pending. No research sources were queried. This sample cannot establish model quality, a preferred effort or a safe reasoning budget.
+
+The [offline GLM audit](docs/MODEL_CONFIGURATION.md#glm-53-flash-offline-audit-51-4-and-51-5) checks a local tokenizer against the official revision and SHA256. Metadata verified, asset not downloaded. Tests use a toy tokenizer. Provider usage and actual GLM token counts remain unknown. No production model, prompt or capacity changes.
+
 ## 2026-12-30 Agent 2 availability and reversible selection (51-2 and 51-3)
 
 NIM listed Ultra but a minimal plain completion also returned HTTP 404 with an account-specific function lookup error. The failure therefore occurs even without a hosted schema. It does not establish a global outage or a specific entitlement change.

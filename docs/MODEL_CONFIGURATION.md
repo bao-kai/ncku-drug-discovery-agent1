@@ -10,6 +10,18 @@ or research-source calls were made during implementation. See
 
 Since 2026-12-19 the tokenizer is a declared dependency: `tokenizers==0.23.3` in `requirements.txt`, and `python agent.py setup-tokenizer` downloads `tokenizer.json` from `https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-NVFP4/resolve/02462641f13d3af838b904f48195b9bb8a1e4ebc/tokenizer.json` into the git-ignored `model_assets/nemotron_tokenizer/`, keeping it only if its SHA256 is `623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7` (`nemotron_tokenizer.py`). The Lightning repos ship the byte-identical file, so one tokenizer serves both models. Nothing from the model repo is committed. `NimAgent2Adapter` without an injected counter fails at construction, naming the setup command, when the package or the verified file is missing.
 
+## GLM 5.3 Flash offline audit (51-4 and 51-5)
+
+GLM remains a Planner option only. [NVIDIA's hosted model card](https://build.nvidia.com/z-ai/glm-5-3-flash/modelcard) lists `low`, `high` and `max` for `reasoning_effort`, with `max` the documented default. The original request omitted the field. The server did not report the effective effort or token usage. Keep the output cap fixed when comparing efforts.
+
+`glm_capacity_audit.py` reads local Agent 2 call directories containing `request.json` and `raw_result.json`. It requires the [pinned Z.ai tokenizer](https://huggingface.co/zai-org/GLM-5.3-Flash/blob/46a050bec13002ad29ee795c16e61cf4fa3c4a9c/tokenizer.json) at `model_assets/glm-5.3-flash/tokenizer.json` or a path supplied by `--tokenizer`. It checks SHA256 before parsing and disables truncation and padding. There is no network access or fallback counter. The existing setup command is for Nemotron only.
+
+```powershell
+python glm_capacity_audit.py outputs/51-2-glm-20261230/run_001/model_calls/00003_synthesize outputs/51-4-glm-20261230/low1 outputs/51-4-glm-20261230/low2 outputs/51-4-glm-20261230/high
+```
+
+The input estimate counts a compact serialization including the response schema. Server framing may differ. The output estimate adds the separate counts of saved reasoning and answer text. `limit_minus_visible_output` can be negative. It cannot establish spare capacity or billing. Compare the old length-limited reply against its 16,384 cap before calibrating. Budget reasoning and answer together within that cap. Compare each stage separately, include larger held-out batches and check JSON validity, grounded citations, pending readbacks and final workflow status before selecting a reserve. No GLM reserve or model fallback has been enabled.
+
 ## Agent 2 selection (51-3)
 
 Set `NIM_AGENT2_MODEL` before starting the command. The CLI loads the local `.env` without overriding an existing process variable. Python callers set it before importing `model_roles`. Restart after changing it.

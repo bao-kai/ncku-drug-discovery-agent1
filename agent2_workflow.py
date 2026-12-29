@@ -11,15 +11,16 @@ from evidence_models import resolve_json_pointer
 from run_records import error_record
 from schemas import Agent2RequestDraft,EvidenceRequest
 from stage_artifacts import Agent2Report,save_agent2_report
-from agent2_scope import scope_catalog,validate_claims,citation_links,validate_assessments
-from agent2_evidence import AssessedSynthesis, AssessedClassifiedSynthesis
+from agent2_scope import QUESTION_CONTRACT, question_report, request_links, scope_catalog,validate_claims,citation_links,validate_assessments
+from agent2_evidence import AssessedSynthesis, AssessedClassifiedSynthesis, FeedbackSynthesis, ClassifiedFeedbackSynthesis
 from agent2_material import analysis_context
 
 
 class Agent2EvidenceWorkflow:
     """One model, staged local processing. No source tools, voting, repair or free recursion."""
-    def __init__(self,adapter=None, *, research_classification=False, question_coverage=False):
-        self.question_coverage = question_coverage
+    def __init__(self,adapter=None, *, research_classification=False, question_coverage=False, question_feedback=False):
+        self.question_feedback = question_feedback
+        self.question_coverage = question_coverage or question_feedback
         self.research_classification = research_classification
         self.extraction_schema = ClassifiedExtraction if research_classification else Extraction
         self.synthesis_schema = ClassifiedSynthesis if research_classification else Synthesis
@@ -251,6 +252,8 @@ class Agent2EvidenceWorkflow:
                     try:
                         links = validate_assessments(result,self.context['question_coverage'],validated['claims'],self.graph)
                         review = dict(status='validated_links',claim_sources=links)
+                        if self.question_feedback:
+                            review['request_links'] = request_links(result.question_assessments, inherited_needs)
                     except ValueError as exc:
                         # Keep the raw reply in the call artifact, never promote broken links.
                         node['result'].pop('question_assessments')
@@ -346,8 +349,12 @@ class Agent2EvidenceWorkflow:
         if self.research_classification:
             identity['research_classification'] = CLASSIFICATION_CONTRACT
         if 'question_coverage' in self.context:
-            identity['question_coverage'] = 'question_assessments_v1'
-            self.assessment_schema = AssessedClassifiedSynthesis if self.research_classification else AssessedSynthesis
+            if self.question_feedback:
+                identity['question_coverage'] = QUESTION_CONTRACT
+                self.assessment_schema = ClassifiedFeedbackSynthesis if self.research_classification else FeedbackSynthesis
+            else:
+                identity['question_coverage'] = 'question_assessments_v1'
+                self.assessment_schema = AssessedClassifiedSynthesis if self.research_classification else AssessedSynthesis
             identity['synthesis_contract'] = digest([identity['synthesis_contract'],
                 self.adapter.request('synthesize',self._payload(question_coverage=self.context['question_coverage']),
                                      self.assessment_schema)])
@@ -601,6 +608,9 @@ class Agent2EvidenceWorkflow:
             coverage_note='Reading, relevance, extraction, disposition and actual citation are distinct; coverage is not biomedical validation.',
             scientific_acceptance='not_validated',hosted_capacity_verified=False,
             artifacts=str(self.run_dir))
+        if self.question_feedback and 'question_coverage' in self.context:
+            report['material_status'] = dict(report['material_status'], question_report=question_report(
+                self.context, delivered_root, reader.execution['calls'], references))
         save_agent2_report(report,self.run_dir/'report.json')
         save(self.run_dir/'model_calls.json',self.calls)
         return report

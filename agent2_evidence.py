@@ -167,6 +167,24 @@ class AssessedClassifiedSynthesis(AssessedSynthesis):
     label_instruction: ClassVar[str] = ClassifiedSynthesis.label_instruction
 
 
+class FeedbackAssessment(QuestionAssessment):
+    request_ids: Annotated[Any, WithJsonSchema({'type':'array','items':{'type':'string'}})] = Field(default_factory=lambda: None)
+
+
+class FeedbackSynthesis(AssessedSynthesis):
+    question_assessments: list[FeedbackAssessment]
+    feedback_instruction: ClassVar[str] = (
+        'For an incomplete item, if a matching followup_option can fill its gap, propose it in '
+        'evidence_requests with relevant references and explain how it would help, unless already '
+        'selected in pending_research_needs. List those same '
+        'request_ids on the item. A lookup can serve several questions. Use [] for addressed items '
+        'or when no option matches. Never invent identifiers. A lookup alone cannot answer a question. ')
+
+
+class ClassifiedFeedbackSynthesis(FeedbackSynthesis):
+    label_instruction: ClassVar[str] = ClassifiedSynthesis.label_instruction
+
+
 def leaves(value,path=''):
     if isinstance(value,dict) and value:
         for k,v in value.items():yield from leaves(v,path+'/'+k.replace('~','~0').replace('/','~1'))

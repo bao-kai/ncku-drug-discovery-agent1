@@ -4,8 +4,8 @@ from pathlib import Path
 
 from agent2_material import Agent2MaterialReader
 from agent2_nim import digest
-from agent2_scope import citation_links, scope_catalog, validate_claims, validate_assessments
-from agent2_evidence import (CLASSIFICATION_CONTRACT, LABEL_VOCABULARIES, Synthesis, AssessedSynthesis,
+from agent2_scope import QUESTION_CONTRACT, question_report, request_links, citation_links, scope_catalog, validate_claims, validate_assessments
+from agent2_evidence import (CLASSIFICATION_CONTRACT, LABEL_VOCABULARIES, Synthesis, AssessedSynthesis, FeedbackSynthesis,
                              compact_labels, native_study_types)
 from agent2_material import analysis_context
 from evidence_models import resolve_json_pointer
@@ -28,14 +28,33 @@ def checked_view(summary, report_path, report):
             or digest(identity) != report.input_hash or manifest['input_hash'] != report.input_hash):
         raise ValueError('Agent 2 report does not match this saved run')
     classified = manifest.get('research_classification') in ('claim_labels_v1', CLASSIFICATION_CONTRACT)
-    assessed = manifest.get('question_coverage') == 'question_assessments_v1'
+    contract = manifest.get('question_coverage')
+    assessed = contract in ('question_assessments_v1', QUESTION_CONTRACT)
     if classified or assessed:
         _check_synthesis(report, view, Path(report_path).parent, classified,
-                         context.get('question_coverage') if assessed else None)
+                         context.get('question_coverage') if assessed else None, contract == QUESTION_CONTRACT)
+    if contract == QUESTION_CONTRACT:
+        feedback = report.material_status.get('agent2_feedback')
+        execution = reader.execution
+        if feedback and not feedback['reanalyzed']:
+            # The original material remains authoritative when no records were added.
+            snapshot = Agent2MaterialReader(Path(report_path).parent / 'feedback' / 'summary.json')
+            if snapshot.run_id != reader.run_id or snapshot.execution['calls'][:len(execution['calls'])] != execution['calls']:
+                raise ValueError('Feedback snapshot does not extend the reviewed execution')
+            execution = snapshot.execution
+        if feedback:
+            outcomes = {call['call_id']:call['status'] for call in execution['calls']}
+            if ({key:outcomes.get(call_id) for key,call_id in feedback['call_ids'].items()} != feedback['outcomes']
+                    or any(call_id != 'followup_' + key + ':call' for key,call_id in feedback['call_ids'].items())):
+                raise ValueError('Question feedback outcome mismatch')
+        references = {f'R{i:06d}':view['references'][sid] for i,sid in enumerate(view['materials'],1)}
+        expected = question_report(context, report.root, execution['calls'], references)
+        if expected != report.material_status.get('question_report'):
+            raise ValueError('Question report differs from checked synthesis or retrieval')
     return reader, view
 
 
-def _check_synthesis(report, view, directory, classified, coverage):
+def _check_synthesis(report, view, directory, classified, coverage, check_requests):
     # Rebuild from the exact record card, then replay the saved link choices without model calls.
     materials = {f'R{i:06d}': m for i, m in enumerate(view['materials'].values(), 1)}
     catalog, subjects = scope_catalog(materials, view['context'].get('identities', []))
@@ -51,9 +70,16 @@ def _check_synthesis(report, view, directory, classified, coverage):
                 if any(report.root.get(k) != node.get(k) for k in ('result','question_review','validated_claims')):
                     raise ValueError('Final question review differs from graph')
             assessed = coverage and assessment and assessment.get('status') == 'validated_links'
-            schema = AssessedSynthesis if assessed else Synthesis
+            schema = (FeedbackSynthesis if check_requests else AssessedSynthesis) if assessed else Synthesis
             response = schema.model_validate(node['result'])
             result = validate_claims(response, children, catalog, subjects)
+            if check_requests:
+                needs = [n for child in children for n in child.get('pending_research_needs', [])]
+                needs.extend(n.model_dump() for n in response.evidence_requests)
+                if needs != node['pending_research_needs']:
+                    raise ValueError('Inconsistent synthesis requests')
+                if assessed and request_links(response.question_assessments, needs) != assessment.get('request_links'):
+                    raise ValueError('Question request link mismatch')
             if assessed:
                 links = validate_assessments(response, coverage, result['claims'], report.graph)
                 if links != assessment.get('claim_sources'):

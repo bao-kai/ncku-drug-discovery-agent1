@@ -52,6 +52,10 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-29 Question feedback and final report (49-10 to 12)
+
+Full Agent 2 runs with `--question-feedback` [link remaining gaps to selected requests](docs/AGENT2_COMPLETE_EVIDENCE.md#question-feedback-and-final-report-49-10-to-12). Shared lookups run once in the existing feedback round. The final `report.json` includes retrieval state, answer, consistency, claims, outstanding gap and lookup outcomes by question under `material_status.question_report`. Review replays link and report checks. Use a fresh analysis directory for `question_feedback_v1`. The option remains off by default. Offline verification does not establish semantic relevance or live model quality.
+
 ## 2026-12-28 Question assessments (49-07 to 09)
 
 Full Agent 2 runs with `--question-coverage` now [assess each question](docs/AGENT2_COMPLETE_EVIDENCE.md#question-assessments-49-07-to-09) in root synthesis. Answer completeness and evidence consistency are separate. Python checks the question set, gaps, claim links and source records again at review. Capacity fallback and invalid links leave the assessment unavailable. No new lookup trigger or assessment call. The flag stays off by default. Use a fresh directory for `question_assessments_v1`. Earlier reports remain reviewable. Offline mocks check structure only. Live answer quality and actual capacity remain unverified.

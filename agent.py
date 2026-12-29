@@ -480,9 +480,11 @@ def parse_args() -> argparse.Namespace:
     run_query = subparsers.add_parser("run-query", help="Hosted Planner -> tools -> Python material delivery and one-round follow-up")
     run_query.add_argument("--question", required=True)
     run_query.add_argument("--output-dir", required=True)
+    agent2.add_argument("--question-feedback", action="store_true",
+                        help="Assess answers, link gaps to the existing lookup round and report outcomes by question")
     for command in (run_query, agent2):
         command.add_argument("--question-coverage", action="store_true",
-                             help="Plan subquestions (run-query) or include their retrieval status in full Agent 2 context")
+                             help="Plan subquestions (run-query) or assess answers without linking question gaps (agent2)")
         command.add_argument("--experiment-group",
                              help="Label an isolated run under OUTPUT_DIR/GROUP with settings and result in experiment.json")
     subparsers.add_parser("setup-tokenizer", help="Download the commit-pinned Nemotron tokenizer.json and verify its SHA256 (needed by Agent 2)")
@@ -739,7 +741,7 @@ def main() -> None:
             raise ValueError('Set NVIDIA_API_KEY in the project .env')
         with nim_client(('agent2',), key) as client:
             adapter = NimAgent2Adapter(client, output_mode=args.output_mode)
-            workflow = Agent2EvidenceWorkflow(adapter, research_classification=args.research_classification, question_coverage=args.question_coverage)
+            workflow = Agent2EvidenceWorkflow(adapter, research_classification=args.research_classification, question_coverage=args.question_coverage, question_feedback=args.question_feedback)
             output_dir, report = run_grouped(args, lambda out: workflow.run_saved(args.summary, out))
         console.print(f"{report['status']}; {output_dir}; {Path(report['artifacts']) / 'report.json'}",
                       markup=False, highlight=False)  # paths may hold [..]: never Rich markup

@@ -34,7 +34,7 @@ class Agent2ModelError(RuntimeError):
         super().__init__('Agent2 model call did not produce a complete valid response')
 
 
-def _output_example(payload,hosted=False,classified=False):
+def _output_example(payload,hosted=False,classified=False,feedback=False):
     """Planning proxy only. Never sent to the model or substituted for its answer."""
     if 'text_units' in payload:
         # Reserve a complete quote and a short finding per unit. This scales
@@ -71,7 +71,8 @@ def _output_example(payload,hosted=False,classified=False):
             result['question_assessments'] = [
                 dict(question_id=q['question_id'],answer_status='partly_addressed',evidence_consistency='unclear',
                      reason='The observations cover only a subset of the requested conditions.',
-                     gap='The remaining conditions have no comparable evidence.',claim_ids=list(claims)[:2])
+                     gap='The remaining conditions have no comparable evidence.',claim_ids=list(claims)[:2],
+                     **(dict(request_ids=list(payload.get('followup_options',{}))[:1]) if feedback else {}))
                 for q in payload['question_coverage']['items']]
         return result
     return None
@@ -113,7 +114,8 @@ def wire_schema(stage,payload,schema):
         nodes=list(payload.get('nodes',{}));links=list(payload.get('citation_links',{}))
         if 'question_coverage' in payload:
             ids = [q['question_id'] for q in payload['question_coverage']['items']]
-            wire['$defs']['QuestionAssessment']['properties']['question_id']['enum'] = ids
+            name = 'FeedbackAssessment' if hasattr(schema,'feedback_instruction') else 'QuestionAssessment'
+            wire['$defs'][name]['properties']['question_id']['enum'] = ids
         for name in ('UnusedBatch','ResearchNeed'):
             props=wire['$defs'][name]['properties'];props['references']=_closed(props['references'],nodes)
         if links:
@@ -179,6 +181,7 @@ class NimAgent2Adapter:
                                 else 'No source lookup available; leave request_id null. ')
         stage_instruction += getattr(schema, 'label_instruction', '')
         stage_instruction += getattr(schema, 'assessment_instruction', '')
+        stage_instruction += getattr(schema, 'feedback_instruction', '')
         message_schema=shown.model_json_schema()
         if stage=='synthesize':
             # Omit redundant display titles from the prompt, keeping the full wire contract.
@@ -214,7 +217,7 @@ class NimAgent2Adapter:
         # Planning allowance within max_tokens, not an additional context reservation.
         reasoning=2048 if classified and thinking else 0
         example=_output_example(json.loads(request['messages'][-1]['content']),hosted='response_format' in request,
-                                classified=classified)
+                                classified=classified,feedback=hasattr(schema,'feedback_instruction'))
         estimate=self.counter(json.dumps(example,ensure_ascii=False,separators=(',',':'))) if self.counter is not None and example is not None else None
         status='estimated_within_project_bound'
         if count is None or (example is not None and estimate is None):

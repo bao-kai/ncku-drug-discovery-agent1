@@ -86,7 +86,8 @@ class _Workflow:
     """Stands in for Agent2EvidenceWorkflow: records the adapter and run_saved arguments, no model call."""
     seen = {}
 
-    def __init__(self, adapter, *, research_classification=False, question_coverage=False):
+    def __init__(self, adapter, *, research_classification=False, question_coverage=False, question_feedback=False):
+        _Workflow.seen["question_feedback"] = question_feedback
         _Workflow.seen['question_coverage'] = question_coverage
         _Workflow.seen['research_classification'] = research_classification
         _Workflow.seen['adapter'] = adapter
@@ -126,6 +127,13 @@ def test_agent2_runs_complete_evidence_workflow_with_role_default_mode(monkeypat
 def test_question_coverage_is_independent(monkeypatch, tmp_path):
     _run_agent2(monkeypatch, tmp_path, '--question-coverage')
     assert _Workflow.seen['question_coverage'] is True
+    assert _Workflow.seen['question_feedback'] is False
+    assert _Workflow.seen['research_classification'] is False
+
+
+def test_question_feedback_is_independent(monkeypatch, tmp_path):
+    _run_agent2(monkeypatch, tmp_path, '--question-feedback')
+    assert _Workflow.seen['question_feedback'] is True
     assert _Workflow.seen['research_classification'] is False
 
 

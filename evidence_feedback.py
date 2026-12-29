@@ -146,7 +146,14 @@ def finish_feedback(workflow, reader, report):
         if key is None:
             continue
         request = selected.setdefault(key, dict(catalog[key], origin_flags=[]))
-        request['origin_flags'].append(_origin(number, proposal))
+        flag = _origin(number, proposal)
+        root = report['root']
+        links = root.get('question_review', {}).get('request_links', {})
+        gaps = {row['question_id']: row['gap'] for row in root['result'].get('question_assessments', [])
+                if key in links.get(row['question_id'], {}).get('linked', [])}
+        if gaps:
+            flag.update(request_id=key, question_gaps=gaps)
+        request['origin_flags'].append(flag)
     if not selected:
         return report
     _snapshot(reader, selected.values(), directory)
@@ -159,5 +166,12 @@ def finish_feedback(workflow, reader, report):
         requests_file=str(directory / 'requests.json'), initial_report=str(directory.parent / 'report.json'),
         snapshot=str(directory / 'summary.json'), reanalyzed=bool(fresh),
         outcomes={key: item['status'] for key, item in selected.items()})
+    if 'question_report' in final['material_status']:
+        final['material_status']['agent2_feedback']['call_ids'] = {
+            key:item['result_call_id'] for key,item in selected.items()}
+        if not fresh:
+            from agent2_scope import question_report
+            final['material_status']['question_report'] = question_report(
+                workflow.context, final['root'], updated.execution['calls'], final['source_references'])
     save_agent2_report(final, Path(final['artifacts']) / 'report.json')
     return final

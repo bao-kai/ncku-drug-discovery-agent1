@@ -1,5 +1,16 @@
 # Agent2：保存證據的分批抽取與綜合
 
+## Question feedback and final report (49-10 to 12)
+
+Use `agent2 --question-feedback` on a full run and open the final `report.json` printed by the CLI. The enabled contract is `question_feedback_v1`. Use a separate output directory. The original `--question-coverage` remains the assessment-only comparison. The new option includes assessment automatically. Older reports remain reviewable. The flag stays off by default and scoped requests are unchanged.
+
+Each item in `material_status.question_report.items` carries the question ID and quote, linked Plan retrieval states, final answer status, evidence consistency, reason, remaining gap and claims with statements, support decisions and source records. The original question is at `original_question`. A missing root leaves judgments null with reason `no_root`. Treat provisional assessments as unfinished.
+
+- The model can put `request_ids` on an incomplete assessment. Each must also be an explicit selected `evidence_requests` lookup in that root or its dependencies. Python records accepted IDs and rejection reasons in `root.question_review.request_links`. Missing or null links have `stated=false`. An empty list explicitly selects none. Malformed, duplicate, unknown and gapless links cannot discard valid judgments or trigger a call.
+- Only the final root after local readback assigns gaps. Earlier explicit research requests still follow the existing dispatch rules. The [single feedback round](AUTOMATIC_FOLLOWUP.md#question-links-49-10-to-12) deduplicates shared lookups. New records cause one reanalysis. Without them the initial judgments stand. An unsuccessful reanalysis never silently substitutes the earlier answer.
+- Each item's `lookups` maps the original request ID to its initial gap, native status, call ID, record IDs attributed to that call in the current material and the subset cited by that item's final claims. A successful lookup can leave a gap open. A failed lookup cannot establish absence. `request_links` describes the current pass, so it can be empty after reanalysis even when `lookups` contains history.
+- `material_status.agent2_feedback` records the full round, including requests unrelated to any final question. Use its `reanalyzed` flag and snapshot path. Keep the feedback snapshot for review even if no new records were returned. Review checks link structure and reconstructs the report. Whether a selected request actually helps answer the question still requires semantic review.
+
 ## Question assessments (49-07 to 09)
 
 With `--question-coverage` on a full run, only the final group of each synthesis pass receives the question mapping. The existing root request includes it when the estimated input and output fit. Extraction, intermediate groups and scoped runs keep their original requests. A readback can replace the initial answers. Inspect the last root in `report.json`. An incomplete run marks that review provisional. No root means no assessment.
@@ -11,7 +22,7 @@ With `--question-coverage` on a full run, only the final group of each synthesis
 
 If the enriched request exceeds capacity, the plain synthesis runs once. The review records `not_assessed` with reason `capacity` and the estimate. An invalid row, inconsistent judgment, missing ID or broken link leaves the entire assessment block `not_assessed` with reason `invalid`. Valid claims and explicit evidence requests survive. Invalid JSON and malformed claims still fail normal model parsing. Gaps never trigger lookups directly. A changed prompt can change model choices, including requests in the existing feedback round.
 
-The enabled contract is `question_assessments_v1`. Start a new output directory when upgrading from `subquestions_v1`, which can repeat extraction calls. Old reports remain reviewable without assessments.
+The original 49-07 to 09 contract was `question_assessments_v1`. Start a new output directory when upgrading from `subquestions_v1`, which can repeat extraction calls. Old reports remain reviewable without assessments.
 
 ## Question coverage handoff (49-01 to 06)
 

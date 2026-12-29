@@ -1,5 +1,9 @@
 # One-round evidence follow-up
 
+## Question links (49-10 to 12)
+
+For [full Agent 2 question coverage](AGENT2_COMPLETE_EVIDENCE.md#question-feedback-and-final-report-49-10-to-12), a selected proposal can serve multiple questions. Each linked proposal origin in `requests.json` and the saved execution carries its `request_id` and a `question_gaps` mapping from question ID to the original gap. One native call serves all origins of the same request. Only validated explicit research requests initiate lookups. An assessment by itself cannot dispatch anything. This leaves the earlier Agent 1 Plan round unchanged.
+
 ## Python delivery (2026-12-27)
 
 Agent 1 commits the original verified pair before issuing Plan lookups. Python uses the existing question identifiers and Plan-required missing abstracts, deduplicates requests and dispatches at most one round. Other gaps such as truncation remain visible without expanding retrieval. Inspect `summary.json` under `delivery.followup` and the effective execution for actual outcomes. A lookup attempt alone does not resolve a gap. The optional Organizer appendix cannot request another round. Organizer-driven supplementation below describes the legacy path.

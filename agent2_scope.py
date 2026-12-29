@@ -125,6 +125,75 @@ def _comparable_opposition(claim, graph):
     return False
 
 
+QUESTION_CONTRACT = 'question_feedback_v1'
+
+
+def request_links(answers, needs):
+    """A gap can refer to an already selected lookup but cannot authorize one."""
+    selected = {n['request_id'] for n in needs if n.get('request_id')}
+    links = {}
+    for row in answers:
+        ids = row.request_ids
+        result = dict(linked=[], rejected=[], stated=ids is not None)
+        links[row.question_id] = result
+        if ids is None:
+            continue
+        if not isinstance(ids, list):
+            result['rejected'].append(dict(reason='invalid_list'))
+            continue
+        for key in ids:
+            if not isinstance(key, str):
+                result['rejected'].append(dict(reason='invalid_id'))
+            elif not row.gap:
+                result['rejected'].append(dict(request_id=key, reason='no_gap'))
+            elif key not in selected:
+                result['rejected'].append(dict(request_id=key, reason='not_selected'))
+            elif key in result['linked']:
+                result['rejected'].append(dict(request_id=key, reason='duplicate'))
+            else:
+                result['linked'].append(key)
+    return links
+
+
+def question_report(context, root, calls, references):
+    """Join only the last root's judgments to source states and actual lookup outcomes."""
+    coverage = context['question_coverage']
+    review = (root or {}).get('question_review', {})
+    answers = {a['question_id']: a for a in (root or {}).get('result', {}).get('question_assessments', [])}
+    history = {}
+    for call in calls:
+        for flag in call.get('origin_flags') or []:
+            if 'proposal_number' not in flag:
+                continue
+            for qid, gap in flag.get('question_gaps', {}).items():
+                history.setdefault(qid, {})[flag['request_id']] = dict(
+                    gap=gap, status=call['status'], call_id=call['call_id'])
+    rows = []
+    for item in coverage['items']:
+        qid = item['question_id']
+        answer = answers.get(qid, {})
+        lookups = history.get(qid, {})
+        selection = review.get('request_links', {}).get(qid, {})
+        for key in selection.get('linked', []):
+            lookups.setdefault(key, dict(gap=answer['gap'], status='proposed_not_executed', call_id=None))
+        claims = {cid: dict(statement=root['validated_claims'][cid]['statement'],
+                            support_decision=root['validated_claims'][cid]['support_decision'],
+                            source_records=records)
+                  for cid, records in review.get('claim_sources', {}).get(qid, {}).items()}
+        cited = {rid for claim in claims.values() for rid in claim['source_records']}
+        for lookup in lookups.values():
+            records = [rid for rid, ref in references.items() if rid.startswith('R') and lookup['call_id']
+                       and ref.get('call_id') == lookup['call_id']]
+            lookup.update(records=records, cited_records=[rid for rid in records if rid in cited])
+        rows.append(dict(question_id=qid, quote=item['quote'], request_links=selection,
+                         retrieval=[context['plan_material_status'][i] for i in item['plan_status_indices']],
+                         answer_status=answer.get('answer_status'), evidence_consistency=answer.get('evidence_consistency'),
+                         reason=answer.get('reason'), gap=answer.get('gap'), claims=claims, lookups=lookups))
+    return dict(basis=coverage['basis'], status=review.get('status','not_assessed'),
+                reason=review.get('reason') if root else 'no_root',
+                provisional=review.get('provisional',True), items=rows)
+
+
 def validate_assessments(response, coverage, claims, graph):
     """Resolve model judgments only through validated claims from this synthesis."""
     expected = {item['question_id'] for item in coverage['items']}

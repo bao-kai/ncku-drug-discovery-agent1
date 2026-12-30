@@ -28,6 +28,7 @@ def run_grouped(args, invoke):
     else:
         models['agent2']['output_mode'] = args.output_mode
         inputs = {'summary': str(Path(args.summary).resolve())}
+        inputs['subject_grounding'] = not getattr(args, 'no_subject_grounding', False)
         if getattr(args, 'research_classification', False):
             inputs['research_classification'] = True
     if getattr(args,'question_feedback',False):

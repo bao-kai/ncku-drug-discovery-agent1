@@ -4,7 +4,7 @@ from pathlib import Path
 
 from agent2_material import Agent2MaterialReader
 from agent2_nim import digest
-from agent2_scope import QUESTION_CONTRACT, question_report, request_links, citation_links, scope_catalog, validate_claims, validate_assessments
+from agent2_scope import SUBJECT_CONTRACT, subject_basis, QUESTION_CONTRACT, question_report, request_links, citation_links, scope_catalog, validate_claims, validate_assessments
 from agent2_evidence import (CLASSIFICATION_CONTRACT, LABEL_VOCABULARIES, Synthesis, AssessedSynthesis, FeedbackSynthesis,
                              compact_labels, native_study_types)
 from agent2_material import analysis_context
@@ -17,6 +17,11 @@ def checked_view(summary, report_path, report):
     view = reader.select(**report.scope)
     manifest = json.loads((Path(report_path).parent.parent / 'manifest.json').read_text(encoding='utf8'))
     identity = {k: manifest[k] for k in ('model_contract', 'extraction_contract', 'synthesis_contract')}
+    grounded = 'subject_grounding' in manifest
+    if grounded:
+        identity['subject_grounding'] = SUBJECT_CONTRACT
+        if manifest['subject_grounding'] != SUBJECT_CONTRACT:
+            raise ValueError('Unknown subject grounding contract')
     if 'research_classification' in manifest:
         identity['research_classification'] = manifest['research_classification']
     if 'question_coverage' in manifest:
@@ -30,9 +35,9 @@ def checked_view(summary, report_path, report):
     classified = manifest.get('research_classification') in ('claim_labels_v1', CLASSIFICATION_CONTRACT)
     contract = manifest.get('question_coverage')
     assessed = contract in ('question_assessments_v1', QUESTION_CONTRACT)
-    if classified or assessed:
+    if classified or assessed or grounded:
         _check_synthesis(report, view, Path(report_path).parent, classified,
-                         context.get('question_coverage') if assessed else None, contract == QUESTION_CONTRACT)
+                         context.get('question_coverage') if assessed else None, contract == QUESTION_CONTRACT, grounded)
     if contract == QUESTION_CONTRACT:
         feedback = report.material_status.get('agent2_feedback')
         execution = reader.execution
@@ -54,7 +59,7 @@ def checked_view(summary, report_path, report):
     return reader, view
 
 
-def _check_synthesis(report, view, directory, classified, coverage, check_requests):
+def _check_synthesis(report, view, directory, classified, coverage, check_requests, grounded=False):
     # Rebuild from the exact record card, then replay the saved link choices without model calls.
     materials = {f'R{i:06d}': m for i, m in enumerate(view['materials'].values(), 1)}
     catalog, subjects = scope_catalog(materials, view['context'].get('identities', []))
@@ -72,7 +77,9 @@ def _check_synthesis(report, view, directory, classified, coverage, check_reques
             assessed = coverage and assessment and assessment.get('status') == 'validated_links'
             schema = (FeedbackSynthesis if check_requests else AssessedSynthesis) if assessed else Synthesis
             response = schema.model_validate(node['result'])
-            result = validate_claims(response, children, catalog, subjects)
+            result = validate_claims(response, children, catalog, subjects, subject_grounding=grounded)
+            if any(result['claims'][cid].get('ungrounded_subjects') for cid in response.summary_claims):
+                raise ValueError('Unconfirmed subject in summary')
             if check_requests:
                 needs = [n for child in children for n in child.get('pending_research_needs', [])]
                 needs.extend(n.model_dump() for n in response.evidence_requests)
@@ -92,6 +99,13 @@ def _check_synthesis(report, view, directory, classified, coverage, check_reques
                 raise ValueError('Claim classification or citation mismatch')
             continue
         rid, = node['record_ids']
+        if grounded:
+            for item in node.get('items', []):
+                finding = item.get('text_finding', {})
+                basis = subject_basis(finding['subject'], [s['quote'] for s in finding['spans']],
+                                      subjects.get(rid, []), catalog) if finding.get('subject') else None
+                if item.get('subject_basis') != basis:
+                    raise ValueError('Finding subject basis mismatch')
         if not classified or rid not in materials:
             continue
         material = materials[rid]

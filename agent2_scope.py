@@ -1,4 +1,5 @@
 """Native identity checks for staged Agent2 claims; no free-text biomedical judgment."""
+import re
 from copy import deepcopy
 from agent2_nim import digest
 
@@ -230,7 +231,45 @@ def validate_assessments(response, coverage, claims, graph):
     return links
 
 
-def validate_claims(response,nodes,catalog,record_subjects):
+SUBJECT_CONTRACT = 'subject_grounding_v1'
+
+
+def subject_basis(subject, quotes, native, catalog):
+    """Count only literal mentions and verified aliases, never model labels."""
+    if not subject or not subject.strip():
+        return 'unspecified'
+    known = catalog.get(subject)
+    if known and any(n['id'] == known['id'] and n['kind'] == known['kind'] for n in native):
+        return 'native_identity_matches'
+    terms = {subject}
+    if known:
+        terms.update(name for name, entry in catalog.items()
+                     if entry['id'] == known['id'] and entry['kind'] == known['kind'] and len(name) > 1)
+    for quote in quotes:
+        if any(re.search(r'(?<![\w-])' + re.escape(term) + r'(?![\w-])', quote) for term in terms):
+            return 'quoted_mention'
+    return 'unconfirmed'
+
+
+def _mention_basis(subject, node, link, catalog, prior_pairs):
+    if link['kind'] == 'claim':
+        return next((c['status'] for e,c in prior_pairs if e['role'] == 'support'
+                     and c['status'] in ('quoted_mention', 'native_study_id')), None)
+    if link['kind'] == 'readback':
+        texts = [node['text']]
+    elif link['kind'] == 'finding':
+        texts = [s['quote'] for s in node['items'][link['item_index']]['text_finding']['spans']]
+    else:
+        fields = node['items'][link['item_index']]['native_fact']['fields']
+        if subject.kind in ('study','unknown') and any(
+                f['pointer'] == '/protocolSection/identificationModule/nctId' and f.get('value') == subject.id
+                for f in fields):
+            return 'native_study_id'
+        return None
+    return subject_basis(subject.id, texts, [], catalog)
+
+
+def validate_claims(response,nodes,catalog,record_subjects, *, subject_grounding=False):
     """Normalize real citation lineage separately from whole-batch dependencies."""
     by_id={n['id']:n for n in nodes};links_by_id=citation_links(nodes);used=set();normalized={};pending=set();dispositions={}
     if not set(response.summary_claims)<=response.claims.keys():raise ValueError('Unknown summary claim reference')
@@ -284,6 +323,10 @@ def validate_claims(response,nodes,catalog,record_subjects):
                     if previous is not None and use.role in ('support','contradict') and checked['status']=='native_identity_matches':
                         confirmed_before=any(c['status']=='native_identity_matches' and e['role'] in ('support','contradict') for e,c in prior_pairs)
                         if not confirmed_before:raise ValueError('An unconfirmed/unlinked child claim cannot upgrade to confirmed direct support')
+                    if subject_grounding and checked['status'] == 'unconfirmed':
+                        basis = _mention_basis(subjects[subject_id], node, link, catalog, prior_pairs)
+                        if basis:
+                            checked['status'] = basis
                     context = _classification(node, link, use.role, prior_pairs)
                     if context is not None:
                         checked['classification'] = deepcopy(context)
@@ -307,10 +350,22 @@ def validate_claims(response,nodes,catalog,record_subjects):
             roles={e['role'] for e in evidence if s in e['subject_ids']}
             status='unconfirmed_no_evidence_link' if s not in linked else 'unconfirmed' if any(c['status']=='unconfirmed' for c in checks) else \
                 'qualified_context' if not roles.intersection({'support','contradict'}) else 'known_identity_scope_matches'
+            if status == 'known_identity_scope_matches' and any(c['status']=='quoted_mention' for c in checks):
+                status = 'quoted_mention'
             subject_dispositions[s]=dict(status=status,canonical_identity=deepcopy(catalog.get(s)))
         inherited=list({digest(q):q for q in inherited}.values())
         normalized[cid]=dict(**claim.model_dump(exclude={'evidence'}),evidence=evidence,inherited_qualifications=inherited,
                              subject_dispositions=subject_dispositions)
+        if subject_grounding and claim.support_decision == 'supported':
+            missing = []
+            for sid in subjects:
+                direct = [c for e in evidence if e['role'] == 'support'
+                          for c in e['scope_checks'] if c['subject'] == sid]
+                if sid not in linked or (direct and all(c['status'] == 'unconfirmed' for c in direct)):
+                    missing.append(sid)
+            if missing:
+                normalized[cid].update(support_decision='needs_review', model_support_decision='supported',
+                                       ungrounded_subjects=missing)
         opposing = _opposing_evidence(evidence, catalog)
         if opposing:
             normalized[cid]['opposing_evidence'] = opposing

@@ -27,6 +27,8 @@ def test_answered_conflict_and_source_replay(tmp_path, mode, classified):
     def respond(data, client):
         if 'nodes' in data:
             reply = claim_response(data)
+            # Both native rows identify T. An invented subject cannot establish an answer.
+            reply['claims']['C1']['subjects'] = [dict(id='T', kind='gene')]
             uses = reply['claims']['C1']['evidence']
             uses[0].update(role='support')
             uses[1].update(role='contradict', comparison_scope='comparable')
@@ -185,3 +187,19 @@ def test_missing_assessments_cannot_hide_bad_claims():
     with pytest.raises(ValidationError):
         AssessedSynthesis.model_validate({'claims':{'C1':{}}})
     assert AssessedSynthesis.model_validate({'claims':{}}).question_assessments == []
+
+
+def test_ungrounded_direct_claim_cannot_answer_question(tmp_path):
+    def respond(data, client):
+        if 'nodes' in data:
+            reply = claim_response(data)
+            reply['claims']['C1']['evidence'][0]['role'] = 'support'
+            return dict(reply, question_assessments=[answer()])
+
+    reader = papers(tmp_path, ['Observation'])
+    report = flow(NIM(respond)).run(reader, tmp_path / 'out')
+    root = report['root']
+    assert root['validated_claims']['C1']['support_decision'] == 'needs_review'
+    assert root['question_review']['status'] == 'not_assessed'
+    assert not root['result']['summary_claims']
+    assert list(review_packets(reader.summary_path, Path(report['artifacts'])/'report.json'))

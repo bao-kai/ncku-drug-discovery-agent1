@@ -86,10 +86,11 @@ class _Workflow:
     """Stands in for Agent2EvidenceWorkflow: records the adapter and run_saved arguments, no model call."""
     seen = {}
 
-    def __init__(self, adapter, *, research_classification=False, question_coverage=False, question_feedback=False):
+    def __init__(self, adapter, *, research_classification=False, question_coverage=False, question_feedback=False, subject_grounding=True):
         _Workflow.seen["question_feedback"] = question_feedback
         _Workflow.seen['question_coverage'] = question_coverage
         _Workflow.seen['research_classification'] = research_classification
+        _Workflow.seen['subject_grounding'] = subject_grounding
         _Workflow.seen['adapter'] = adapter
 
     def run_saved(self, summary_path, output_dir):
@@ -119,6 +120,7 @@ def test_agent2_runs_complete_evidence_workflow_with_role_default_mode(monkeypat
     assert (_Workflow.seen['summary'], _Workflow.seen['output_dir']) == (str(summary), str(out))
     assert _Workflow.seen['research_classification'] is False
     assert _Workflow.seen['question_coverage'] is False
+    assert _Workflow.seen['subject_grounding'] is True
     assert _Workflow.seen['adapter'].role.output_mode == 'hosted_json_schema'
     printed = capsys.readouterr().out.replace('\n', '')  # rich wraps long paths at the console width
     assert 'completed_selected_scope' in printed and 'report.json' in printed
@@ -135,6 +137,11 @@ def test_question_feedback_is_independent(monkeypatch, tmp_path):
     _run_agent2(monkeypatch, tmp_path, '--question-feedback')
     assert _Workflow.seen['question_feedback'] is True
     assert _Workflow.seen['research_classification'] is False
+
+
+def test_agent2_subject_grounding_baseline(monkeypatch, tmp_path):
+    _run_agent2(monkeypatch, tmp_path, '--no-subject-grounding')
+    assert _Workflow.seen['subject_grounding'] is False
 
 
 def test_agent2_native_classification_is_opt_in(monkeypatch, tmp_path):

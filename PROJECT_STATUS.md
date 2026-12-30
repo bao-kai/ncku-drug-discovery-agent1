@@ -52,6 +52,12 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-30 Agent 2 subject grounding (51-10, 51-11)
+
+[Subject grounding](docs/AGENT2_COMPLETE_EVIDENCE.md#subject-grounding-51-10-and-51-11) is enabled by default. Use a fresh directory or select the former behavior with `--no-subject-grounding`. The new contract masks unconfirmed finding subjects for synthesis and checks direct support before summary selection and question assessment. Review reconstructs the checks. Existing results stay intact.
+
+Offline replay of the two saved Ultra responses in `outputs/ultra-full-20261230/run_001` reproduced both original requests with the checks off. With checks on, extraction was identical and synthesis input changed. Injecting the same old synthesis reply retained all five claims for review and excluded claim_3 alone from the summary. The publication quotes lacked the attributed subject. This tests the guard against a fixed reply. Live behavior, counts in claim_1 and citation field sufficiency remain unverified by this test.
+
 ## 2026-12-30 Agent 2 readback and summary consistency (51-8, 51-9)
 
 An exact repeat of a successful local read no longer blocks completion. Model-selected summary entries without a supported decision are excluded and logged individually. Claims and their evidence are retained. The strict claim validator is unchanged. Review replays it only for classified or question-assessed runs. See [Agent 2](docs/AGENT2_COMPLETE_EVIDENCE.md). A newly completed full run can now reach the existing single feedback round. Requests and directory identity are unchanged. Record the commit for comparisons and use separate output directories. Historical reports were left intact.

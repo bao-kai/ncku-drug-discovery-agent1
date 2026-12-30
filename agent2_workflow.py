@@ -11,7 +11,7 @@ from evidence_models import resolve_json_pointer
 from run_records import error_record
 from schemas import Agent2RequestDraft,EvidenceRequest
 from stage_artifacts import Agent2Report,save_agent2_report
-from agent2_scope import QUESTION_CONTRACT, question_report, request_links, scope_catalog,validate_claims,citation_links,validate_assessments
+from agent2_scope import SUBJECT_CONTRACT, subject_basis, QUESTION_CONTRACT, question_report, request_links, scope_catalog,validate_claims,citation_links,validate_assessments
 from agent2_evidence import AssessedSynthesis, AssessedClassifiedSynthesis, FeedbackSynthesis, ClassifiedFeedbackSynthesis
 from agent2_material import analysis_context
 
@@ -21,7 +21,8 @@ MAX_CONSECUTIVE_LOCAL_FAILURES = 3
 
 class Agent2EvidenceWorkflow:
     """One model, staged local processing. No source tools, voting, repair or free recursion."""
-    def __init__(self,adapter=None, *, research_classification=False, question_coverage=False, question_feedback=False):
+    def __init__(self,adapter=None, *, research_classification=False, question_coverage=False, question_feedback=False, subject_grounding=True):
+        self.subject_grounding = subject_grounding
         self.question_feedback = question_feedback
         self.question_coverage = question_coverage or question_feedback
         self.research_classification = research_classification
@@ -138,6 +139,11 @@ class Agent2EvidenceWorkflow:
 
     def _model_node(self,node):
         view={k:v for k,v in node.items() if k not in ('result','reference','retained','validated_claims','question_review')}
+        if any(item.get('subject_basis') == 'unconfirmed' for item in node.get('items', [])):
+            view['items'] = deepcopy(node['items'])
+            for item in view['items']:
+                if item.get('subject_basis') == 'unconfirmed':
+                    item['text_finding']['subject'] = None
         def claim_view(claim):
             return {k:deepcopy(v) for k,v in claim.items() if k!='evidence'}|dict(evidence=[
                 {k:deepcopy(v) for k,v in use.items() if k not in ('citation','source_entities')} for use in claim['evidence']])
@@ -182,6 +188,9 @@ class Agent2EvidenceWorkflow:
             item = dict(text_finding={k:v for k,v in finding.items() if k!='classification'}, finding_index=index)
             if self.research_classification:
                 item['finding_labels'] = compact_labels(finding)
+            if self.subject_grounding and finding.get('subject'):
+                item['subject_basis'] = subject_basis(finding['subject'], [s['quote'] for s in finding['spans']],
+                                                     self.record_subjects.get(rid, []), self.subject_catalog)
             parts.append(item)
         facts={p['native_fact']['id']:p['native_fact'] for p in parts if 'native_fact' in p}
         def positioned(group,name):
@@ -195,7 +204,14 @@ class Agent2EvidenceWorkflow:
 
     def _validate_synthesis(self,response,nodes):
         ids={n['id'] for n in nodes}
-        normalized=validate_claims(response,nodes,self.subject_catalog,self.record_subjects)
+        normalized=validate_claims(response,nodes,self.subject_catalog,self.record_subjects,
+                                   subject_grounding=self.subject_grounding)
+        for cid in list(response.summary_claims):
+            claim = normalized['claims'][cid]
+            if claim.get('ungrounded_subjects'):
+                del response.summary_claims[cid]
+                self.calls[-1].setdefault('rejected_summary_claims', []).append(
+                    dict(claim_id=cid, support_decision='needs_review', ungrounded_subjects=claim['ungrounded_subjects']))
         from evidence_feedback import batch_options
         options=batch_options(self.lookups,nodes)
         if any(need.rejection(ids, options) for need in response.evidence_requests):
@@ -349,6 +365,8 @@ class Agent2EvidenceWorkflow:
         self.extraction_keys={}
         if previous and previous[0]!=self.extraction_context:
             previous=None
+        if self.subject_grounding:
+            identity['subject_grounding'] = SUBJECT_CONTRACT
         if self.research_classification:
             identity['research_classification'] = CLASSIFICATION_CONTRACT
         if 'question_coverage' in self.context:

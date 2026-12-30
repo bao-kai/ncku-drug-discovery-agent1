@@ -6,7 +6,7 @@ import json
 from agent2_nim import NimAgent2Adapter,CapacityError,Agent2ModelError,digest,save
 from agent2_evidence import (CLASSIFICATION_CONTRACT, LABEL_VOCABULARIES, ClassifiedExtraction,
     ClassifiedSynthesis, Extraction, Synthesis, compact_labels, native_card, source_links,
-    validate_extraction, exact_findings, fact_index, fact_items)
+    validate_extraction, exact_findings, fact_index, fact_items, quote_positions)
 from evidence_models import resolve_json_pointer
 from run_records import error_record
 from schemas import Agent2RequestDraft,EvidenceRequest
@@ -21,7 +21,10 @@ MAX_CONSECUTIVE_LOCAL_FAILURES = 3
 
 class Agent2EvidenceWorkflow:
     """One model, staged local processing. No source tools, voting, repair or free recursion."""
-    def __init__(self,adapter=None, *, research_classification=False, question_coverage=False, question_feedback=False, subject_grounding=True):
+    def __init__(self,adapter=None, *, research_classification=False, question_coverage=False, question_feedback=False, subject_grounding=True,
+                 material_inventory=True, batch_scope=True):
+        self.material_inventory = material_inventory
+        self.batch_scope = batch_scope
         self.subject_grounding = subject_grounding
         self.question_feedback = question_feedback
         self.question_coverage = question_coverage or question_feedback
@@ -73,8 +76,12 @@ class Agent2EvidenceWorkflow:
 
     def _text_payload(self,units):
         owners={u['record_id'] for u in units}
-        return self._payload(records={rid:dict(kind=self.cards[rid]['kind'],source=self.cards[rid]['source'],
+        payload = self._payload(records={rid:dict(kind=self.cards[rid]['kind'],source=self.cards[rid]['source'],
             anchors=self.cards[rid]['anchors']) for rid in sorted(owners)},text_units=units)
+        if self.batch_scope:
+            payload.pop('workflow_status')
+            payload['text_batch'] = dict(record_count=len(owners), unit_count=len(units))
+        return payload
 
     def _unit(self,text,start,end):
         return dict(record_id=text['record_id'],field_path=text['field_path'],start=start,end=end,
@@ -127,7 +134,7 @@ class Agent2EvidenceWorkflow:
     def _node_payload(self,nodes):
         calls={self.view['references'].get(self.record_map.get(r,''),{}).get('call_id') for n in nodes for r in n['record_ids']}
         from evidence_feedback import batch_options
-        return self._payload(followup_options=batch_options(self.lookups,nodes),nodes={n['id']:self._model_node(n) for n in nodes},
+        payload = self._payload(followup_options=batch_options(self.lookups,nodes),nodes={n['id']:self._model_node(n) for n in nodes},
             citation_links=citation_links(nodes),python_availability=dict(
             plan_status=self.context.get('plan_material_status',[]),
             **({'plan_lookup_gaps': self.context['plan_lookup_gaps']} if 'plan_lookup_gaps' in self.context else {}),
@@ -137,13 +144,35 @@ class Agent2EvidenceWorkflow:
             unprocessed_records=[r for r,s in self.ledger.items() if s['extraction'] not in ('completed','not_required','reused')],
             scope_note='Read/assessment coverage is mechanical, not evidence sufficiency, study independence or biomedical approval'))
 
+        if 'inventory' in self.context:
+            # Avoid repeating counts in three places on every hierarchical request.
+            payload['python_availability']['inventory'] = {
+                k:v for k,v in self.context['inventory'].items() if k != 'by_database'}
+            payload['coverage'].pop('selected_records')
+            payload['coverage'].pop('full_ledger_records')
+            payload['workflow_status'] = {k:v for k,v in payload['workflow_status'].items()
+                                          if k != 'selected_record_count'}
+        if self.batch_scope and any(n.get('text_dispositions') for n in nodes):
+            payload['coverage']['text_notes_scope'] = 'extraction_batch_only'
+        return payload
+
     def _model_node(self,node):
         view={k:v for k,v in node.items() if k not in ('result','reference','retained','validated_claims','question_review')}
-        if any(item.get('subject_basis') == 'unconfirmed' for item in node.get('items', [])):
+        if self.batch_scope and node.get('text_dispositions'):
+            view['text_dispositions'] = {key: {k:v for k,v in state.items() if k != 'reason'}
+                                         for key,state in node['text_dispositions'].items()}
+        if any('text_finding' in item for item in node.get('items', [])):
             view['items'] = deepcopy(node['items'])
             for item in view['items']:
+                finding = item.get('text_finding')
+                if not finding:
+                    continue
                 if item.get('subject_basis') == 'unconfirmed':
-                    item['text_finding']['subject'] = None
+                    finding['subject'] = None
+                # Retain the original annotation on disk. Only quoted limitations are source evidence.
+                limit = finding.get('limitations')
+                if self.batch_scope and limit and not any(quote_positions(s['quote'], limit) for s in finding['spans']):
+                    finding['limitations'] = None
         def claim_view(claim):
             return {k:deepcopy(v) for k,v in claim.items() if k!='evidence'}|dict(evidence=[
                 {k:deepcopy(v) for k,v in use.items() if k not in ('citation','source_entities')} for use in claim['evidence']])
@@ -347,7 +376,8 @@ class Agent2EvidenceWorkflow:
         from evidence_feedback import lookup_options
         self.next_field=1
         self.reader=reader;self.view=reader.select(**scope);self.cards={};self.ledger={};self.calls=[]
-        self.context=analysis_context(reader,self.view,include_questions=self.question_coverage)
+        self.context=analysis_context(reader,self.view,include_questions=self.question_coverage,
+                                      include_inventory=self.material_inventory)
         self.graph={};self.requests=[];self.readbacks=[];self.readback_outcomes=[];self.level_costs=[];self.halted=False;self.card_states={}
         self.identities=[dict(mention=u.get('mention'),binding={k:v for k,v in u.get('binding',{}).items()
             if k in ('original_mention','status','parent_gene','parent_gene_id','scope')}) for u in self.view['context'].get('identities',[])]
@@ -369,6 +399,11 @@ class Agent2EvidenceWorkflow:
         # about an individual record. Rebuild all coverage and synthesis from the new view.
         context=self._payload()
         context.pop('workflow_status')
+        if self.material_inventory:
+            identity['material_inventory'] = 'selected_inventory_v1'
+        if self.batch_scope:
+            identity['batch_scope'] = 'text_batch_v1'
+            context['text_batch'] = {}
         self.extraction_context=digest([reader.run_id,self.adapter.contract,
             self.adapter.request('extract',context,self.extraction_schema)])
         self.extraction_keys={}
@@ -651,6 +686,8 @@ class Agent2EvidenceWorkflow:
             coverage_note='Reading, relevance, extraction, disposition and actual citation are distinct; coverage is not biomedical validation.',
             scientific_acceptance='not_validated',hosted_capacity_verified=False,
             artifacts=str(self.run_dir))
+        if self.material_inventory:
+            report['material_status'] = dict(report['material_status'], inventory=self.context['inventory'])
         if self.question_feedback and 'question_coverage' in self.context:
             report['material_status'] = dict(report['material_status'], question_report=question_report(
                 self.context, delivered_root, reader.execution['calls'], references))

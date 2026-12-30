@@ -179,6 +179,16 @@ class NimAgent2Adapter:
                                 'Select request_id only from matching followup_options for referenced nodes '
                                 'or the question, else null. ' if payload.get('followup_options')
                                 else 'No source lookup available; leave request_id null. ')
+        if 'text_batch' in payload:
+            stage_instruction += ('Only this text batch is visible. Other records may be structured or in other batches. '
+                                  'Never infer missing records. Put batch-only gaps in absent. For limitations use '
+                                  'verbatim text included in the finding quotes or null. ')
+        if 'inventory' in payload.get('python_availability', {}):
+            stage_instruction += ('Use inventory totals across groups: databases are sources, collections can span '
+                                  'calls, records are snapshots. Listed calls are group-local. ')
+        if payload.get('coverage', {}).get('text_notes_scope'):
+            stage_instruction += ('Text notes describe only their batch. Never turn batch visibility into a '
+                                  'collection gap. Use Python availability for retrieval limits. ')
         stage_instruction += getattr(schema, 'label_instruction', '')
         stage_instruction += getattr(schema, 'assessment_instruction', '')
         stage_instruction += getattr(schema, 'feedback_instruction', '')

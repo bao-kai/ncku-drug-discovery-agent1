@@ -183,6 +183,7 @@ def test_automatic_round_after_plan_followup(tmp_path, monkeypatch, mode):
             return
         options = data['followup_options']
         rounds.append(len(options))
+        assert data['python_availability']['inventory']['record_count'] == len(rounds)
         need = dict(requested_material='Publication abstract', reason='Missing outcome',
                     references={key: True for key in data['nodes']})
         if options:

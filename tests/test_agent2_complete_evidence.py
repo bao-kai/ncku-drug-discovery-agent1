@@ -184,6 +184,9 @@ def test_multiple_batches_contrary_evidence_and_limits_survive_hierarchy(mode,bo
     extract=[json.loads(r['messages'][1]['content']) for r in client.requests if 'text_units' in json.loads(r['messages'][1]['content'])]
     synth=[json.loads(r['messages'][1]['content']) for r in client.requests if 'nodes' in json.loads(r['messages'][1]['content'])]
     assert len(extract)>1 and len(synth)>1
+    totals = {k:v for k,v in report['material_status']['inventory'].items() if k != 'by_database'}
+    assert all(p['python_availability']['inventory'] == totals for p in synth)
+    assert report['material_status']['inventory']['record_count'] == 4
     assert any('NEGATIVE' in json.dumps(p) for p in synth[-1:])
     assert report['root']['retained'] and all(x['claim']['limitations'] for x in report['root']['retained'])
     assert all(x['node_id'] in report['graph'] and x['claim_id'] in report['graph'][x['node_id']]['validated_claims'] for x in report['root']['retained'])

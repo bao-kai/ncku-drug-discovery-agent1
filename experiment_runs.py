@@ -28,6 +28,8 @@ def run_grouped(args, invoke):
     else:
         models['agent2']['output_mode'] = args.output_mode
         inputs = {'summary': str(Path(args.summary).resolve())}
+        inputs['material_inventory'] = not getattr(args, 'no_material_inventory', False)
+        inputs['batch_scope'] = not getattr(args, 'no_batch_scope', False)
         inputs['subject_grounding'] = not getattr(args, 'no_subject_grounding', False)
         if getattr(args, 'research_classification', False):
             inputs['research_classification'] = True

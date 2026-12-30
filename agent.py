@@ -442,6 +442,10 @@ def parse_args() -> argparse.Namespace:
     agent2 = subparsers.add_parser(
         "agent2", help="Agent 2 complete-evidence workflow on a saved run's summary.json (hosted NIM)"
     )
+    agent2.add_argument("--no-material-inventory", action="store_true",
+                        help="Use the previous synthesis input without selected inventory counts")
+    agent2.add_argument("--no-batch-scope", action="store_true",
+                        help="Use the previous text batch and limitation handling")
     agent2.add_argument("--no-subject-grounding", action="store_true",
                         help="Replay the previous Agent 2 behavior without subject checks for comparison")
     agent2.add_argument("--research-classification", action="store_true",
@@ -743,7 +747,8 @@ def main() -> None:
             raise ValueError('Set NVIDIA_API_KEY in the project .env')
         with nim_client(('agent2',), key) as client:
             adapter = NimAgent2Adapter(client, output_mode=args.output_mode)
-            workflow = Agent2EvidenceWorkflow(adapter, research_classification=args.research_classification, question_coverage=args.question_coverage, question_feedback=args.question_feedback, subject_grounding=not args.no_subject_grounding)
+            workflow = Agent2EvidenceWorkflow(adapter, research_classification=args.research_classification, question_coverage=args.question_coverage, question_feedback=args.question_feedback, subject_grounding=not args.no_subject_grounding,
+                                              material_inventory=not args.no_material_inventory, batch_scope=not args.no_batch_scope)
             output_dir, report = run_grouped(args, lambda out: workflow.run_saved(args.summary, out))
         console.print(f"{report['status']}; {output_dir}; {Path(report['artifacts']) / 'report.json'}",
                       markup=False, highlight=False)  # paths may hold [..]: never Rich markup

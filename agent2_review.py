@@ -26,7 +26,15 @@ def checked_view(summary, report_path, report):
         identity['research_classification'] = manifest['research_classification']
     if 'question_coverage' in manifest:
         identity['question_coverage'] = manifest['question_coverage']
-    context = analysis_context(reader,view,include_questions='question_coverage' in identity)
+    for key, version in [('material_inventory','selected_inventory_v1'), ('batch_scope','text_batch_v1')]:
+        if key in manifest:
+            if manifest[key] != version:
+                raise ValueError('Unknown material scope contract')
+            identity[key] = version
+    context = analysis_context(reader,view,include_questions='question_coverage' in identity,
+                               include_inventory='material_inventory' in identity)
+    if 'inventory' in context and report.material_status.get('inventory') != context['inventory']:
+        raise ValueError('Material inventory mismatch')
     identity.update(source_run_id=reader.run_id, question=reader.question, scope=view['scope'],
                     material_view=digest(dict(view=view, context=context)))
     if (not reader.preparation or reader.run_id != report.source_run_id or reader.question != report.original_question

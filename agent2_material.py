@@ -5,7 +5,7 @@ from pathlib import Path
 
 from evidence_models import EvidencePreparation, resolve_json_pointer
 from evidence_selection import group_selection_scope
-from execution_coverage import collection_contract_recorded
+from execution_coverage import collection_contract_recorded, paged_collections
 from execution_organization import material_delivery_metadata, prepare_execution, verify_saved_preparation
 from run_records import same_json
 from stage_artifacts import RunManifest, load_linked_run
@@ -301,7 +301,27 @@ def question_coverage(execution, statuses, gaps):
                 items=items,question_lookup_indices=[i for i,g in enumerate(gaps) if g['from_original_question']])
 
 
-def analysis_context(reader, view, *, include_questions=False):
+def material_inventory(view, collections, pages):
+    """Count selected snapshots once. Combine only pages explicitly grouped by the execution."""
+    def group(call):
+        return tuple(pages[call][0]['source_refs']) if call in pages else (call,)
+
+    by_source = {}
+    for sid, record in view['materials'].items():
+        calls = by_source.setdefault(record['source'], {})
+        call = view['references'][sid]['call_id']
+        calls[call] = calls.get(call, 0) + 1
+    represented = {(s, group(c)) for s, calls in by_source.items() for c in calls}
+    saved = {(c['source'], group(c['datasource_id'])) for c in collections}
+    return dict(database_count=len(by_source), collection_count=len(represented),
+                source_call_count=sum(map(len, by_source.values())), record_count=len(view['materials']),
+                by_database={s: dict(collection_count=len({group(c) for c in calls}),
+                                     source_call_count=len(calls), record_count=sum(calls.values()))
+                             for s, calls in sorted(by_source.items())},
+                collections_without_selected_records=len(saved - represented))
+
+
+def analysis_context(reader, view, *, include_questions=False, include_inventory=False):
     scope=view['scope']
     context=deepcopy(view['context'])
     if not scope and reader.preparation is not None:
@@ -315,4 +335,7 @@ def analysis_context(reader, view, *, include_questions=False):
             context['plan_lookup_gaps'] = gaps
         if include_questions:
             context['question_coverage'] = question_coverage(reader.execution,reader.plan_material_status,gaps)
+    if include_inventory:
+        pages = paged_collections(reader.execution) if reader.preparation is not None else {}
+        context['inventory'] = material_inventory(view, context.get('collections', []), pages)
     return context

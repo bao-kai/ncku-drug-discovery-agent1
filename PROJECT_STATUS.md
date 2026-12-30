@@ -52,6 +52,12 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-30 Agent 2 selected inventory and extraction scope (51-12, 51-13)
+
+[Selected inventory and batch boundaries](docs/AGENT2_COMPLETE_EVIDENCE.md#material-inventory-and-text-batch-scope-51-12-and-51-13) are enabled by default. Start a new directory or use both baseline switches for the previous contract. Python recomputes counts after feedback. Unquoted extraction limitations and batch reading notes remain available for audit outside the synthesis prompt.
+
+Offline replay of the saved Ultra sample gave four databases, five collections, five calls and five snapshots. Extraction saw one record and two units. The earlier batch-size caveat was absent from the new synthesis input. Replaying a fixed model answer does not test whether new prose will use the correct counts. No live calls were made.
+
 ## 2026-12-30 Agent 2 subject grounding (51-10, 51-11)
 
 [Subject grounding](docs/AGENT2_COMPLETE_EVIDENCE.md#subject-grounding-51-10-and-51-11) is enabled by default. Use a fresh directory or select the former behavior with `--no-subject-grounding`. The new contract masks unconfirmed finding subjects for synthesis and checks direct support before summary selection and question assessment. Review reconstructs the checks. Existing results stay intact. Cross-review found two false rejections. Cited record IDs and specified native identity fields now count, and withholding a judgment after demotion preserves unrelated answers.

@@ -1,5 +1,22 @@
 # Agent2：保存證據的分批抽取與綜合
 
+## Material inventory and text batch scope (51-12 and 51-13)
+
+Both checks are on by default. Use a new analysis directory. The independent CLI controls `--no-material-inventory` and `--no-batch-scope` correspond to `material_inventory=False` and `batch_scope=False` in the workflow constructor. Disable both to reproduce the previous contract. Other options must also match for resume. No extra model stage is required.
+
+### Selected inventory
+
+Python computes `material_status.inventory` in the report and `inventory` in the material context. Review recomputes the report counts from the saved material. Each synthesis group gets the same selection totals under `python_availability.inventory`. Its adjacent `collections` list describes only calls referenced by that group. Use the inventory for counts even if generated prose differs.
+
+- `database_count` counts distinct source names represented by selected snapshots.
+- `collection_count` merges calls explicitly grouped by the saved pagination contract. Other calls count separately. `source_call_count` counts distinct represented calls, including pages. Totals from individual pages are never summed.
+- `record_count` counts selected ledger snapshots. Repeated identifiers may occur across snapshots. Derived cards, metadata, readbacks and synthesis nodes add no records. This count cannot establish the number of independent studies.
+- `by_database` gives the breakdown in the context and report. `collections_without_selected_records` counts saved collections in the current context with no represented snapshot. A scoped view excludes unrelated collections. Failed or empty searches do not establish absence. Consult Plan status and collection warnings for incomplete retrieval.
+
+### Batch boundaries
+
+Extraction receives only the local record and text unit counts in `text_batch` in place of the workflow totals. Structured records may need no text extraction. A missing text unit alone cannot establish a missing record. The original `absent` notes stay with their calls. Reading reasons and generated limitations remain on disk. The synthesis view keeps disposition statuses, omits their free-text reasons and passes a finding limitation only if it matches one of that finding's source quotes, allowing whitespace differences. A paraphrased caveat can therefore be absent from the synthesis prompt. The cited spans remain available. This rule also applies to cached cards and feedback reuse. It does not inspect arbitrary model prose for unsupported statements.
+
 ## Subject grounding (51-10 and 51-11)
 
 Agent 2 enables `subject_grounding_v1` by default. Use a new output directory. For the previous behavior, pass `agent2 --no-subject-grounding` or construct the workflow with `subject_grounding=False`. The previous mode can resume legacy directories. A mode change requires a separate directory and fresh extraction. Grouped experiments record the setting. The checks add no model stage.

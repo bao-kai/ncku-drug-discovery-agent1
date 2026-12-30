@@ -180,9 +180,9 @@ class NimAgent2Adapter:
                                 'or the question, else null. ' if payload.get('followup_options')
                                 else 'No source lookup available; leave request_id null. ')
         if 'text_batch' in payload:
-            stage_instruction += ('Only this text batch is visible. Other records may be structured or in other batches. '
-                                  'Never infer missing records. Put batch-only gaps in absent. For limitations use '
-                                  'verbatim text included in the finding quotes or null. ')
+            stage_instruction += ('Only this text batch is visible. Never infer missing records. Put batch notes in absent. '
+                                  'Keep result and conditions about the source only, never batch coverage. '
+                                  'Use finding quote text or null for limitations. ')
         if 'inventory' in payload.get('python_availability', {}):
             stage_instruction += ('Use inventory totals across groups: databases are sources, collections can span '
                                   'calls, records are snapshots. Listed calls are group-local. ')

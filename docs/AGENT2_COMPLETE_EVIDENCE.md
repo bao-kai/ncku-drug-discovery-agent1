@@ -2,7 +2,7 @@
 
 ## Material inventory and text batch scope (51-12 and 51-13)
 
-Both checks are on by default. Use a new analysis directory. The independent CLI controls `--no-material-inventory` and `--no-batch-scope` correspond to `material_inventory=False` and `batch_scope=False` in the workflow constructor. Disable both to reproduce the previous contract. Other options must also match for resume. No extra model stage is required.
+Both checks are on by default. Use a new analysis directory. The independent CLI controls `--no-material-inventory` and `--no-batch-scope` correspond to `material_inventory=False` and `batch_scope=False` in the workflow constructor. Disable both to reproduce the previous contract. Other options must also match for resume. No extra model stage is required. The directory fingerprint covers the conditional inventory and batch instructions. After the review fix, start a fresh directory for either enabled mode, including when upgrading from `af75417`. Existing saved reports remain readable.
 
 ### Selected inventory
 
@@ -15,7 +15,7 @@ Python computes `material_status.inventory` in the report and `inventory` in the
 
 ### Batch boundaries
 
-Extraction receives only the local record and text unit counts in `text_batch` in place of the workflow totals. Structured records may need no text extraction. A missing text unit alone cannot establish a missing record. The original `absent` notes stay with their calls. Reading reasons and generated limitations remain on disk. The synthesis view keeps disposition statuses, omits their free-text reasons and passes a finding limitation only if it matches one of that finding's source quotes, allowing whitespace differences. A paraphrased caveat can therefore be absent from the synthesis prompt. The cited spans remain available. This rule also applies to cached cards and feedback reuse. It does not inspect arbitrary model prose for unsupported statements.
+Extraction receives only the local record and text unit counts in `text_batch` in place of the workflow totals. Structured records may need no text extraction. A missing text unit alone cannot establish a missing record. The original `absent` notes stay with their calls. Reading reasons and generated limitations remain on disk. The synthesis view keeps disposition statuses, omits their free-text reasons and passes a finding limitation only if it matches a phrase within one of that finding's source quotes, allowing whitespace differences and rejecting matches inside words. A paraphrased caveat can therefore be absent from the synthesis prompt. The cited spans remain available. This rule also applies to cached cards and feedback reuse. The extraction prompt directs the model to keep batch notes out of `result` and `conditions`. Those fields can contain paraphrases. Python does not check whether the model followed that instruction, so a batch note misplaced there can still reach synthesis.
 
 ## Subject grounding (51-10 and 51-11)
 

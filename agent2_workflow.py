@@ -2,11 +2,12 @@
 from copy import deepcopy
 from pathlib import Path
 import json
+import re
 
 from agent2_nim import NimAgent2Adapter,CapacityError,Agent2ModelError,digest,save
 from agent2_evidence import (CLASSIFICATION_CONTRACT, LABEL_VOCABULARIES, ClassifiedExtraction,
     ClassifiedSynthesis, Extraction, Synthesis, compact_labels, native_card, source_links,
-    validate_extraction, exact_findings, fact_index, fact_items, quote_positions)
+    validate_extraction, exact_findings, fact_index, fact_items)
 from evidence_models import resolve_json_pointer
 from run_records import error_record
 from schemas import Agent2RequestDraft,EvidenceRequest
@@ -17,6 +18,14 @@ from agent2_material import analysis_context
 
 
 MAX_CONSECUTIVE_LOCAL_FAILURES = 3
+
+
+def quoted_limitation(text, limit):
+    words = limit.split()
+    if not words:
+        return False
+    phrase = r'\s+'.join(map(re.escape, words))
+    return re.search(r'(?<!\w)' + phrase + r'(?!\w)', text) is not None
 
 
 class Agent2EvidenceWorkflow:
@@ -171,7 +180,7 @@ class Agent2EvidenceWorkflow:
                     finding['subject'] = None
                 # Retain the original annotation on disk. Only quoted limitations are source evidence.
                 limit = finding.get('limitations')
-                if self.batch_scope and limit and not any(quote_positions(s['quote'], limit) for s in finding['spans']):
+                if self.batch_scope and limit and not any(quoted_limitation(s['quote'], limit) for s in finding['spans']):
                     finding['limitations'] = None
         def claim_view(claim):
             return {k:deepcopy(v) for k,v in claim.items() if k!='evidence'}|dict(evidence=[
@@ -391,10 +400,19 @@ class Agent2EvidenceWorkflow:
         # extraction/synthesis requests (instruction text, schema, derived inputs: subject catalog, identities, question
         # context) with no records. Source file bytes and code files stay out: an edit that leaves all of these unchanged
         # keeps the dir resumable.
+        # Exercise conditional instructions even though the identity has no material nodes.
+        def synthesis_contract(schema, **extra):
+            if self.material_inventory:
+                extra['python_availability'] = dict(inventory={})
+            if self.batch_scope:
+                extra['coverage'] = dict(text_notes_scope='extraction_batch_only')
+            return self.adapter.request('synthesize', self._payload(**extra), schema)
+
+        extraction = self._text_payload([]) if self.batch_scope else self._payload()
         identity=dict(source_run_id=reader.run_id,question=self.view['original_question'],scope=self.view['scope'],
             material_view=digest(dict(view=self.view,context=self.context)),model_contract=self.adapter.contract,
-            extraction_contract=digest(self.adapter.request('extract',self._payload(),self.extraction_schema)),
-            synthesis_contract=digest(self.adapter.request('synthesize',self._payload(),self.synthesis_schema)))
+            extraction_contract=digest(self.adapter.request('extract',extraction,self.extraction_schema)),
+            synthesis_contract=digest(synthesis_contract(self.synthesis_schema)))
         # Coverage counts and file paths change on append. They are not extraction inputs
         # about an individual record. Rebuild all coverage and synthesis from the new view.
         context=self._payload()
@@ -421,8 +439,7 @@ class Agent2EvidenceWorkflow:
                 identity['question_coverage'] = 'question_assessments_v1'
                 self.assessment_schema = AssessedClassifiedSynthesis if self.research_classification else AssessedSynthesis
             identity['synthesis_contract'] = digest([identity['synthesis_contract'],
-                self.adapter.request('synthesize',self._payload(question_coverage=self.context['question_coverage']),
-                                     self.assessment_schema)])
+                synthesis_contract(self.assessment_schema, question_coverage=self.context['question_coverage'])])
         fingerprint=digest(identity)
         source_files={k:self.view['material_delivery'].get(k) for k in ('preparation_file','execution_file')}
         source_files.update(summary_file=str(reader.summary_path),organization_file=reader.organization_path)

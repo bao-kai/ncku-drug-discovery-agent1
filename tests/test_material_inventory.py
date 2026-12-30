@@ -79,3 +79,31 @@ def test_inventory_slice(material_run, tmp_path, source, expected):
     report = runner(NIM()).run(Agent2MaterialReader(material_run), tmp_path/'out', source=source)
     counts = report['material_status']['inventory']
     assert (counts['database_count'], counts['collection_count'], counts['record_count']) == expected
+
+
+@pytest.mark.parametrize('flag', ['text_batch', 'inventory', 'text_notes_scope'])
+def test_conditional_instruction_change_invalidates_resume(material_run, tmp_path, monkeypatch, flag):
+    client = NIM()
+    flow = runner(client)
+    out = tmp_path/'analysis'
+    flow.run_saved(material_run, out)
+    client.requests.clear()
+    original = flow.adapter.request
+
+    def changed(stage, payload, schema):
+        request = original(stage, payload, schema)
+        if flag in payload or flag in payload.get('python_availability', {}) or flag in payload.get('coverage', {}):
+            request['messages'][0]['content'] += ' New rule.'
+        return request
+
+    monkeypatch.setattr(flow.adapter, 'request', changed)
+    with pytest.raises(ValueError, match='incompatible'):
+        flow.run_saved(material_run, out)
+    assert not client.requests
+
+
+def test_quoted_limitation_boundaries():
+    from agent2_workflow import quoted_limitation
+    assert not quoted_limitation('Another study', 'not')
+    assert not quoted_limitation('ineffective', 'effect')
+    assert quoted_limitation('A small   cohort.', 'small cohort')

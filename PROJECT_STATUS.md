@@ -54,7 +54,7 @@ This section is rewritten in place, not appended; the dated sections below are t
 
 ## 2026-12-30 Agent 2 selected inventory and extraction scope (51-12, 51-13)
 
-[Selected inventory and batch boundaries](docs/AGENT2_COMPLETE_EVIDENCE.md#material-inventory-and-text-batch-scope-51-12-and-51-13) are enabled by default. Start a new directory or use both baseline switches for the previous contract. Python recomputes counts after feedback. Unquoted extraction limitations and batch reading notes remain available for audit outside the synthesis prompt.
+[Selected inventory and batch boundaries](docs/AGENT2_COMPLETE_EVIDENCE.md#material-inventory-and-text-batch-scope-51-12-and-51-13) are enabled by default. Start a new directory or use both baseline switches for the previous contract. Python recomputes counts after feedback. Following cross-review, directory identity includes conditional prompts, and limitation checks reject partial words. Use a fresh directory when upgrading from `af75417` with either feature enabled. The prompt reserves result and conditions for source content, but prose in those fields is not mechanically verified. Unquoted extraction limitations and batch reading notes remain available for audit outside the synthesis prompt.
 
 Offline replay of the saved Ultra sample gave four databases, five collections, five calls and five snapshots. Extraction saw one record and two units. The earlier batch-size caveat was absent from the new synthesis input. Replaying a fixed model answer does not test whether new prose will use the correct counts. No live calls were made.
 

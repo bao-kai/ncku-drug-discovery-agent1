@@ -1,5 +1,22 @@
 # Agent2：保存證據的分批抽取與綜合
 
+## Citation fields and collection direction (51-14 and 51-15)
+
+Both checks are enabled by default. Use a fresh analysis directory. To reproduce the previous behavior, set both `--no-field-checks` and `--no-direction-checks` or construct the workflow with `field_checks=False, direction_checks=False`. The controls are independent. Prior reports remain readable. Neither check adds model calls.
+
+For direct support or contradiction, Python checks the cited fact fields on the same record, subject and role. A parent claim inherits unresolved field gaps for matching subjects, including verified aliases. Citing an identifier, showing a row in the prompt or citing another record does not by itself supply the required observation.
+
+| Native record | Accepted property paths |
+| --- | --- |
+| Tractability | `/tractability` rows with a value |
+| Expression | `/median` |
+| Mechanism | `/mechanism_of_action` or `/action_type` |
+| Disease-target association | `/score` or `/datasourceScores` rows with a score |
+
+Zero and false count as observations. Missing values do not. Use comparison for an inventory or background for context. An inventory expressed as direct support can be withheld. A supported claim with `field_gaps` becomes `needs_review` in `validated_claims`. It stays available for inspection and leaves the summary. See `rejected_summary_claims` in the call log. An addressed question losing its last supported claim to this check is withheld with reason `insufficient_fields`. Other questions remain available.
+
+Review reconstructs field checks and [collection directions](AUTOMATIC_FOLLOWUP.md#collection-direction-51-15) using the saved material. These rules check structural compatibility only. They cannot establish that free text accurately interprets a value, and they do not impose property requirements on other record kinds.
+
 ## Material inventory and text batch scope (51-12 and 51-13)
 
 Both checks are on by default. Use a new analysis directory. The independent CLI controls `--no-material-inventory` and `--no-batch-scope` correspond to `material_inventory=False` and `batch_scope=False` in the workflow constructor. Disable both to reproduce the previous contract. Other options must also match for resume. No extra model stage is required. The directory fingerprint covers the conditional inventory and batch instructions. After the review fix, start a fresh directory for either enabled mode, including when upgrading from `af75417`. Existing saved reports remain readable.

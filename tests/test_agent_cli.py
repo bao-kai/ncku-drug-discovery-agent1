@@ -86,7 +86,7 @@ class _Workflow:
     """Stands in for Agent2EvidenceWorkflow: records the adapter and run_saved arguments, no model call."""
     seen = {}
 
-    def __init__(self, adapter, *, research_classification=False, question_coverage=False, question_feedback=False, subject_grounding=True, material_inventory=True, batch_scope=True):
+    def __init__(self, adapter, *, research_classification=False, question_coverage=False, question_feedback=False, subject_grounding=True, material_inventory=True, batch_scope=True, field_checks=True, direction_checks=True):
         _Workflow.seen["question_feedback"] = question_feedback
         _Workflow.seen['question_coverage'] = question_coverage
         _Workflow.seen['research_classification'] = research_classification

@@ -2,6 +2,7 @@
 import re
 from copy import deepcopy
 from typing import Annotated,Any,ClassVar,Literal
+from pydantic.json_schema import SkipJsonSchema
 from pydantic import PrivateAttr, ValidationError, model_validator
 from pydantic import BaseModel,ConfigDict,Field,StrictInt,WithJsonSchema,field_validator
 from agent2_nim import digest
@@ -97,6 +98,17 @@ class OriginalReadback(StageModel):
 
 
 class ResearchNeed(StageModel):
+    collection_direction: SkipJsonSchema[str | None] = Field(default=None, exclude_if=lambda v: v is None)
+
+    def direction_error(self, directions):
+        expected = {d for ref in self.references for d in directions.get(ref, [])}
+        if self.collection_direction is not None:
+            if self.request_id is not None or expected != {self.collection_direction}:
+                return 'collection_direction_mismatch'
+        elif expected and self.request_id is None:
+            return 'collection_direction_unspecified'
+        return None
+
     request_id: str | None = None
     requested_material: str = Field(min_length=1)
     reason: str = Field(min_length=1)
@@ -135,7 +147,7 @@ class Synthesis(StageModel):
             except ValidationError:
                 reason = 'invalid_request'
             else:
-                reason = need.rejection(nodes, options)
+                reason = need.rejection(nodes, options) or need.direction_error(payload.get('collection_directions', {}))
             if reason:
                 rejected.append(dict(index=index, reason=reason))
             else:
@@ -422,7 +434,7 @@ def compact_labels(finding):
     return {axis: list(classification[axis]) for axis in LABEL_VOCABULARIES}
 
 
-def native_card(record_id,material,reference, *, research_classification=False):
+def native_kind(material):
     raw=material['raw_record']
     if 'score' in raw and 'target' in raw:kind='disease_target_association'
     elif 'tractability' in raw:kind='native_tractability'
@@ -432,6 +444,12 @@ def native_card(record_id,material,reference, *, research_classification=False):
     elif 'protocolSection' in raw:kind='study_record'
     elif material['source']=='europe_pmc':kind='publication_record'
     else:kind='other_source_record'
+    return kind
+
+
+def native_card(record_id,material,reference, *, research_classification=False):
+    raw=material['raw_record']
+    kind=native_kind(material)
     structured=kind.startswith('native_') or kind=='disease_target_association'
     drug=raw.get('drug') or {}
     anchors=dict(native_target_id=material.get('native_target_id'),

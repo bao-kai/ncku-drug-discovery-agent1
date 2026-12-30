@@ -4,9 +4,9 @@ from pathlib import Path
 
 from agent2_material import Agent2MaterialReader
 from agent2_nim import digest
-from agent2_scope import SUBJECT_CONTRACT, subject_basis, QUESTION_CONTRACT, question_report, request_links, citation_links, scope_catalog, validate_claims, validate_assessments
+from agent2_scope import withheld_reason, collection_directions, SUBJECT_CONTRACT, subject_basis, QUESTION_CONTRACT, question_report, request_links, citation_links, scope_catalog, validate_claims, validate_assessments
 from agent2_evidence import (CLASSIFICATION_CONTRACT, LABEL_VOCABULARIES, Synthesis, AssessedSynthesis, FeedbackSynthesis,
-                             compact_labels, native_study_types)
+                             compact_labels, native_kind, native_study_types)
 from agent2_material import analysis_context
 from evidence_models import resolve_json_pointer
 
@@ -26,7 +26,8 @@ def checked_view(summary, report_path, report):
         identity['research_classification'] = manifest['research_classification']
     if 'question_coverage' in manifest:
         identity['question_coverage'] = manifest['question_coverage']
-    for key, version in [('material_inventory','selected_inventory_v1'), ('batch_scope','text_batch_v1')]:
+    for key, version in [('material_inventory','selected_inventory_v1'), ('batch_scope','text_batch_v1'),
+                         ('field_checks','native_fields_v1'), ('direction_checks','collection_direction_v1')]:
         if key in manifest:
             if manifest[key] != version:
                 raise ValueError('Unknown material scope contract')
@@ -43,9 +44,10 @@ def checked_view(summary, report_path, report):
     classified = manifest.get('research_classification') in ('claim_labels_v1', CLASSIFICATION_CONTRACT)
     contract = manifest.get('question_coverage')
     assessed = contract in ('question_assessments_v1', QUESTION_CONTRACT)
-    if classified or assessed or grounded:
+    if classified or assessed or grounded or 'field_checks' in identity or 'direction_checks' in identity:
         _check_synthesis(report, view, Path(report_path).parent, classified,
-                         context.get('question_coverage') if assessed else None, contract == QUESTION_CONTRACT, grounded)
+                         context.get('question_coverage') if assessed else None, contract == QUESTION_CONTRACT, grounded,
+                         'field_checks' in identity, 'direction_checks' in identity)
     if contract == QUESTION_CONTRACT:
         feedback = report.material_status.get('agent2_feedback')
         execution = reader.execution
@@ -67,10 +69,11 @@ def checked_view(summary, report_path, report):
     return reader, view
 
 
-def _check_synthesis(report, view, directory, classified, coverage, check_requests, grounded=False):
+def _check_synthesis(report, view, directory, classified, coverage, check_requests, grounded=False, field_checks=False, direction_checks=False):
     # Rebuild from the exact record card, then replay the saved link choices without model calls.
     materials = {f'R{i:06d}': m for i, m in enumerate(view['materials'].values(), 1)}
     catalog, subjects = scope_catalog(materials, view['context'].get('identities', []))
+    refs = {f'R{i:06d}': view['references'][sid] for i,sid in enumerate(view['materials'], 1)}
     cards = {}
     for node in report.graph.values():
         if 'validated_claims' in node:
@@ -86,7 +89,13 @@ def _check_synthesis(report, view, directory, classified, coverage, check_reques
             assessed = coverage and assessment and (assessment.get('status') == 'validated_links' or withheld)
             schema = (FeedbackSynthesis if check_requests else AssessedSynthesis) if assessed else Synthesis
             response = schema.model_validate(node['result'])
-            result = validate_claims(response, children, catalog, subjects, subject_grounding=grounded)
+            directions = collection_directions(children, refs) if direction_checks else {}
+            if any(need.direction_error(directions) for need in response.evidence_requests):
+                raise ValueError('Invalid collection direction')
+            result = validate_claims(response, children, catalog, subjects, subject_grounding=grounded,
+                                     field_checks=field_checks)
+            if any(result['claims'][cid].get('field_gaps') for cid in response.summary_claims):
+                raise ValueError('Insufficient cited fields in summary')
             if any(result['claims'][cid].get('ungrounded_subjects') for cid in response.summary_claims):
                 raise ValueError('Unconfirmed subject in summary')
             if check_requests:
@@ -104,7 +113,7 @@ def _check_synthesis(report, view, directory, classified, coverage, check_reques
                 excluded = {}
                 links = validate_assessments(replay, coverage, result['claims'], report.graph, withheld=excluded)
                 if excluded != withheld or (excluded and (
-                        assessment.get('reason') != 'ungrounded_subject' or
+                        assessment.get('reason') != withheld_reason(excluded, result['claims']) or
                         assessment['status'] != ('partially_assessed' if links else 'not_assessed'))):
                     raise ValueError('Question grounding mismatch')
                 if links != assessment.get('claim_sources'):
@@ -117,6 +126,9 @@ def _check_synthesis(report, view, directory, classified, coverage, check_reques
                 raise ValueError('Claim classification or citation mismatch')
             continue
         rid, = node['record_ids']
+        if field_checks and rid in materials and 'items' in node:
+            if node.get('kind') != native_kind(materials[rid]) or node.get('card_id') != rid:
+                raise ValueError('Citation record type mismatch')
         if grounded:
             for item in node.get('items', []):
                 finding = item.get('text_finding', {})

@@ -156,6 +156,11 @@ def request_links(answers, needs):
     return links
 
 
+def withheld_reason(rows, claims):
+    return ('insufficient_fields' if any(claims[cid].get('field_gaps')
+            for row in rows.values() for cid in row['claim_ids']) else 'ungrounded_subject')
+
+
 def question_report(context, root, calls, references):
     """Join only the last root's judgments to source states and actual lookup outcomes."""
     coverage = context['question_coverage']
@@ -189,7 +194,8 @@ def question_report(context, root, calls, references):
         rows.append(dict(question_id=qid, quote=item['quote'], request_links=selection,
                          retrieval=[context['plan_material_status'][i] for i in item['plan_status_indices']],
                          answer_status=answer.get('answer_status'), evidence_consistency=answer.get('evidence_consistency'),
-                         reason=('ungrounded_subject' if qid in review.get('withheld', {}) else answer.get('reason')),
+                         reason=(withheld_reason({qid:review['withheld'][qid]}, root['validated_claims'])
+                                 if qid in review.get('withheld', {}) else answer.get('reason')),
                          gap=answer.get('gap'), claims=claims, lookups=lookups))
     return dict(basis=coverage['basis'], status=review.get('status','not_assessed'),
                 reason=review.get('reason') if root else 'no_root',
@@ -211,7 +217,7 @@ def validate_assessments(response, coverage, claims, graph, *, withheld=None):
             raise ValueError('Incomplete answer requires a gap')
         decisions = {claims[c]['support_decision'] for c in refs}
         if (withheld is not None and row.answer_status == 'addressed' and 'supported' not in decisions
-                and any(claims[c].get('ungrounded_subjects') for c in refs)):
+                and any(claims[c].get('ungrounded_subjects') or claims[c].get('field_gaps') for c in refs)):
             withheld[row.question_id] = row.model_dump(mode='json')
             continue
         if row.answer_status == 'addressed' and (row.gap is not None or 'supported' not in decisions):
@@ -283,7 +289,79 @@ def _mention_basis(subject, node, link, catalog, prior_pairs):
     return subject_basis(subject.id, texts, [], catalog)
 
 
-def validate_claims(response,nodes,catalog,record_subjects, *, subject_grounding=False):
+# A record identifier can locate a row without establishing its measured property.
+PROPERTY_PATHS = {
+    'native_tractability': ('/tractability',),
+    'native_expression': ('/median',),
+    'native_mechanism': ('/mechanism_of_action', '/action_type'),
+    'disease_target_association': ('/score', '/datasourceScores'),
+}
+
+
+def _property_value(field, paths):
+    pointer = field['pointer']
+    for path in paths:
+        if pointer != path and not pointer.startswith(path + '/'):
+            continue
+        value = field.get('value')
+        if isinstance(value, dict):
+            value = value.get('value' if path == '/tractability' else 'score')
+        # Zero and False are observations too.
+        return value is not None and not isinstance(value, (list, dict)) and str(value).strip() != ''
+    return False
+
+
+def field_gaps(evidence, nodes, catalog):
+    """Require the property on the same direct record/subject/role, including across split nodes."""
+    required, covered = {}, set()
+    for use in evidence:
+        if use['role'] not in ('support', 'contradict'):
+            continue
+        loc = use['citation']
+        node = nodes[loc['node_id']]
+        if loc['kind'] == 'claim':
+            child = node['validated_claims'][loc['claim_id']]
+            for gap in child.get('field_gaps', []):
+                canonical = catalog.get(gap['subject'], {}).get('id', gap['subject'])
+                for sid in use['subject_ids']:
+                    if (gap['record_id'] in use['source_records']
+                            and catalog.get(sid, {}).get('id', sid) == canonical):
+                        required[(gap['record_id'], sid, use['role'])] = gap['required_paths']
+            continue
+        paths = PROPERTY_PATHS.get(node.get('kind'))
+        if not paths or loc['kind'] != 'fact':
+            continue
+        fields = node['items'][loc['item_index']]['native_fact']['fields']
+        for sid in use['subject_ids']:
+            key = (node['card_id'], sid, use['role'])
+            required[key] = list(paths)
+            if any(_property_value(f, paths) for f in fields):
+                covered.add(key)
+    return [dict(record_id=r, subject=s, role=role, required_paths=paths)
+            for (r,s,role),paths in required.items() if (r,s,role) not in covered]
+
+
+def collection_directions(nodes, references):
+    """Only explicit native list paths determine which dimension varies."""
+    result = {}
+    for node in nodes:
+        directions = set()
+        for rid in node['record_ids']:
+            ref = references.get(rid, {})
+            if ref.get('source') != 'open_targets':
+                continue
+            path = ref.get('native_pointer', '')
+            for prefix, direction in (('/disease/associatedTargets/rows/', 'disease_to_targets'),
+                                      ('/target/drugAndClinicalCandidates/rows/', 'target_to_drugs'),
+                                      ('/target/baselineExpression/rows/', 'target_to_expression')):
+                if path.startswith(prefix):
+                    directions.add(direction)
+        if directions:
+            result[node['id']] = sorted(directions)
+    return result
+
+
+def validate_claims(response,nodes,catalog,record_subjects, *, subject_grounding=False, field_checks=False):
     """Normalize real citation lineage separately from whole-batch dependencies."""
     by_id={n['id']:n for n in nodes};links_by_id=citation_links(nodes);used=set();normalized={};pending=set();dispositions={}
     if not set(response.summary_claims)<=response.claims.keys():raise ValueError('Unknown summary claim reference')
@@ -380,6 +458,12 @@ def validate_claims(response,nodes,catalog,record_subjects, *, subject_grounding
             if missing:
                 normalized[cid].update(support_decision='needs_review', model_support_decision='supported',
                                        ungrounded_subjects=missing)
+        if field_checks:
+            gaps = field_gaps(evidence, by_id, catalog)
+            if gaps:
+                normalized[cid]['field_gaps'] = gaps
+                if claim.support_decision == 'supported':
+                    normalized[cid].update(support_decision='needs_review', model_support_decision='supported')
         opposing = _opposing_evidence(evidence, catalog)
         if opposing:
             normalized[cid]['opposing_evidence'] = opposing

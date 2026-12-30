@@ -12,7 +12,7 @@ from evidence_models import resolve_json_pointer
 from run_records import error_record
 from schemas import Agent2RequestDraft,EvidenceRequest
 from stage_artifacts import Agent2Report,save_agent2_report
-from agent2_scope import SUBJECT_CONTRACT, subject_basis, QUESTION_CONTRACT, question_report, request_links, scope_catalog,validate_claims,citation_links,validate_assessments
+from agent2_scope import withheld_reason, PROPERTY_PATHS, collection_directions, SUBJECT_CONTRACT, subject_basis, QUESTION_CONTRACT, question_report, request_links, scope_catalog,validate_claims,citation_links,validate_assessments
 from agent2_evidence import AssessedSynthesis, AssessedClassifiedSynthesis, FeedbackSynthesis, ClassifiedFeedbackSynthesis
 from agent2_material import analysis_context
 
@@ -31,7 +31,9 @@ def quoted_limitation(text, limit):
 class Agent2EvidenceWorkflow:
     """One model, staged local processing. No source tools, voting, repair or free recursion."""
     def __init__(self,adapter=None, *, research_classification=False, question_coverage=False, question_feedback=False, subject_grounding=True,
-                 material_inventory=True, batch_scope=True):
+                 material_inventory=True, batch_scope=True, field_checks=True, direction_checks=True):
+        self.field_checks = field_checks
+        self.direction_checks = direction_checks
         self.material_inventory = material_inventory
         self.batch_scope = batch_scope
         self.subject_grounding = subject_grounding
@@ -153,6 +155,14 @@ class Agent2EvidenceWorkflow:
             unprocessed_records=[r for r,s in self.ledger.items() if s['extraction'] not in ('completed','not_required','reused')],
             scope_note='Read/assessment coverage is mechanical, not evidence sufficiency, study independence or biomedical approval'))
 
+        if self.direction_checks:
+            directions = collection_directions(nodes, self.direction_refs)
+            if directions:
+                payload['collection_directions'] = directions
+                payload['coverage']['scope_note'] = 'Coverage is not study count or scientific support.'
+                payload['python_availability']['note'] = 'Metadata only, not evidence.'
+        if self.field_checks and any(n.get('kind') in PROPERTY_PATHS for n in nodes):
+            payload['property_citations'] = True
         if 'inventory' in self.context:
             # Avoid repeating counts in three places on every hierarchical request.
             payload['python_availability']['inventory'] = {
@@ -243,16 +253,18 @@ class Agent2EvidenceWorkflow:
     def _validate_synthesis(self,response,nodes):
         ids={n['id'] for n in nodes}
         normalized=validate_claims(response,nodes,self.subject_catalog,self.record_subjects,
-                                   subject_grounding=self.subject_grounding)
+                                   subject_grounding=self.subject_grounding, field_checks=self.field_checks)
         for cid in list(response.summary_claims):
             claim = normalized['claims'][cid]
-            if claim.get('ungrounded_subjects'):
+            issues = {k:claim[k] for k in ('ungrounded_subjects','field_gaps') if claim.get(k)}
+            if issues:
                 del response.summary_claims[cid]
                 self.calls[-1].setdefault('rejected_summary_claims', []).append(
-                    dict(claim_id=cid, support_decision='needs_review', ungrounded_subjects=claim['ungrounded_subjects']))
+                    dict(claim_id=cid, support_decision='needs_review', **issues))
         from evidence_feedback import batch_options
         options=batch_options(self.lookups,nodes)
-        if any(need.rejection(ids, options) for need in response.evidence_requests):
+        directions = collection_directions(nodes, self.direction_refs) if self.direction_checks else {}
+        if any(need.rejection(ids, options) or need.direction_error(directions) for need in response.evidence_requests):
             raise ValueError('Unvalidated research request')
         requests=[]
         for r in response.readbacks.values():
@@ -313,7 +325,7 @@ class Agent2EvidenceWorkflow:
                         review = dict(status='validated_links',claim_sources=links)
                         if withheld:
                             review.update(status='partially_assessed' if links else 'not_assessed',
-                                          reason='ungrounded_subject', withheld=withheld)
+                                          reason=withheld_reason(withheld, validated['claims']), withheld=withheld)
                             result.question_assessments = [row for row in result.question_assessments
                                                            if row.question_id not in withheld]
                             node['result']['question_assessments'] = [row.model_dump(mode='json')
@@ -396,12 +408,17 @@ class Agent2EvidenceWorkflow:
         alias_materials={rid:self.view['materials'][sid] for rid,sid in self.record_map.items()}
         self.subject_catalog,self.record_subjects=scope_catalog(alias_materials,self.context.get('identities',[]))
         references={rid:self.view['references'][sid] for rid,sid in self.record_map.items()}
+        self.direction_refs = references
         # Dir identity = what Agent 2 reads (verified view + run context) + what it sends: model contract and the full
         # extraction/synthesis requests (instruction text, schema, derived inputs: subject catalog, identities, question
         # context) with no records. Source file bytes and code files stay out: an edit that leaves all of these unchanged
         # keeps the dir resumable.
         # Exercise conditional instructions even though the identity has no material nodes.
         def synthesis_contract(schema, **extra):
+            if self.direction_checks:
+                extra['collection_directions'] = {'sample': []}
+            if self.field_checks:
+                extra['property_citations'] = True
             if self.material_inventory:
                 extra['python_availability'] = dict(inventory={})
             if self.batch_scope:
@@ -417,6 +434,10 @@ class Agent2EvidenceWorkflow:
         # about an individual record. Rebuild all coverage and synthesis from the new view.
         context=self._payload()
         context.pop('workflow_status')
+        if self.field_checks:
+            identity['field_checks'] = 'native_fields_v1'
+        if self.direction_checks:
+            identity['direction_checks'] = 'collection_direction_v1'
         if self.material_inventory:
             identity['material_inventory'] = 'selected_inventory_v1'
         if self.batch_scope:
@@ -684,6 +705,8 @@ class Agent2EvidenceWorkflow:
         for origin,need in self.requests:
             draft=Agent2RequestDraft(requested_material=need.requested_material,reason=need.reason,evidence_refs=list(need.references))
             proposal=EvidenceRequest(**draft.model_dump(),local_material=reader.local_request_status(draft,self.view['scope'])).model_dump()
+            if need.collection_direction:
+                proposal['collection_direction'] = need.collection_direction
             if need.request_id is not None:proposal['request_id']=need.request_id
             proposal['origin_node']=origin;proposals.append(proposal)
         delivered_root=deepcopy(root)

@@ -1,5 +1,11 @@
 # One-round evidence follow-up
 
+## Collection direction (51-15)
+
+Agent 2 derives `collection_directions` for referenced Open Targets nodes from original row pointers. A disease's associated targets give `disease_to_targets`. A target's drug candidates give `target_to_drugs`. Its baseline expression rows give `target_to_expression`. A merged node carries every recognized direction among its records.
+
+A proposal without a lookup ID that references these lists must declare a single matching `collection_direction`. Missing direction gives `collection_direction_unspecified`. Reversed, unknown, unrelated or mixed directions give `collection_direction_mismatch`. Rejection applies only to that request. The direction cannot authorize retrieval. Requests with a lookup ID must omit the direction and still use the existing selected lookup contract. Neither a matching label nor an allowed lookup ID verifies arbitrary request prose. There is no inference about unreturned rows. See [controls](AGENT2_COMPLETE_EVIDENCE.md#citation-fields-and-collection-direction-51-14-and-51-15).
+
 ## Proposal isolation (58)
 
 Agent 2 checks each `evidence_requests` row in the original model response before propagating needs or linking question gaps. The synthesis call in `model_calls.json` and the report records `rejected_requests` with zero-based indices and reasons. A non-list value rejects the field with `invalid_list` and null index. An invalid row, unknown reference, unknown request ID or unrelated option drops only that row. See `raw_result.json` for the original reply and `parsed.json` for accepted proposals. Valid claims and other requests survive. A request without an ID remains a proposal only. Reanalysis has no available options, so any repeated lookup ID is rejected and cannot start a second round.

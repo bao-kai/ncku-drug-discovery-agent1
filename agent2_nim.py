@@ -111,6 +111,8 @@ def wire_schema(stage,payload,schema):
                 quotes[name]['items']['properties']['unit_id']['enum'] = units
         quotes['quotes']=_closed(quotes['quotes'],units)
     elif stage=='synthesize':
+        if payload.get('collection_directions'):
+            wire['$defs']['ResearchNeed']['properties']['collection_direction'] = {'type':'string'}
         nodes=list(payload.get('nodes',{}));links=list(payload.get('citation_links',{}))
         if 'question_coverage' in payload:
             ids = [q['question_id'] for q in payload['question_coverage']['items']]
@@ -193,6 +195,11 @@ class NimAgent2Adapter:
         stage_instruction += getattr(schema, 'assessment_instruction', '')
         stage_instruction += getattr(schema, 'feedback_instruction', '')
         message_schema=shown.model_json_schema()
+        if payload.get('collection_directions'):
+            message_schema['$defs']['ResearchNeed']['properties']['collection_direction'] = {'type':'string'}
+            stage_instruction += ('Without request_id copy the cited collection_direction. Never reverse lists. ')
+        if payload.get('property_citations'):
+            stage_instruction += 'Direct property support requires the value row, not ID alone. Use comparison for inventory. '
         if stage=='synthesize':
             # Omit redundant display titles from the prompt, keeping the full wire contract.
             for definition in [message_schema, *message_schema.get('$defs',{}).values()]:

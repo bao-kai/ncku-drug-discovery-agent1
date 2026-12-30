@@ -52,6 +52,12 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-31 Agent 2 citation fields and collection direction (51-14, 51-15)
+
+[Field and direction checks](docs/AGENT2_COMPLETE_EVIDENCE.md#citation-fields-and-collection-direction-51-14-and-51-15) are enabled by default. Both can be disabled independently. Start a fresh directory for the new contracts.
+
+The saved Ultra synthetic reply cited only the ID of the tractability record as direct support for claim_1 and claim_2. Offline replay retained all five claims for review and left claims 4 and 5 in the summary. The old proposal lacked a direction. In a separately edited test reply, marking the inventory link as comparison and citing the actual property for claim_2 restored those two summary selections. A reversed direction was rejected while a matching one remained a proposal. Disabling both checks reproduced the previous request bodies. No live responses were generated for this comparison.
+
 ## 2026-12-30 Agent 2 selected inventory and extraction scope (51-12, 51-13)
 
 [Selected inventory and batch boundaries](docs/AGENT2_COMPLETE_EVIDENCE.md#material-inventory-and-text-batch-scope-51-12-and-51-13) are enabled by default. Start a new directory or use both baseline switches for the previous contract. Python recomputes counts after feedback. Following cross-review, directory identity includes conditional prompts, and limitation checks reject partial words. Use a fresh directory when upgrading from `af75417` with either feature enabled. The prompt reserves result and conditions for source content, but prose in those fields is not mechanically verified. Unquoted extraction limitations and batch reading notes remain available for audit outside the synthesis prompt.

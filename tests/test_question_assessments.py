@@ -31,7 +31,10 @@ def test_answered_conflict_and_source_replay(tmp_path, mode, classified):
             reply['claims']['C1']['subjects'] = [dict(id='T', kind='gene')]
             uses = reply['claims']['C1']['evidence']
             uses[0].update(role='support')
-            uses[1].update(role='contradict', comparison_scope='comparable')
+            # Cite the native row, not the record ID, for the opposing observation.
+            row = next(k for k,v in data['citation_links'].items()
+                       if v['node_id'] == 'R000002' and v.get('fact_id') == 'F1')
+            uses[1].update(link_id=row, role='contradict', comparison_scope='comparable')
             return dict(reply, question_assessments=[answer(evidence_consistency='conflicting')])
 
     client = NIM(respond, mode)

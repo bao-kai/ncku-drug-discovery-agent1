@@ -17,6 +17,7 @@ def proposal_candidates(summary, report_path, number):
     refs = need.evidence_refs
     if not set(refs) <= set(origin['dependencies']) or not any(
         row['requested_material'] == need.requested_material and row['reason'] == need.reason
+        and row.get('collection_direction') == proposal.get('collection_direction')
         and set(row['references']) == set(refs) for row in origin['result']['evidence_requests']
     ):
         raise ValueError('Proposal does not match synthesis')

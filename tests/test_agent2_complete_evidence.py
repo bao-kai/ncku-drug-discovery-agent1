@@ -398,13 +398,21 @@ def test_extraction_cannot_attach_a_finding_to_two_different_records(tmp_path):
     assert report['status']=='incomplete' and len(client.requests)==1
 
 
-def test_second_readback_round_remains_pending_not_automatically_executed(material_run,tmp_path):
+@pytest.mark.parametrize('extra', [None, ('/abstractText', 5), ('/title', 6), ('/missing', 6)])
+def test_only_exact_loaded_readbacks_are_resolved(material_run,tmp_path,extra):
     def asks(data,client):
         if 'nodes' not in data:return None
-        return dict(**claim_response(data),readbacks={'again':dict(record_id='R000005',field_path='/abstractText',start=0,end=6)})
+        requests = {'again':dict(record_id='R000005',field_path='/abstractText',start=0,end=6)}
+        if extra and ('readback_0' in data['nodes'] or extra[0] == '/missing'):
+            requests['other'] = dict(record_id='R000005',field_path=extra[0],start=0,end=extra[1])
+        return dict(**claim_response(data), readbacks=requests)
     client=NIM(asks);report=runner(client).run_saved(material_run,tmp_path/'flow')
-    assert report['status']=='incomplete' and report['pending_readbacks']
-    assert len(client.requests)==3 and len(report['readback_outcomes'])==1
+    assert report['status'] == ('incomplete' if extra else 'completed_selected_scope')
+    requests = report['root']['result']['readbacks']
+    assert 'again' in requests and report['pending_readbacks'] == ([requests['other']] if extra else [])
+    assert len(client.requests)==3
+    statuses = [row['status'] for row in report['readback_outcomes']]
+    assert statuses == (['local_range_loaded','unresolved'] if extra and extra[0]=='/missing' else ['local_range_loaded'])
 
 
 _AGENT2_MESSAGES = '''

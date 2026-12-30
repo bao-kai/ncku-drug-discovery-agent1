@@ -76,7 +76,7 @@ def test_last_readback_assessment(material_run, tmp_path, pending):
             calls.append(data)
             reply = claim_response(data)
             if pending or len(calls) == 1:
-                reply['readbacks'] = {'again':dict(record_id='R000005',field_path='/abstractText',start=0,end=6)}
+                reply['readbacks'] = {'again':dict(record_id='R000005',field_path='/abstractText',start=0,end=5+len(calls))}
             return dict(reply, question_assessments=[answer(reason=str(len(calls)))])
     report = flow(NIM(respond)).run_saved(material_run, tmp_path / 'out')
     assert report['root']['result']['question_assessments'][0]['reason'] == '2'

@@ -52,6 +52,14 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-30 Agent 2 readback and summary consistency (51-8, 51-9)
+
+An exact repeat of a successful local read no longer blocks completion. Model-selected summary entries without a supported decision are excluded and logged individually. Claims and their evidence are retained. The strict claim validator is unchanged. Review replays it only for classified or question-assessed runs. See [Agent 2](docs/AGENT2_COMPLETE_EVIDENCE.md). A newly completed full run can now reach the existing single feedback round. Requests and directory identity are unchanged. Record the commit for comparisons and use separate output directories. Historical reports were left intact.
+
+Offline replay of the 51-4 synthetic sample matched all three saved full-high requests. Both repeated ranges were already loaded, the run completed with one summary claim and review yielded two packets. Both full-low requests also matched. One needs_review selection was excluded, then validation caught the same input node both cited and marked unused. That run remains incomplete. The three separate final-call probes (low1, low2 and high) all completed when replayed with the saved 51-2 prefix. In low2, all four claims remained available and only the three supported selections reached the summary. These checks establish workflow behavior only.
+
+Minimal live NIM probes returned the expected JSON with finish reason `stop` from Ultra 550B and GLM 5.3 Flash. The earlier Ultra 404 did not recur in this probe. No full live analysis was run and model selection is unchanged.
+
 ## 2026-12-30 GLM reasoning probes and offline capacity audit (51-4, 51-5)
 
 Three replays of the saved 51-2 final synthetic readback request changed only `reasoning_effort`. Same messages, sampling parameters, hosted schema and 16,384 output cap. Local artifacts are in `outputs/51-4-glm-20261230`. Durations are seconds and counts are characters in the saved reasoning, not provider tokens.

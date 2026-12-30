@@ -57,6 +57,8 @@ class Agent2EvidenceWorkflow:
             response=self.adapter.complete(stage,payload,schema,folder)
             if stage == 'synthesize' and response._rejected_requests:
                 row['rejected_requests'] = response._rejected_requests
+            if stage == 'synthesize' and response._rejected_summary_claims:
+                row['rejected_summary_claims'] = response._rejected_summary_claims
             row['status']='response_parsed'
             return response
         except Exception as exc:
@@ -583,7 +585,9 @@ class Agent2EvidenceWorkflow:
                 requested=list(self.readbacks);self.readbacks=[]
                 originals=self._originals(requested)
                 if originals:root=self._synthesize([root]+originals,'readback')
-                pending_readbacks=[r.model_dump() for r in self.readbacks]  # At most one local reread round.
+                # Only exact ranges successfully loaded in this pass are resolved.
+                loaded = [x['request'] for x in self.readback_outcomes if x['status'] == 'local_range_loaded']
+                pending_readbacks = [request for r in self.readbacks if (request := r.model_dump()) not in loaded]
             else:raise CapacityError('No analysis-ready cards')
         except Exception as exc:failure=error_record(exc)
         complete=root is not None and failure is None and not pending_readbacks and not any(x['status']=='unresolved' for x in self.readback_outcomes)

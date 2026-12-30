@@ -116,11 +116,12 @@ class ResearchNeed(StageModel):
 
 
 class Synthesis(StageModel):
+    _rejected_summary_claims: list[dict] = PrivateAttr(default_factory=list)
     _rejected_requests: list[dict] = PrivateAttr(default_factory=list)
 
     @classmethod
     def from_reply(cls, data, payload):
-        """Filter only model proposals. Saved graph validation stays strict."""
+        """Isolate invalid proposals and unsupported summary selections. Saved graph validation stays strict."""
         rows = data.get('evidence_requests', [])
         rejected, accepted = [], []
         if not isinstance(rows, list):
@@ -141,6 +142,12 @@ class Synthesis(StageModel):
                 accepted.append(need)
         result = cls.model_validate(dict(data, evidence_requests=accepted))
         result._rejected_requests = rejected
+        # Leave unknown IDs for strict reference validation, including on graph replay.
+        for cid in list(result.summary_claims):
+            claim = result.claims.get(cid)
+            if claim is not None and claim.support_decision != 'supported':
+                result._rejected_summary_claims.append(dict(claim_id=cid, support_decision=claim.support_decision))
+                del result.summary_claims[cid]
         return result
 
     claims: dict[str,ResearchClaim]

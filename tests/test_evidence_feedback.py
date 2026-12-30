@@ -3,6 +3,8 @@ from pathlib import Path
 
 import pytest
 
+from model_roles import HOSTED_JSON_SCHEMA, ORDINARY_JSON
+
 from agent2_material import Agent2MaterialReader
 from agent2_review import review_packets
 from evidence_feedback import proposal_candidates
@@ -282,16 +284,37 @@ def test_two_distinct_requests_in_one_pass_with_partial_failure(tmp_path, monkey
 
 
 @pytest.mark.parametrize('decision', ['unsupported', 'needs_review'])
-def test_summary_rejects_unsubstantiated_conclusion(tmp_path, decision):
+@pytest.mark.parametrize('mode', [HOSTED_JSON_SCHEMA, ORDINARY_JSON])
+@pytest.mark.parametrize('other', [None, 'supported', 'unknown', 'bad_link'])
+def test_summary_isolates_unsupported_selection(tmp_path, decision, mode, other):
     def respond(data, client):
         if 'nodes' in data:
             answer = claim_response(data)
             answer['claims']['C1'].update(support_decision=decision, support_reason='No outcome reported')
+            if other == 'supported':
+                answer['claims']['C2'] = claim_response(data)['claims']['C1']
+                answer['summary_claims']['C2'] = True
+            elif other == 'unknown':
+                answer['summary_claims']['missing'] = True
+            elif other == 'bad_link':
+                answer['claims']['C1']['evidence'][0]['link_id'] = 'missing'
             return answer
     summary = persist_material_run(trial_execution(), tmp_path)
-    report = runner(NIM(respond)).run_saved(summary, tmp_path / 'flow')
-    assert report['status'] == 'incomplete'
-    assert 'lacks semantic support' in report['error']['causes'][0]['message']
+    report = runner(NIM(respond, mode)).run_saved(summary, tmp_path / 'flow')
+    directory = Path(report['artifacts'])
+    call = json.loads((directory/'model_calls.json').read_text())[-1]
+    assert call['rejected_summary_claims'] == [dict(claim_id='C1', support_decision=decision)]
+    if other in ('unknown', 'bad_link'):
+        assert report['status'] == 'incomplete'
+        reason = 'Unknown summary claim reference' if other == 'unknown' else 'Unknown citation link'
+        assert reason in report['error']['causes'][0]['message']
+        return
+    assert report['status'] == 'completed_selected_scope'
+    root = report['root']
+    assert root['result']['summary_claims'] == ({'C2': True} if other else {})
+    assert root['validated_claims']['C1']['support_decision'] == decision
+    assert any(item['claim_id']=='C1' for item in root['retained'])
+    assert list(review_packets(summary, directory/'report.json'))
 
 
 def test_changed_text_invalidates_only_affected_card(tmp_path):

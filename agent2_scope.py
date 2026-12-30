@@ -189,13 +189,14 @@ def question_report(context, root, calls, references):
         rows.append(dict(question_id=qid, quote=item['quote'], request_links=selection,
                          retrieval=[context['plan_material_status'][i] for i in item['plan_status_indices']],
                          answer_status=answer.get('answer_status'), evidence_consistency=answer.get('evidence_consistency'),
-                         reason=answer.get('reason'), gap=answer.get('gap'), claims=claims, lookups=lookups))
+                         reason=('ungrounded_subject' if qid in review.get('withheld', {}) else answer.get('reason')),
+                         gap=answer.get('gap'), claims=claims, lookups=lookups))
     return dict(basis=coverage['basis'], status=review.get('status','not_assessed'),
                 reason=review.get('reason') if root else 'no_root',
                 provisional=review.get('provisional',True), items=rows)
 
 
-def validate_assessments(response, coverage, claims, graph):
+def validate_assessments(response, coverage, claims, graph, *, withheld=None):
     """Resolve model judgments only through validated claims from this synthesis."""
     expected = {item['question_id'] for item in coverage['items']}
     ids = [row.question_id for row in response.question_assessments]
@@ -209,6 +210,10 @@ def validate_assessments(response, coverage, claims, graph):
         if row.answer_status != 'addressed' and not row.gap:
             raise ValueError('Incomplete answer requires a gap')
         decisions = {claims[c]['support_decision'] for c in refs}
+        if (withheld is not None and row.answer_status == 'addressed' and 'supported' not in decisions
+                and any(claims[c].get('ungrounded_subjects') for c in refs)):
+            withheld[row.question_id] = row.model_dump(mode='json')
+            continue
         if row.answer_status == 'addressed' and (row.gap is not None or 'supported' not in decisions):
             raise ValueError('Full answer requires a supported claim and no remaining gap')
         if row.answer_status == 'partly_addressed' and not decisions.intersection({'supported','needs_review'}):
@@ -254,17 +259,26 @@ def subject_basis(subject, quotes, native, catalog):
 def _mention_basis(subject, node, link, catalog, prior_pairs):
     if link['kind'] == 'claim':
         return next((c['status'] for e,c in prior_pairs if e['role'] == 'support'
-                     and c['status'] in ('quoted_mention', 'native_study_id')), None)
+                     and c['status'] in ('quoted_mention', 'native_study_id', 'native_disease_id', 'record_id')), None)
+    if subject.kind in ('study','unknown') and subject.id in node['record_ids']:
+        return 'record_id'
     if link['kind'] == 'readback':
         texts = [node['text']]
     elif link['kind'] == 'finding':
         texts = [s['quote'] for s in node['items'][link['item_index']]['text_finding']['spans']]
     else:
         fields = node['items'][link['item_index']]['native_fact']['fields']
-        if subject.kind in ('study','unknown') and any(
-                f['pointer'] == '/protocolSection/identificationModule/nctId' and f.get('value') == subject.id
-                for f in fields):
-            return 'native_study_id'
+        for field in fields:
+            if str(field.get('value') or '') != subject.id:
+                continue
+            path = field['pointer']
+            if subject.kind in ('disease','unknown') and path in (
+                    '/disease/id','/disease/name','/diseaseId','/diseaseName'):
+                return 'native_disease_id'
+            if subject.kind in ('study','unknown') and (
+                    path in ('/protocolSection/identificationModule/nctId','/pmid','/doi')
+                    or (path == '/id' and node.get('kind') == 'publication_record')):
+                return 'native_study_id'
         return None
     return subject_basis(subject.id, texts, [], catalog)
 

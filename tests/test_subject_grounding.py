@@ -109,3 +109,54 @@ def test_direct_mention_carries_through_child_links(kind):
         assert claims['C1']['support_decision'] == 'supported'
         assert claims['C1']['evidence'][0]['scope_checks'][0]['status'] == status
         node = dict(id='parent', record_ids=['R1'], validated_claims=claims)
+
+
+@pytest.mark.parametrize('kind,path,value', [
+    ('disease','/disease/id','EFO_1'), ('disease','/disease/name','Example'),
+    ('study','/pmid','123'), ('study','/doi','10.example/abc'),
+    ('study','/id','123'), ('study','/title','R1')])
+def test_native_identity_fields_and_record_subject(kind, path, value):
+    node = source_nodes()[0]
+    node['kind'] = 'publication_record'
+    node['items'][0]['native_fact']['fields'] = [dict(pointer=path, value=value)]
+    model = Synthesis(**research(subjects=[dict(id=value,kind=kind)], not_used=[]))
+    claim = validate_claims(model, [node], {}, {}, subject_grounding=True)['claims']['C1']
+    assert claim['support_decision'] == 'supported'
+    node['items'][0]['native_fact']['fields'] = [dict(pointer='/title', value=value)]
+    if value == 'R1':
+        node['record_ids'] = ['R2']
+    claim = validate_claims(model, [node], {}, {}, subject_grounding=True)['claims']['C1']
+    assert claim['support_decision'] == 'needs_review'
+
+
+def test_one_withheld_answer_keeps_sibling_and_replays(tmp_path):
+    from test_question_feedback import mapped, flow, answer
+
+    def respond(data, client):
+        if 'nodes' in data:
+            reply = claim_response(data)
+            for key, subject in [('C1','R000001'), ('C2','unrelated')]:
+                claim = claim_response(data)['claims']['C1']
+                claim['subjects'] = [dict(id=subject, kind='study')]
+                claim['evidence'][0]['role'] = 'support'
+                reply['claims'][key] = claim
+                reply['summary_claims'][key] = True
+            return dict(reply, question_assessments=[answer(question_id='A'),
+                                                     answer(question_id='B', claim_ids=['C2'])])
+
+    summary = mapped(tmp_path)
+    report = flow(NIM(respond)).run_saved(summary, tmp_path/'out')
+    root = report['root']
+    assert root['question_review']['status'] == 'partially_assessed'
+    assert list(root['question_review']['claim_sources']) == ['A']
+    assert [row['question_id'] for row in root['result']['question_assessments']] == ['A']
+    a,b = report['material_status']['question_report']['items']
+    assert a['answer_status'] == 'addressed'
+    assert b['answer_status'] is None and b['reason'] == 'ungrounded_subject'
+    path = Path(report['artifacts'])/'report.json'
+    assert list(review_packets(summary, path))
+    for node in (root, report['graph'][root['id']]):
+        node['question_review']['withheld']['B']['claim_ids'] = ['C1']
+    path.write_text(json.dumps(report), encoding='utf8')
+    with pytest.raises(ValueError, match='grounding mismatch'):
+        list(review_packets(summary, path))

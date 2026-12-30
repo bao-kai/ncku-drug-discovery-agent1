@@ -74,7 +74,8 @@ def _check_synthesis(report, view, directory, classified, coverage, check_reques
                     raise ValueError('Missing or inconsistent final question review')
                 if any(report.root.get(k) != node.get(k) for k in ('result','question_review','validated_claims')):
                     raise ValueError('Final question review differs from graph')
-            assessed = coverage and assessment and assessment.get('status') == 'validated_links'
+            withheld = assessment.get('withheld', {}) if grounded and assessment else {}
+            assessed = coverage and assessment and (assessment.get('status') == 'validated_links' or withheld)
             schema = (FeedbackSynthesis if check_requests else AssessedSynthesis) if assessed else Synthesis
             response = schema.model_validate(node['result'])
             result = validate_claims(response, children, catalog, subjects, subject_grounding=grounded)
@@ -88,7 +89,16 @@ def _check_synthesis(report, view, directory, classified, coverage, check_reques
                 if assessed and request_links(response.question_assessments, needs) != assessment.get('request_links'):
                     raise ValueError('Question request link mismatch')
             if assessed:
-                links = validate_assessments(response, coverage, result['claims'], report.graph)
+                replay = response
+                if withheld:
+                    rows = node['result']['question_assessments'] + list(withheld.values())
+                    replay = schema.model_validate(dict(node['result'], question_assessments=rows))
+                excluded = {}
+                links = validate_assessments(replay, coverage, result['claims'], report.graph, withheld=excluded)
+                if excluded != withheld or (excluded and (
+                        assessment.get('reason') != 'ungrounded_subject' or
+                        assessment['status'] != ('partially_assessed' if links else 'not_assessed'))):
+                    raise ValueError('Question grounding mismatch')
                 if links != assessment.get('claim_sources'):
                     raise ValueError('Question assessment source mismatch')
             elif assessment and (assessment.get('status') != 'not_assessed'

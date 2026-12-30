@@ -269,8 +269,17 @@ class Agent2EvidenceWorkflow:
                           dependencies=[n['id'] for n in group])
                 if isinstance(result, AssessedSynthesis):
                     try:
-                        links = validate_assessments(result,self.context['question_coverage'],validated['claims'],self.graph)
+                        withheld = {}
+                        links = validate_assessments(result,self.context['question_coverage'],validated['claims'],
+                                                     self.graph, withheld=withheld)
                         review = dict(status='validated_links',claim_sources=links)
+                        if withheld:
+                            review.update(status='partially_assessed' if links else 'not_assessed',
+                                          reason='ungrounded_subject', withheld=withheld)
+                            result.question_assessments = [row for row in result.question_assessments
+                                                           if row.question_id not in withheld]
+                            node['result']['question_assessments'] = [row.model_dump(mode='json')
+                                                                      for row in result.question_assessments]
                         if self.question_feedback:
                             review['request_links'] = request_links(result.question_assessments, inherited_needs)
                     except ValueError as exc:

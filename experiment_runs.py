@@ -33,6 +33,7 @@ def run_grouped(args, invoke):
         inputs['material_inventory'] = not getattr(args, 'no_material_inventory', False)
         inputs['batch_scope'] = not getattr(args, 'no_batch_scope', False)
         inputs['subject_grounding'] = not getattr(args, 'no_subject_grounding', False)
+        inputs['link_checks'] = inputs['subject_grounding'] and not getattr(args, 'no_link_checks', False)
         if getattr(args, 'research_classification', False):
             inputs['research_classification'] = True
     if getattr(args,'question_feedback',False):

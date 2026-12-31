@@ -86,13 +86,14 @@ class _Workflow:
     """Stands in for Agent2EvidenceWorkflow: records the adapter and run_saved arguments, no model call."""
     seen = {}
 
-    def __init__(self, adapter, *, research_classification=False, question_coverage=False, question_feedback=False, subject_grounding=True, material_inventory=True, batch_scope=True, field_checks=True, direction_checks=True):
+    def __init__(self, adapter, *, research_classification=False, question_coverage=False, question_feedback=False, subject_grounding=True, material_inventory=True, batch_scope=True, field_checks=True, direction_checks=True, link_checks=True):
         _Workflow.seen["question_feedback"] = question_feedback
         _Workflow.seen['question_coverage'] = question_coverage
         _Workflow.seen['research_classification'] = research_classification
         _Workflow.seen['material_inventory'] = material_inventory
         _Workflow.seen['batch_scope'] = batch_scope
         _Workflow.seen['subject_grounding'] = subject_grounding
+        _Workflow.seen['link_checks'] = link_checks
         _Workflow.seen['adapter'] = adapter
 
     def run_saved(self, summary_path, output_dir):
@@ -145,6 +146,12 @@ def test_question_feedback_is_independent(monkeypatch, tmp_path):
 def test_agent2_inventory_baseline(monkeypatch, tmp_path):
     _run_agent2(monkeypatch, tmp_path, '--no-material-inventory', '--no-batch-scope')
     assert not _Workflow.seen['material_inventory'] and not _Workflow.seen['batch_scope']
+
+
+def test_agent2_link_baseline(monkeypatch, tmp_path):
+    _run_agent2(monkeypatch, tmp_path, '--no-link-checks')
+    assert _Workflow.seen['link_checks'] is False
+    assert _Workflow.seen['subject_grounding'] is True
 
 
 def test_agent2_subject_grounding_baseline(monkeypatch, tmp_path):

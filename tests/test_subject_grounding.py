@@ -9,7 +9,95 @@ from agent2_scope import subject_basis, validate_claims
 from agent2_workflow import Agent2EvidenceWorkflow
 from model_roles import HOSTED_JSON_SCHEMA, ORDINARY_JSON
 from test_agent2_complete_evidence import NIM, claim_response, papers, runner
+from test_agent2_material import material_run
 from test_agent2_phases123 import CAT, NATIVE, research, source_nodes
+
+
+@pytest.mark.parametrize('unconfirmed', [False, True])
+def test_reason_masking_keeps_opposition_and_originals(unconfirmed):
+    uses = [dict(link_id='L0', applies_to=[0], role='support'),
+            dict(link_id='L0', applies_to=[0], role='contradict', comparison_scope='comparable')]
+    if unconfirmed:
+        uses.append(dict(link_id='L2', applies_to=[0], role='support'))
+    data = research(evidence=uses)
+    if unconfirmed:
+        del data['not_used'][0]['references']['R3']
+    data['claims']['C1']['support_reason'] = 'ORIGINAL_REASON'
+    def merge(reply, nodes):
+        return validate_claims(Synthesis(**reply), nodes, CAT, NATIVE, subject_grounding=True,
+                               link_checks=True)['claims']
+    child = dict(id='child', record_ids=['R1','R3'], validated_claims=merge(data, source_nodes()))
+    parent = dict(id='parent', validated_claims=merge(research(not_used=[], evidence=[
+        dict(link_id='L0', applies_to=[0], role='background')]), [child]),
+        retained=[dict(node_id='child', claim_id='C1')])
+    flow = runner(NIM())
+    flow.graph = {'child':child}
+    view = flow._model_node(parent)
+    inherited = view['validated_claims']['C1']['inherited_qualifications'][0]
+    assert inherited['opposing_evidence']['G1']['contradict'] == [1]
+    for item in (inherited, view['retained'][0]):
+        assert ('support_reason' in item) != unconfirmed
+    assert 'ORIGINAL_REASON' in json.dumps(parent)
+    assert 'ORIGINAL_REASON' in json.dumps(child)
+
+
+def test_direct_links_group_quotes_and_metadata_by_record():
+    node = source_nodes()[0]
+    node['items'].append(dict(finding_index=0, text_finding=dict(
+        spans=[dict(quote='G1 observation', start=0, end=14)])))
+    reply = research(evidence=[dict(link_id=k, applies_to=[0], role='support') for k in ('L0','L1')],
+                     not_used=[])
+    for _ in range(2):
+        claims = validate_claims(Synthesis(**reply), [node], CAT, {}, subject_grounding=True,
+                                 link_checks=True)['claims']
+        assert claims['C1']['support_decision'] == 'supported'
+        node = dict(id='merge', record_ids=['R1'], validated_claims=claims)
+        reply = research(not_used=[])
+
+
+@pytest.mark.parametrize('mode', [ORDINARY_JSON, HOSTED_JSON_SCHEMA])
+@pytest.mark.parametrize('enabled', [False, True])
+def test_mixed_record_report_and_review(material_run, tmp_path, mode, enabled):
+    def respond(data, client):
+        if 'nodes' not in data:
+            return
+        reply = claim_response(data)
+        claim = reply['claims']['C1']
+        claim['subjects'] = [dict(id='T', kind='gene')]
+        claim['support_reason'] = 'All records match'
+        claim['evidence'] = [dict(link_id=k, applies_to=[0], role='support') for k in data['citation_links']]
+        return reply
+
+    client = NIM(respond, mode)
+    out = tmp_path/'out'
+    adapter = runner(client).adapter
+    report = Agent2EvidenceWorkflow(adapter, link_checks=enabled).run_saved(material_run, out)
+    assert report['status'] == 'completed_selected_scope', report['error']
+    assert report['root']['result']['summary_claims'] == ({} if enabled else {'C1':True})
+    assert ('One relation per claim' in client.requests[-1]['messages'][0]['content']) == enabled
+    assert all('record_links' not in str(req['messages']) for req in client.requests)
+    path = Path(report['artifacts'])/'report.json'
+    packet, = review_packets(material_run, path)
+    assert packet['support_decision'] == ('needs_review' if enabled else 'supported')
+    assert packet['support_reason'] == 'All records match'
+    assert packet['ungrounded_subjects'] == (['T'] if enabled else [])
+    assert {c['record_id'] for e in packet['evidence'] for c in e['scope_checks']
+            if c['status']=='unconfirmed'} == {'R000003','R000004','R000005'}
+    client.requests.clear()
+    with pytest.raises(ValueError, match='incompatible'):
+        Agent2EvidenceWorkflow(adapter, link_checks=not enabled).run_saved(material_run, out)
+    assert not client.requests
+    if enabled:
+        links = report['material_status']['record_links']
+        assert links == dict(by_identity={'T':['R000001','R000002'], 'CHEMBL1':['R000003'],
+                                          'CHEMBL2':['R000003']},
+                             without_native_identity=['R000004','R000005'])
+        links['by_identity']['T'].append('R000005')
+        path.write_text(json.dumps(report), encoding='utf8')
+        with pytest.raises(ValueError, match='record links mismatch'):
+            list(review_packets(material_run, path))
+    else:
+        assert 'record_links' not in report['material_status']
 
 
 def test_subject_requires_a_local_source():
@@ -82,13 +170,26 @@ def test_only_direct_support_demands_grounding(role):
     assert ('ungrounded_subjects' in result['claims']['C1']) == (role == 'support')
 
 
-def test_mixed_inventory_does_not_confirm_unrelated_records():
+@pytest.mark.parametrize('enabled', [False, True])
+def test_mixed_inventory_does_not_confirm_unrelated_records(enabled):
     data = research(evidence=[dict(link_id=k, applies_to=[0], role='support') for k in ('L0','L2')],
                     not_used=[dict(references={'R2':True}, reason='Other row')])
-    claim = validate_claims(Synthesis(**data), source_nodes(), CAT, NATIVE, subject_grounding=True)['claims']['C1']
-    assert claim['support_decision'] == 'supported'
+    catalog = dict(CAT, ALPHA=CAT['G1'])
+    nodes = source_nodes()
+    for sid in ['G1', 'ALPHA', 'G1']:
+        data['claims']['C1']['subjects'][0]['id'] = sid
+        claims = validate_claims(Synthesis(**data), nodes, catalog, NATIVE, subject_grounding=True,
+                                 link_checks=enabled)['claims']
+        claim = claims['C1']
+        assert claim['support_decision'] == ('needs_review' if enabled else 'supported')
+        assert claim.get('ungrounded_subjects', []) == ([sid] if enabled else [])
+        nodes = [dict(id='parent', record_ids=['R1','R3'], validated_claims=claims)]
+        view = Agent2EvidenceWorkflow(runner(NIM()).adapter, link_checks=enabled)._model_node(nodes[0])
+        assert ('support_reason' in view['validated_claims']['C1']) != enabled
+        assert claim['support_reason']
+        data = research(not_used=[])
     assert claim['subject_dispositions']['G1']['status'] == 'unconfirmed'
-    assert claim['evidence'][1]['scope_checks'][0]['status'] == 'unconfirmed'
+    assert claim['evidence'][0]['scope_checks'][1]['status'] == 'unconfirmed'
 
 
 @pytest.mark.parametrize('kind', ['readback', 'study'])

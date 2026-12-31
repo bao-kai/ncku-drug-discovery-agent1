@@ -52,6 +52,12 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-31 Agent 2 direct links and review (51-17, 51-18, 51-19 through offline replay)
+
+- Default `direct_links_v1` supersedes the mixed-record exception in 51-10. Every directly supporting record must ground its declared subject. The report separates native identity mappings from counts. Use a fresh directory or `--no-link-checks` for the previous behavior. See `docs/AGENT2_COMPLETE_EVIDENCE.md`.
+- Review exposes the model rationale alongside the effective decision and individual checks. Parent prompts suppress reasons for subject demotions even through retained and inherited opposition. Saved evidence remains intact.
+- Offline replay of the fixed 51-16 Ultra replies reproduced the old requests and input hash with the switch off. With it on, only two of five records have native identity T. The single mixed claim left the summary as `needs_review`. Both reports completed and passed structural review. No fresh generation was tested. Whether Ultra separates claims and writes accurate reasons remains open.
+
 ## 2026-12-31 Agent 2 citation fields and collection direction (51-14, 51-15)
 
 [Field and direction checks](docs/AGENT2_COMPLETE_EVIDENCE.md#citation-fields-and-collection-direction-51-14-and-51-15) are enabled by default. Both can be disabled independently. Start a fresh directory for the new contracts.

@@ -77,11 +77,14 @@ def test_inventory_and_batch_boundaries(material_run, tmp_path, inventory, batch
 @pytest.mark.parametrize('source,expected', [('open_targets',(1,2,2)), ('europe_pmc',(1,1,1)), ('absent',(0,0,0))])
 def test_inventory_slice(material_run, tmp_path, source, expected):
     report = runner(NIM()).run(Agent2MaterialReader(material_run), tmp_path/'out', source=source)
+    links = report['material_status']['record_links']
+    assert links['by_identity'] == ({'T':['R000001','R000002']} if source == 'open_targets' else {})
+    assert links['without_native_identity'] == (['R000001'] if source == 'europe_pmc' else [])
     counts = report['material_status']['inventory']
     assert (counts['database_count'], counts['collection_count'], counts['record_count']) == expected
 
 
-@pytest.mark.parametrize('flag', ['text_batch', 'inventory', 'text_notes_scope'])
+@pytest.mark.parametrize('flag', ['text_batch', 'inventory', 'text_notes_scope', 'direct_links'])
 def test_conditional_instruction_change_invalidates_resume(material_run, tmp_path, monkeypatch, flag):
     client = NIM()
     flow = runner(client)

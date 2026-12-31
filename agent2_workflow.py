@@ -12,7 +12,7 @@ from evidence_models import resolve_json_pointer
 from run_records import error_record
 from schemas import Agent2RequestDraft,EvidenceRequest
 from stage_artifacts import Agent2Report,save_agent2_report
-from agent2_scope import withheld_reason, PROPERTY_PATHS, collection_directions, SUBJECT_CONTRACT, subject_basis, QUESTION_CONTRACT, question_report, request_links, scope_catalog,validate_claims,citation_links,validate_assessments
+from agent2_scope import LINK_CONTRACT, record_links, withheld_reason, PROPERTY_PATHS, collection_directions, SUBJECT_CONTRACT, subject_basis, QUESTION_CONTRACT, question_report, request_links, scope_catalog,validate_claims,citation_links,validate_assessments
 from agent2_evidence import AssessedSynthesis, AssessedClassifiedSynthesis, FeedbackSynthesis, ClassifiedFeedbackSynthesis
 from agent2_material import analysis_context
 
@@ -31,12 +31,13 @@ def quoted_limitation(text, limit):
 class Agent2EvidenceWorkflow:
     """One model, staged local processing. No source tools, voting, repair or free recursion."""
     def __init__(self,adapter=None, *, research_classification=False, question_coverage=False, question_feedback=False, subject_grounding=True,
-                 material_inventory=True, batch_scope=True, field_checks=True, direction_checks=True):
+                 material_inventory=True, batch_scope=True, field_checks=True, direction_checks=True, link_checks=True):
         self.field_checks = field_checks
         self.direction_checks = direction_checks
         self.material_inventory = material_inventory
         self.batch_scope = batch_scope
         self.subject_grounding = subject_grounding
+        self.link_checks = subject_grounding and link_checks
         self.question_feedback = question_feedback
         self.question_coverage = question_coverage or question_feedback
         self.research_classification = research_classification
@@ -159,8 +160,11 @@ class Agent2EvidenceWorkflow:
             directions = collection_directions(nodes, self.direction_refs)
             if directions:
                 payload['collection_directions'] = directions
-                payload['coverage']['scope_note'] = 'Coverage is not study count or scientific support.'
-                payload['python_availability']['note'] = 'Metadata only, not evidence.'
+        if self.link_checks or 'collection_directions' in payload:
+            payload['coverage']['scope_note'] = 'Coverage is not study count or scientific support.'
+            payload['python_availability']['note'] = 'Metadata only, not evidence.'
+        if self.link_checks:
+            payload['direct_links'] = True
         if self.field_checks and any(n.get('kind') in PROPERTY_PATHS for n in nodes):
             payload['property_citations'] = True
         if 'inventory' in self.context:
@@ -193,8 +197,18 @@ class Agent2EvidenceWorkflow:
                 if self.batch_scope and limit and not any(quoted_limitation(s['quote'], limit) for s in finding['spans']):
                     finding['limitations'] = None
         def claim_view(claim):
-            return {k:deepcopy(v) for k,v in claim.items() if k!='evidence'}|dict(evidence=[
+            omit = {'evidence'}
+            if self.link_checks and claim.get('ungrounded_subjects'):
+                omit.add('support_reason')
+            item = {k:deepcopy(v) for k,v in claim.items() if k not in omit}|dict(evidence=[
                 {k:deepcopy(v) for k,v in use.items() if k not in ('citation','source_entities')} for use in claim['evidence']])
+            if self.link_checks:
+                for prior in item.get('inherited_qualifications', []):
+                    if 'support_reason' in prior:
+                        original = self.graph[prior['reference_id']]['validated_claims'][prior['claim_id']]
+                        if original.get('ungrounded_subjects'):
+                            del prior['support_reason']
+            return item
         if 'validated_claims' in node:view['validated_claims']={k:claim_view(v) for k,v in node['validated_claims'].items()}
         if 'retained' in node:
             # In the prompt only, point repeated checks at their exact node-local originals.
@@ -218,7 +232,9 @@ class Agent2EvidenceWorkflow:
                             {'same_scope_check_in_this_node': checks[key]} if (key := digest(c)) in checks else c
                             for c in item['scope_checks']]
                     if claim.get('opposing_evidence'):
-                        item.update(support_reason=claim['support_reason'],support_decision=claim['support_decision'],
+                        if not (self.link_checks and claim.get('ungrounded_subjects')):
+                            item['support_reason'] = claim['support_reason']
+                        item.update(support_decision=claim['support_decision'],
                                     comparison_scopes=[e['comparison_scope'] for e in claim['evidence'] if e['role']=='contradict'])
                 view['retained'].append(item)
         return view
@@ -253,7 +269,7 @@ class Agent2EvidenceWorkflow:
     def _validate_synthesis(self,response,nodes):
         ids={n['id'] for n in nodes}
         normalized=validate_claims(response,nodes,self.subject_catalog,self.record_subjects,
-                                   subject_grounding=self.subject_grounding, field_checks=self.field_checks)
+                                   subject_grounding=self.subject_grounding, field_checks=self.field_checks, link_checks=self.link_checks)
         for cid in list(response.summary_claims):
             claim = normalized['claims'][cid]
             issues = {k:claim[k] for k in ('ungrounded_subjects','field_gaps') if claim.get(k)}
@@ -419,6 +435,8 @@ class Agent2EvidenceWorkflow:
                 extra['collection_directions'] = {'sample': []}
             if self.field_checks:
                 extra['property_citations'] = True
+            if self.link_checks:
+                extra['direct_links'] = True
             if self.material_inventory:
                 extra['python_availability'] = dict(inventory={})
             if self.batch_scope:
@@ -436,6 +454,8 @@ class Agent2EvidenceWorkflow:
         context.pop('workflow_status')
         if self.field_checks:
             identity['field_checks'] = 'native_fields_v1'
+        if self.link_checks:
+            identity['link_checks'] = LINK_CONTRACT
         if self.direction_checks:
             identity['direction_checks'] = 'collection_direction_v1'
         if self.material_inventory:
@@ -728,6 +748,8 @@ class Agent2EvidenceWorkflow:
             artifacts=str(self.run_dir))
         if self.material_inventory:
             report['material_status'] = dict(report['material_status'], inventory=self.context['inventory'])
+        if self.link_checks:
+            report['material_status'] = dict(report['material_status'], record_links=record_links(self.record_subjects))
         if self.question_feedback and 'question_coverage' in self.context:
             report['material_status'] = dict(report['material_status'], question_report=question_report(
                 self.context, delivered_root, reader.execution['calls'], references))

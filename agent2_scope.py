@@ -242,6 +242,20 @@ def validate_assessments(response, coverage, claims, graph, *, withheld=None):
     return links
 
 
+LINK_CONTRACT = 'direct_links_v1'
+
+
+def record_links(record_subjects):
+    by_identity = {}
+    missing = []
+    for rid, subjects in record_subjects.items():
+        if not subjects:
+            missing.append(rid)
+        for key in dict.fromkeys(s['id'] for s in subjects):
+            by_identity.setdefault(key, []).append(rid)
+    return dict(by_identity=by_identity, without_native_identity=missing)
+
+
 SUBJECT_CONTRACT = 'subject_grounding_v1'
 
 
@@ -361,7 +375,7 @@ def collection_directions(nodes, references):
     return result
 
 
-def validate_claims(response,nodes,catalog,record_subjects, *, subject_grounding=False, field_checks=False):
+def validate_claims(response,nodes,catalog,record_subjects, *, subject_grounding=False, field_checks=False, link_checks=False):
     """Normalize real citation lineage separately from whole-batch dependencies."""
     by_id={n['id']:n for n in nodes};links_by_id=citation_links(nodes);used=set();normalized={};pending=set();dispositions={}
     if not set(response.summary_claims)<=response.claims.keys():raise ValueError('Unknown summary claim reference')
@@ -453,7 +467,12 @@ def validate_claims(response,nodes,catalog,record_subjects, *, subject_grounding
             for sid in subjects:
                 direct = [c for e in evidence if e['role'] == 'support'
                           for c in e['scope_checks'] if c['subject'] == sid]
-                if sid not in linked or (direct and all(c['status'] == 'unconfirmed' for c in direct)):
+                # A quote may ground another citation from the same record only.
+                confirmed = {}
+                for check in direct:
+                    key = check['record_id'] if link_checks else sid
+                    confirmed[key] = confirmed.get(key, False) or check['status'] != 'unconfirmed'
+                if sid not in linked or not all(confirmed.values()):
                     missing.append(sid)
             if missing:
                 normalized[cid].update(support_decision='needs_review', model_support_decision='supported',

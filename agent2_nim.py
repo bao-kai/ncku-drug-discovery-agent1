@@ -198,11 +198,18 @@ class NimAgent2Adapter:
         if payload.get('collection_directions'):
             message_schema['$defs']['ResearchNeed']['properties']['collection_direction'] = {'type':'string'}
             stage_instruction += ('Without request_id copy the cited collection_direction. Never reverse lists. ')
+        if payload.get('direct_links'):
+            stage_instruction += ('One relation per claim. Split confirmed vs unconfirmed records. '
+                                  'Separate inventory claims (comparison, Python counts) from direct support. ')
         if payload.get('property_citations'):
-            stage_instruction += 'Direct property support requires the value row, not ID alone. Use comparison for inventory. '
+            stage_instruction += 'Direct property support requires the value row, not ID alone. '
+            if not payload.get('direct_links'):
+                stage_instruction += 'Use comparison for inventory. '
         if stage=='synthesize':
             # Omit redundant display titles from the prompt, keeping the full wire contract.
             for definition in [message_schema, *message_schema.get('$defs',{}).values()]:
+                if payload.get('direct_links'):
+                    definition.pop('title', None)
                 for field in definition.get('properties',{}).values():
                     field.pop('title',None)
         instruction=(

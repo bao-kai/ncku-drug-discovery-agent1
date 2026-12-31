@@ -4,7 +4,7 @@ from pathlib import Path
 
 from agent2_material import Agent2MaterialReader
 from agent2_nim import digest
-from agent2_scope import withheld_reason, collection_directions, SUBJECT_CONTRACT, subject_basis, QUESTION_CONTRACT, question_report, request_links, citation_links, scope_catalog, validate_claims, validate_assessments
+from agent2_scope import LINK_CONTRACT, record_links, withheld_reason, collection_directions, SUBJECT_CONTRACT, subject_basis, QUESTION_CONTRACT, question_report, request_links, citation_links, scope_catalog, validate_claims, validate_assessments
 from agent2_evidence import (CLASSIFICATION_CONTRACT, LABEL_VOCABULARIES, Synthesis, AssessedSynthesis, FeedbackSynthesis,
                              compact_labels, native_kind, native_study_types)
 from agent2_material import analysis_context
@@ -26,7 +26,7 @@ def checked_view(summary, report_path, report):
         identity['research_classification'] = manifest['research_classification']
     if 'question_coverage' in manifest:
         identity['question_coverage'] = manifest['question_coverage']
-    for key, version in [('material_inventory','selected_inventory_v1'), ('batch_scope','text_batch_v1'),
+    for key, version in [('link_checks',LINK_CONTRACT), ('material_inventory','selected_inventory_v1'), ('batch_scope','text_batch_v1'),
                          ('field_checks','native_fields_v1'), ('direction_checks','collection_direction_v1')]:
         if key in manifest:
             if manifest[key] != version:
@@ -47,7 +47,7 @@ def checked_view(summary, report_path, report):
     if classified or assessed or grounded or 'field_checks' in identity or 'direction_checks' in identity:
         _check_synthesis(report, view, Path(report_path).parent, classified,
                          context.get('question_coverage') if assessed else None, contract == QUESTION_CONTRACT, grounded,
-                         'field_checks' in identity, 'direction_checks' in identity)
+                         'field_checks' in identity, 'direction_checks' in identity, 'link_checks' in identity)
     if contract == QUESTION_CONTRACT:
         feedback = report.material_status.get('agent2_feedback')
         execution = reader.execution
@@ -69,10 +69,12 @@ def checked_view(summary, report_path, report):
     return reader, view
 
 
-def _check_synthesis(report, view, directory, classified, coverage, check_requests, grounded=False, field_checks=False, direction_checks=False):
+def _check_synthesis(report, view, directory, classified, coverage, check_requests, grounded=False, field_checks=False, direction_checks=False, link_checks=False):
     # Rebuild from the exact record card, then replay the saved link choices without model calls.
     materials = {f'R{i:06d}': m for i, m in enumerate(view['materials'].values(), 1)}
     catalog, subjects = scope_catalog(materials, view['context'].get('identities', []))
+    if link_checks and report.material_status.get('record_links') != record_links(subjects):
+        raise ValueError('Native record links mismatch')
     refs = {f'R{i:06d}': view['references'][sid] for i,sid in enumerate(view['materials'], 1)}
     cards = {}
     for node in report.graph.values():
@@ -93,7 +95,7 @@ def _check_synthesis(report, view, directory, classified, coverage, check_reques
             if any(need.direction_error(directions) for need in response.evidence_requests):
                 raise ValueError('Invalid collection direction')
             result = validate_claims(response, children, catalog, subjects, subject_grounding=grounded,
-                                     field_checks=field_checks)
+                                     field_checks=field_checks, link_checks=link_checks)
             if any(result['claims'][cid].get('field_gaps') for cid in response.summary_claims):
                 raise ValueError('Insufficient cited fields in summary')
             if any(result['claims'][cid].get('ungrounded_subjects') for cid in response.summary_claims):
@@ -217,7 +219,7 @@ def _evidence(graph, use, ancestors):
     choices = citation_links([node]).values()
     if not any(all(loc.get(k) == v for k, v in choice.items()) for choice in choices):
         raise ValueError('Unknown citation locator')
-    result = dict(role=use['role'], subject_ids=use['subject_ids'], node_id=node['id'])
+    result = dict(role=use['role'], subject_ids=use['subject_ids'], node_id=node['id'], scope_checks=use['scope_checks'])
     contexts = [c for c in use['scope_checks'] if 'classification' in c]
     if contexts:
         result['classification_context'] = contexts
@@ -248,6 +250,9 @@ def _evidence(graph, use, ancestors):
 def _packet(graph, node_id, claim_id, ancestors):
     claim = graph[node_id]['validated_claims'][claim_id]
     return dict(node_id=node_id, claim_id=claim_id, statement=claim['statement'],
+                support_reason=claim.get('support_reason'), support_decision=claim.get('support_decision'),
+                model_support_decision=claim.get('model_support_decision', claim.get('support_decision')),
+                field_gaps=claim.get('field_gaps', []), ungrounded_subjects=claim.get('ungrounded_subjects', []),
                 opposing_evidence=claim.get('opposing_evidence', {}),
                 subjects=claim['subjects'], limitations=claim['limitations'],
                 evidence=[_evidence(graph, use, ancestors) for use in claim['evidence']])

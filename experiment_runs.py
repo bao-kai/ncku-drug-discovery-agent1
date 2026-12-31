@@ -29,6 +29,7 @@ def run_grouped(args, invoke):
         models['agent2']['output_mode'] = args.output_mode
         inputs = {'summary': str(Path(args.summary).resolve())}
         inputs['field_checks'] = not getattr(args, 'no_field_checks', False)
+        inputs['synthesis_context'] = not getattr(args, 'no_synthesis_context', False)
         inputs['direction_checks'] = not getattr(args, 'no_direction_checks', False)
         inputs['material_inventory'] = not getattr(args, 'no_material_inventory', False)
         inputs['batch_scope'] = not getattr(args, 'no_batch_scope', False)

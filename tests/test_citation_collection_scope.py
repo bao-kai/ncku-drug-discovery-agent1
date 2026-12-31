@@ -89,6 +89,51 @@ def test_direct_field_values(kind, pointer, value, expected):
     assert (checked([node], ['L0'])['support_decision'] == 'supported') == expected
 
 
+def test_collection_counts_follow_their_own_call():
+    from agent2_scope import directed_collections
+    rows = [dict(datasource_id=k, total_evidence_count=i) for i,k in enumerate('abcd')]
+    refs = {i:dict(call_id=call, source='open_targets', native_pointer=path)
+            for i,(call,path) in enumerate([
+                ('a','/target/drugAndClinicalCandidates/rows/0'),
+                ('b','/target/baselineExpression/rows/0'),
+                ('b','/target/baselineExpression/rows/1'),
+                ('c','/target/baselineExpression/rows/0'),
+                ('c','/disease/associatedTargets/rows/0'),
+                ('d','/unknown')])}
+    result = directed_collections(rows, refs)
+    assert [row.get('direction') for row in result] == ['target_to_drugs','target_to_expression',None,None]
+    assert [row['total_evidence_count'] for row in result] == list(range(4))
+    assert all('direction' not in row for row in rows)
+
+
+@pytest.mark.parametrize('mode', [HOSTED_JSON_SCHEMA, ORDINARY_JSON])
+def test_synthesis_context_modes(material_run, tmp_path, mode):
+    requests = []
+    for enabled in (False, True):
+        client = NIM(mode=mode)
+        out = tmp_path/str(enabled)
+        flow = Agent2EvidenceWorkflow(runner(client).adapter, synthesis_context=enabled)
+        report = flow.run_saved(material_run, out)
+        assert report['status'] == 'completed_selected_scope'
+        assert list(review_packets(material_run, Path(report['artifacts'])/'report.json'))
+        assert len(client.requests) == 2
+        requests.append(client.requests[0])
+        system, user = client.requests[-1]['messages']
+        assert 'Python counts' in system['content']
+        for rule in ['cited records only', 'wholly uncited nodes only', 'partial page', 'Unmapped IDs: identity unknown',
+                     'Give direction for partial counts', 'Unseen rows unknown']:
+            assert (rule in system['content']) == enabled
+        rows = json.loads(user['content'])['python_availability']['collections']
+        assert [(c['datasource_id'],c['fetched_evidence_count'],c['total_evidence_count'],c['direction'])
+                for c in rows if 'direction' in c] == ([('association',1,10,'disease_to_targets')] if enabled else [])
+        assert ('synthesis_context' in json.loads((out/'manifest.json').read_bytes())) == enabled
+        client.requests.clear()
+        with pytest.raises(ValueError, match='incompatible'):
+            Agent2EvidenceWorkflow(flow.adapter, synthesis_context=not enabled).run_saved(material_run, out)
+        assert not client.requests
+    assert requests[0] == requests[1]
+
+
 def test_mixed_directions_are_not_interchangeable():
     from agent2_scope import collection_directions
     from agent2_evidence import ResearchNeed

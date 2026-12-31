@@ -26,7 +26,8 @@ def checked_view(summary, report_path, report):
         identity['research_classification'] = manifest['research_classification']
     if 'question_coverage' in manifest:
         identity['question_coverage'] = manifest['question_coverage']
-    for key, version in [('link_checks',LINK_CONTRACT), ('material_inventory','selected_inventory_v1'), ('batch_scope','text_batch_v1'),
+    for key, version in [('synthesis_context','synthesis_context_v1'),
+                         ('link_checks',LINK_CONTRACT), ('material_inventory','selected_inventory_v1'), ('batch_scope','text_batch_v1'),
                          ('field_checks','native_fields_v1'), ('direction_checks','collection_direction_v1')]:
         if key in manifest:
             if manifest[key] != version:

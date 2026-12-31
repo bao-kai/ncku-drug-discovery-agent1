@@ -355,24 +355,39 @@ def field_gaps(evidence, nodes, catalog):
             for (r,s,role),paths in required.items() if (r,s,role) not in covered]
 
 
+def _native_direction(ref):
+    if ref.get('source') == 'open_targets':
+        path = ref.get('native_pointer', '')
+        for prefix, direction in (('/disease/associatedTargets/rows/', 'disease_to_targets'),
+                                  ('/target/drugAndClinicalCandidates/rows/', 'target_to_drugs'),
+                                  ('/target/baselineExpression/rows/', 'target_to_expression')):
+            if path.startswith(prefix):
+                return direction
+    return None
+
+
 def collection_directions(nodes, references):
-    """Only explicit native list paths determine which dimension varies."""
     result = {}
     for node in nodes:
-        directions = set()
-        for rid in node['record_ids']:
-            ref = references.get(rid, {})
-            if ref.get('source') != 'open_targets':
-                continue
-            path = ref.get('native_pointer', '')
-            for prefix, direction in (('/disease/associatedTargets/rows/', 'disease_to_targets'),
-                                      ('/target/drugAndClinicalCandidates/rows/', 'target_to_drugs'),
-                                      ('/target/baselineExpression/rows/', 'target_to_expression')):
-                if path.startswith(prefix):
-                    directions.add(direction)
+        directions = {_native_direction(references.get(rid, {})) for rid in node['record_ids']}
+        directions.discard(None)
         if directions:
             result[node['id']] = sorted(directions)
     return result
+
+
+def directed_collections(collections, references):
+    # A merged node may span multiple calls. Bind counts to their own call only.
+    by_call = {}
+    for ref in references.values():
+        by_call.setdefault(ref['call_id'], set()).add(_native_direction(ref))
+    rows = []
+    for row in collections:
+        directions = by_call.get(row['datasource_id'], set())
+        if len(directions) == 1 and None not in directions:
+            row = dict(row, direction=next(iter(directions)))
+        rows.append(row)
+    return rows
 
 
 def validate_claims(response,nodes,catalog,record_subjects, *, subject_grounding=False, field_checks=False, link_checks=False):

@@ -84,7 +84,7 @@ def test_inventory_slice(material_run, tmp_path, source, expected):
     assert (counts['database_count'], counts['collection_count'], counts['record_count']) == expected
 
 
-@pytest.mark.parametrize('flag', ['text_batch', 'inventory', 'text_notes_scope', 'direct_links'])
+@pytest.mark.parametrize('flag', ['text_batch', 'inventory', 'text_notes_scope', 'direct_links', 'synthesis_context'])
 def test_conditional_instruction_change_invalidates_resume(material_run, tmp_path, monkeypatch, flag):
     client = NIM()
     flow = runner(client)

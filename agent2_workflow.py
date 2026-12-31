@@ -12,7 +12,7 @@ from evidence_models import resolve_json_pointer
 from run_records import error_record
 from schemas import Agent2RequestDraft,EvidenceRequest
 from stage_artifacts import Agent2Report,save_agent2_report
-from agent2_scope import LINK_CONTRACT, record_links, withheld_reason, PROPERTY_PATHS, collection_directions, SUBJECT_CONTRACT, subject_basis, QUESTION_CONTRACT, question_report, request_links, scope_catalog,validate_claims,citation_links,validate_assessments
+from agent2_scope import directed_collections, LINK_CONTRACT, record_links, withheld_reason, PROPERTY_PATHS, collection_directions, SUBJECT_CONTRACT, subject_basis, QUESTION_CONTRACT, question_report, request_links, scope_catalog,validate_claims,citation_links,validate_assessments
 from agent2_evidence import AssessedSynthesis, AssessedClassifiedSynthesis, FeedbackSynthesis, ClassifiedFeedbackSynthesis
 from agent2_material import analysis_context
 
@@ -31,7 +31,8 @@ def quoted_limitation(text, limit):
 class Agent2EvidenceWorkflow:
     """One model, staged local processing. No source tools, voting, repair or free recursion."""
     def __init__(self,adapter=None, *, research_classification=False, question_coverage=False, question_feedback=False, subject_grounding=True,
-                 material_inventory=True, batch_scope=True, field_checks=True, direction_checks=True, link_checks=True):
+                 material_inventory=True, batch_scope=True, field_checks=True, direction_checks=True, link_checks=True, synthesis_context=True):
+        self.synthesis_context = synthesis_context
         self.field_checks = field_checks
         self.direction_checks = direction_checks
         self.material_inventory = material_inventory
@@ -150,7 +151,7 @@ class Agent2EvidenceWorkflow:
             citation_links=citation_links(nodes),python_availability=dict(
             plan_status=self.context.get('plan_material_status',[]),
             **({'plan_lookup_gaps': self.context['plan_lookup_gaps']} if 'plan_lookup_gaps' in self.context else {}),
-            collections=[c for c in self.context.get('collections',[]) if c.get('datasource_id') in calls],
+            collections=[c for c in self.synthesis_collections if c.get('datasource_id') in calls],
             note='Python availability/Plan metadata, not research evidence requiring an assessment'),coverage=dict(
             selected_records=len(self.ledger),full_ledger_records=self.view['material_status'].get('full_ledger_record_count'),
             unprocessed_records=[r for r,s in self.ledger.items() if s['extraction'] not in ('completed','not_required','reused')],
@@ -160,11 +161,16 @@ class Agent2EvidenceWorkflow:
             directions = collection_directions(nodes, self.direction_refs)
             if directions:
                 payload['collection_directions'] = directions
-        if self.link_checks or 'collection_directions' in payload:
+        if self.synthesis_context:
+            payload['coverage']['scope_note'] = 'Coverage alone proves no claim.'
+            payload['python_availability']['note'] = 'Metadata only.'
+        elif self.link_checks or 'collection_directions' in payload:
             payload['coverage']['scope_note'] = 'Coverage is not study count or scientific support.'
             payload['python_availability']['note'] = 'Metadata only, not evidence.'
         if self.link_checks:
             payload['direct_links'] = True
+        if self.synthesis_context:
+            payload['synthesis_context'] = True
         if self.field_checks and any(n.get('kind') in PROPERTY_PATHS for n in nodes):
             payload['property_citations'] = True
         if 'inventory' in self.context:
@@ -425,6 +431,9 @@ class Agent2EvidenceWorkflow:
         self.subject_catalog,self.record_subjects=scope_catalog(alias_materials,self.context.get('identities',[]))
         references={rid:self.view['references'][sid] for rid,sid in self.record_map.items()}
         self.direction_refs = references
+        self.synthesis_collections = self.context.get('collections', [])
+        if self.synthesis_context:
+            self.synthesis_collections = directed_collections(self.synthesis_collections, references)
         # Dir identity = what Agent 2 reads (verified view + run context) + what it sends: model contract and the full
         # extraction/synthesis requests (instruction text, schema, derived inputs: subject catalog, identities, question
         # context) with no records. Source file bytes and code files stay out: an edit that leaves all of these unchanged
@@ -437,6 +446,8 @@ class Agent2EvidenceWorkflow:
                 extra['property_citations'] = True
             if self.link_checks:
                 extra['direct_links'] = True
+            if self.synthesis_context:
+                extra['synthesis_context'] = True
             if self.material_inventory:
                 extra['python_availability'] = dict(inventory={})
             if self.batch_scope:
@@ -456,6 +467,8 @@ class Agent2EvidenceWorkflow:
             identity['field_checks'] = 'native_fields_v1'
         if self.link_checks:
             identity['link_checks'] = LINK_CONTRACT
+        if self.synthesis_context:
+            identity['synthesis_context'] = 'synthesis_context_v1'
         if self.direction_checks:
             identity['direction_checks'] = 'collection_direction_v1'
         if self.material_inventory:

@@ -52,6 +52,12 @@ This section is rewritten in place, not appended; the dated sections below are t
 - Re-run organization for `q2_initial` (live call, above).
 - Docs layout: replace this file with one page, move dated audits to `docs/history/`, commit `outputs/` evidence.
 
+## 2026-12-31 Agent 2 synthesis context (51-20 to 51-22-03)
+
+- Scope statements, reasons and limitations to cited records. Keep inventory comparisons separate and preserve uncertainty for unmapped identifiers. Show list direction beside call counts when known. No new validation gate or model stage.
+- Use `--no-synthesis-context` to reproduce a4adea9 with matching settings. See `docs/AGENT2_COMPLETE_EVIDENCE.md`.
+- Offline replay of 51-19-04 with the switch off matched both saved requests and the input hash. With it on, the association count now carries `disease_to_targets`. Reusing the same response still accepts the original prose. The live effect on wording is untested.
+
 ## 2026-12-31 Agent 2 direct links and review (51-17, 51-18, 51-19 through offline replay)
 
 - Default `direct_links_v1` supersedes the mixed-record exception in 51-10. Every directly supporting record must ground its declared subject. The report separates native identity mappings from counts. Use a fresh directory or `--no-link-checks` for the previous behavior. See `docs/AGENT2_COMPLETE_EVIDENCE.md`.

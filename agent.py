@@ -448,6 +448,8 @@ def parse_args() -> argparse.Namespace:
                         help="Use the previous synthesis input without selected inventory counts")
     agent2.add_argument("--no-batch-scope", action="store_true",
                         help="Use the previous text batch and limitation handling")
+    agent2.add_argument("--no-synthesis-context", action="store_true",
+                        help="Restore previous synthesis instructions and collection metadata.")
     agent2.add_argument("--no-link-checks", action="store_true",
                         help="Use the previous per-subject check across records.")
     agent2.add_argument("--no-subject-grounding", action="store_true",
@@ -753,6 +755,7 @@ def main() -> None:
             adapter = NimAgent2Adapter(client, output_mode=args.output_mode)
             workflow = Agent2EvidenceWorkflow(adapter, research_classification=args.research_classification, question_coverage=args.question_coverage, question_feedback=args.question_feedback, subject_grounding=not args.no_subject_grounding,
                                               material_inventory=not args.no_material_inventory, batch_scope=not args.no_batch_scope,
+                                              synthesis_context=not args.no_synthesis_context,
                                               link_checks=not args.no_link_checks, field_checks=not args.no_field_checks, direction_checks=not args.no_direction_checks)
             output_dir, report = run_grouped(args, lambda out: workflow.run_saved(args.summary, out))
         console.print(f"{report['status']}; {output_dir}; {Path(report['artifacts']) / 'report.json'}",

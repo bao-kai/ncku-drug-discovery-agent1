@@ -1,5 +1,15 @@
 # Agent2：保存證據的分批抽取與綜合
 
+## Synthesis context (51-20 to 51-22)
+
+Agent 2 reads the saved selection, forms record cards, extracts quoted findings from text and synthesizes claims from those findings and native facts. Python checks the declared links. A local readback can supply original text for another synthesis. A completed full run can send selected lookup requests to Agent 1 once. New records trigger reanalysis. The report keeps source references, claims, unused nodes and limitations for review.
+
+The default `synthesis_context_v1` changes synthesis only. It asks the model to discuss cited records in the statement, reason and limitations, reserve `not_used` for wholly uncited nodes, and separate inventory comparisons from direct support. Unmapped identifiers leave identity unknown. Partial counts should state the list direction and leave unseen rows unknown. These are instructions. Python does not parse or reject prose on these grounds.
+
+In `python_availability.collections`, the optional `direction` accompanies the fetched and total counts of its own call. Python uses the selected references' native list paths and omits the field when direction is unknown or mixed. For example, `disease_to_targets` with 1 of 10 means one returned target row for that disease. The remaining nine rows are unknown. These are call counts even for a narrower selection. One partial page alone does not establish a gap in the collection. The separate node-level `collection_directions` still governs proposal checks. `--no-direction-checks` disables those proposal checks while the collection field stays available. The synthesis switch compares the guidance and metadata together.
+
+Use a fresh directory. Set `--no-synthesis-context` or `synthesis_context=False` to reproduce the previous instructions and collection payload. Other settings must also match to resume. Experiment metadata records the switch. Earlier reports remain reviewable.
+
 ## Direct support by record and subject (51-17 through 51-19)
 
 The default workflow uses `link_checks: direct_links_v1`. Start a new output directory. Use `agent2 --no-link-checks` or `link_checks=False` to run the previous per-subject rule and resume matching directories. Turning off subject grounding also turns off this check. Experiment metadata records the effective setting. Saved reports are reviewed under their original contract.
